@@ -335,15 +335,33 @@ class NativeUnsafe {
         final long newAddress = allocateMemory(instance, bytes);
         final long copySize = Math.min(oldSize, bytes);
         if (copySize > 0) {
-            copyMemory(instance, address, newAddress, copySize);
+            copyMemory(instance, null, address, null, newAddress, copySize);
         }
         freeMemory(instance, address);
         return newAddress;
     }
 
-    public static void setMemory(Unsafe instance, long address, long bytes, byte value) {
+    /**
+     * @see Unsafe#setMemory(Object, long, long, byte)
+     * <p>
+     * The 7-level Unsafe makes this an object-based native
+     * (setMemory(Object o, long offset, long bytes, byte value)); a null
+     * object means a raw address in {@code offset}, which is how the
+     * address-only convenience wrapper Unsafe#setMemory(long, long, byte)
+     * forwards to it.
+     */
+    public static void setMemory(Unsafe instance, Object o, long offset, long bytes, byte value) {
+        final Address dst = (o == null)
+            ? Address.fromLong(offset)
+            : ObjectReference.fromObject(o).toAddress().add(Extent.fromLong(offset));
+        fillMemory(dst, bytes, value);
+    }
+
+    /**
+     * Fill {@code bytes} bytes at {@code dst} with {@code value}.
+     */
+    private static void fillMemory(Address dst, long bytes, byte value) {
         final int len = (int) bytes;
-        final Address dst = Address.fromLong(address);
         int word = value & 0xFF;
         word = word | (word << 8);
         word = word | (word << 16);
@@ -356,11 +374,31 @@ class NativeUnsafe {
         }
     }
 
-    public static void copyMemory(Unsafe instance, long srcAddress, long destAddress,
-                           long bytes) {
+    /**
+     * @see Unsafe#copyMemory(Object, long, Object, long, long)
+     * <p>
+     * The 7-level Unsafe makes this an object-based native
+     * (copyMemory(Object srcBase, long srcOffset, Object destBase,
+     * long destOffset, long bytes)); a null base on either side means a raw
+     * address in the matching offset, which is how the address-only wrapper
+     * Unsafe#copyMemory(long, long, long) forwards to it.
+     */
+    public static void copyMemory(Unsafe instance, Object srcBase, long srcOffset,
+                           Object destBase, long destOffset, long bytes) {
+        final Address src = (srcBase == null)
+            ? Address.fromLong(srcOffset)
+            : ObjectReference.fromObject(srcBase).toAddress().add(Extent.fromLong(srcOffset));
+        final Address dst = (destBase == null)
+            ? Address.fromLong(destOffset)
+            : ObjectReference.fromObject(destBase).toAddress().add(Extent.fromLong(destOffset));
+        copyRaw(src, dst, bytes);
+    }
+
+    /**
+     * Copy {@code bytes} bytes from {@code src} to {@code dst}.
+     */
+    private static void copyRaw(Address src, Address dst, long bytes) {
         final int len = (int) bytes;
-        final Address src = Address.fromLong(srcAddress);
-        final Address dst = Address.fromLong(destAddress);
         int i = 0;
         for (; i + 4 <= len; i += 4) {
             dst.add(i).store(src.add(i).loadInt());
@@ -368,6 +406,20 @@ class NativeUnsafe {
         for (; i < len; i++) {
             dst.add(i).store(src.add(i).loadByte());
         }
+    }
+
+    /**
+     * @see Unsafe#defineAnonymousClass(Class, byte[], Object[])
+     * <p>
+     * Not supported on JNode: anonymous classes are defined by patching the
+     * host class's constant pool, which needs VM support that does not exist
+     * here (it is only reachable through java.lang.invoke's
+     * sun.invoke.anon.AnonymousClassLoader, not shipped in the classlib).
+     */
+    public static Class defineAnonymousClass(Unsafe instance, Class hostClass,
+                                             byte[] data, Object[] cpPatches) {
+        throw new UnsupportedOperationException(
+            "Unsafe.defineAnonymousClass is not supported on JNode");
     }
 
     public static void freeMemory(Unsafe instance, long address) {

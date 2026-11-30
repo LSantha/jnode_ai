@@ -35,6 +35,7 @@ import java.awt.FontMetrics;
 import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.GraphicsConfiguration;
+import java.awt.peer.ComponentPeer;
 import java.awt.Image;
 import java.awt.Insets;
 import java.awt.MenuBar;
@@ -661,5 +662,63 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
 
     public void applyShape(Region shape) {
         //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 additions to WindowPeer. JNode has no compositing window
+     * manager, so neither is applied.
+     */
+    public void setOpacity(float opacity) {
+        //TODO implement it
+    }
+
+    public void setOpaque(boolean isOpaque) {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 addition to WindowPeer - there is no security warning
+     * splash to reposition on JNode.
+     */
+    public void repositionSecurityWarning() {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 addition to WindowPeer - nothing to update on the
+     * desktop frame.
+     */
+    public void updateWindow() {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 additions to WindowPeer/ContainerPeer. The desktop frame
+     * has no children to validate and no native activation to emulate.
+     */
+    public void validateUnconditionally(java.awt.Container cont) {
+        //TODO implement it
+    }
+
+    public void emulateActivation(boolean doActivate) {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 additions to ComponentPeer. The desktop frame has no
+     * back buffer to flip, no z-order stacking and no per-peer graphics data.
+     */
+    public void flip(int x1, int y1, int x2, int y2,
+            BufferCapabilities.FlipContents flipContents) {
+        //TODO implement it
+    }
+
+
+    public void setZOrder(ComponentPeer above) {
+        //TODO implement it
+    }
+
+    public boolean updateGraphicsData(GraphicsConfiguration gc) {
+        return false;
     }
 }

@@ -57,9 +57,10 @@
 	     and the boot banner. -->
 	<property name="jnode-vm-ver" value="${jnode-ver}+${build.id}"/>
 
-	<!-- Java target and source version -->
-	<property name="java.target" value="1.6"/>
-	<property name="java.source" value="1.6"/>
+	<!-- Java target and source version (1.7, matching the classlib being
+	     brought to the OpenJDK 7 level; the VM loader accepts class file 51) -->
+	<property name="java.target" value="1.7"/>
+	<property name="java.source" value="1.7"/>
 	<property name="java.encoding" value="US-ASCII"/>
 
 	<property name="build.dir" value="${basedir}/build"/>

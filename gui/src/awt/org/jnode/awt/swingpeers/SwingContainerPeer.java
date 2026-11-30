@@ -104,6 +104,16 @@ abstract class SwingContainerPeer<awtT extends Container, swingPeerT extends Con
         return false;
     }
 
+    /**
+     * jnode: OpenJDK 7 addition, which 7 put where the classlib's
+     * java.awt.Component used to call the isRestackSupported()/restack() pair.
+     * This port left that pair unimplemented (isRestackSupported returns false,
+     * restack does nothing), so the replacement is a no-op as well.
+     */
+    public void validateUnconditionally(Container cont) {
+        //TODO implement it
+    }
+
     public void restack() {
         //TODO implement it
     }

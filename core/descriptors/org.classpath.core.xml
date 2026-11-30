@@ -87,6 +87,8 @@
       <export name="sun.text.resources.*"/>
 
       <export name="sun.util.calendar.*"/>
+      <export name="sun.util.locale.*"/>
+      <export name="sun.util.logging.*"/>
       <export name="sun.util.*"/>
       <export name="sun.util.resources.*"/>
 

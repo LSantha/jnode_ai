@@ -53,7 +53,6 @@ import org.jnode.vm.classmgr.VmClassLoader;
 import org.jnode.vm.classmgr.VmCompiledCode;
 import org.jnode.vm.classmgr.VmCompiledExceptionHandler;
 import org.jnode.vm.classmgr.VmConstClass;
-import org.jnode.vm.classmgr.VmConstantPool;
 import org.jnode.vm.classmgr.VmMethod;
 import org.jnode.vm.classmgr.VmStaticField;
 import org.jnode.vm.classmgr.VmType;
@@ -67,8 +66,6 @@ import org.vmmagic.unboxed.Address;
 import org.vmmagic.unboxed.Extent;
 import org.vmmagic.unboxed.ObjectReference;
 import org.vmmagic.unboxed.Offset;
-import sun.nio.ch.Interruptible;
-import sun.reflect.annotation.AnnotationType;
 
 /**
  * System support for the Virtual Machine
@@ -186,28 +183,14 @@ public final class VmSystem {
 
     private static void initOpenJDKSpecifics() {
         //todo this will be moved to java.lang.System during openjdk integration
-        sun.misc.SharedSecrets.setJavaLangAccess(new sun.misc.JavaLangAccess() {
-            public sun.reflect.ConstantPool getConstantPool(Class klass) {
-                return new VmConstantPool(VmType.fromClass(klass));
-            }
-
-            public void setAnnotationType(Class klass, AnnotationType type) {
-                klass.setAnnotationType(type);
-            }
-
-            public AnnotationType getAnnotationType(Class klass) {
-                return klass.getAnnotationType();
-            }
-
-            public <E extends Enum<E>> E[] getEnumConstantsShared(Class<E> klass) {
-                return klass.getEnumConstantsShared();
-            }
-
-            public void blockedOn(Thread t, Interruptible b) {
-                //t.blockedOn(b);
-                throw new UnsupportedOperationException();
-            }
-        });
+        // Done: java.lang.System now installs the complete sun.misc.JavaLangAccess
+        // (getConstantPool, the annotation methods, getEnumConstantsShared,
+        // blockedOn, registerShutdownHook, getStackTraceDepth and
+        // getStackTraceElement), so the override this method used to set here is
+        // gone. It could not be kept: the 7-level interface gained three methods,
+        // and its implementation lived in this package while the backing
+        // Throwable methods are package-private in java.lang. Nothing in the VM
+        // or the classlib used this accessor's getConstantPool.
 
         // Trigger initialization of the global environment variables.
         System.getenv();
@@ -295,7 +278,7 @@ public final class VmSystem {
 //        res.put("java.awt.printerjob", "");
         //todo
         res.put("java.class.path", ":");
-        res.put("java.class.version", "50.0");
+        res.put("java.class.version", "51.0");
         res.put("java.compiler", "Internal"); //todo is this needed?
         res.put("java.endorsed.dirs", "/jifs/lib/");
         res.put("java.ext.dirs", "/jifs/lib/");
@@ -306,11 +289,11 @@ public final class VmSystem {
         res.put("java.runtime.version", vm.getVersion());
         res.put("java.specification.name", "Java Platform API Specification");
         res.put("java.specification.vendor", "Sun Microsystems Inc.");
-        res.put("java.specification.version", "1.6");
+        res.put("java.specification.version", "1.7");
         res.put("java.vendor", "JNode.org");
         res.put("java.vendor.url", "http://jnode.org");
         res.put("java.vendor.url.bug", "http://jnode.org");
-        res.put("java.version", "1.6");
+        res.put("java.version", "1.7");
         res.put("java.vm.info", "JNode");
         res.put("java.vm.name", "JNode");
         res.put("java.vm.specification.name", "Java Virtual Machine Specification");

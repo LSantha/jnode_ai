@@ -136,6 +136,13 @@ sun.nio.cs.StreamDecoder
 sun.nio.cs.ThreadLocalCoders
 sun.nio.cs.Unicode*
 sun.nio.cs.UTF*
+// jnode: PreHashedMap is the abstract supertype of the StandardCharsets
+// alias/class/cache tables, and StandardCharsets is constructed during the
+// first PrintStream (Vmsystem.getSystemOut), which runs before loadInitJar.
+// Without it the class is not in the boot image and cannot be read from an
+// initjar that is not mounted yet.
+sun.util.PreHashedMap
+java.util.NoSuchElementException
 
 // org.mmtk.plan
 // org.mmtk.policy

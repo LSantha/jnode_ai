@@ -38,7 +38,7 @@ class NativeThrowable {
     private static int BACKTRACE_OFFSET = ((VmInstanceField) VmType.fromClass(Throwable.class).
         getField("backtrace")).getOffset();
 
-    private static synchronized Throwable fillInStackTrace(Throwable instance){
+    private static synchronized Throwable fillInStackTrace(Throwable instance, int dummy){
         ObjectReference.fromObject(instance).toAddress().add(BACKTRACE_OFFSET).
                 store(ObjectReference.fromObject(VmThread.getStackTrace(VmProcessor.current().getCurrentThread())));
         return instance;

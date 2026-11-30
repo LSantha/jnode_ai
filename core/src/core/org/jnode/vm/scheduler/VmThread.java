@@ -711,8 +711,16 @@ public abstract class VmThread extends VmSystemObject implements org.jnode.vm.fa
 
     /**
      * Map a JNode VM-level thread state onto the HotSpot {@code threadStatus}
-     * value understood by {@code sun.misc.VM.toThreadState(int)}. The values
-     * are those advertised by {@code NativeVM.getThreadStateValues()}.
+     * value understood by {@code sun.misc.VM.toThreadState(int)}.
+     * <p>
+     * The 7-level {@code sun.misc.VM} replaced the 6-era
+     * {@code getThreadStateValues} table with a switch over the JVMTI
+     * thread-state bits, so the mirrored value must carry those bits:
+     * {@code ALIVE=0x0001}, {@code TERMINATED=0x0002},
+     * {@code RUNNABLE=0x0004}, {@code WAITING_INDEFINITELY=0x0010},
+     * {@code WAITING_WITH_TIMEOUT=0x0020} and
+     * {@code BLOCKED_ON_MONITOR_ENTER=0x0400}. A status of 0 means NEW (the
+     * ALIVE bit is clear).
      *
      * @param state one of the VmThread state constants
      * @return the HotSpot threadStatus value
@@ -720,23 +728,23 @@ public abstract class VmThread extends VmSystemObject implements org.jnode.vm.fa
     private static int toJavaThreadStatus(int state) {
         switch (state) {
             case CREATED:
-                return 0; // NEW
+                return 0; // NEW (no ALIVE bit)
             case RUNNING:
             case YIELDING:
             case SUSPENDED:
-                return 1; // RUNNABLE (no Java equivalent for a suspended thread)
+                return 1 | 0x0004; // ALIVE | RUNNABLE
             case WAITING_ENTER:
-                return 2; // BLOCKED
+                return 1 | 0x0400; // ALIVE | BLOCKED_ON_MONITOR_ENTER
             case WAITING_NOTIFY:
-                return 4; // WAITING
+                return 1 | 0x0010; // ALIVE | WAITING_INDEFINITELY
             case WAITING_NOTIFY_TIMEOUT:
             case ASLEEP:
-                return 8; // TIMED_WAITING (sleep, wait(t), join(t))
+                return 1 | 0x0020; // ALIVE | WAITING_WITH_TIMEOUT
             case STOPPED:
             case DESTROYED:
-                return 16; // TERMINATED
+                return 1 | 0x0002; // ALIVE | TERMINATED
             default:
-                return 1;
+                return 1 | 0x0004; // ALIVE | RUNNABLE
         }
     }
 
