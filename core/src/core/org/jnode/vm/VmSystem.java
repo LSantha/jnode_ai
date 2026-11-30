@@ -134,8 +134,6 @@ public final class VmSystem {
             systemLoader = loader;
             loader.initialize();
 
-            VmSystem.out = getSystemOut();
-
             // Initialize VmThread
             VmThread.initialize();
 
@@ -168,6 +166,22 @@ public final class VmSystem {
 
             // Setup class loading & compilation service
             LoadCompileService.start();
+
+            /* jnode: the boot output stream, and the locale that follows it,
+               are constructed here rather than above as they used to be.
+               The 6-level PrintStream constructor allocated nothing and loaded
+               no classes, so getSystemOut() could run immediately after the
+               classloader was up. The 7-level one constructs an
+               OutputStreamWriter, which pulls in sun.nio.cs.StreamEncoder and
+               the whole charset provider chain and allocates their tables -
+               work that needs the heap manager, the thread machinery and the
+               compile service that are only ready by this point. VmSystem.out
+               is not read anywhere during the steps above (BootLog writes
+               through Unsafe.debug), and java.lang.System's own static
+               initializer, which asks for the same stream via makeSystemOut0,
+               cannot have run yet because System.getProperties below is the
+               first thing that touches it. */
+            VmSystem.out = getSystemOut();
 
             // Load the initial jarfile
             initJar = loadInitJar(rm);
