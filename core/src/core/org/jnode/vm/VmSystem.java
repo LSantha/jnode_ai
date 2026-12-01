@@ -196,15 +196,16 @@ public final class VmSystem {
     }
 
     private static void initOpenJDKSpecifics() {
-        //todo this will be moved to java.lang.System during openjdk integration
-        // Done: java.lang.System now installs the complete sun.misc.JavaLangAccess
-        // (getConstantPool, the annotation methods, getEnumConstantsShared,
-        // blockedOn, registerShutdownHook, getStackTraceDepth and
-        // getStackTraceElement), so the override this method used to set here is
-        // gone. It could not be kept: the 7-level interface gained three methods,
-        // and its implementation lived in this package while the backing
-        // Throwable methods are package-private in java.lang. Nothing in the VM
-        // or the classlib used this accessor's getConstantPool.
+        /* java.lang.System installs the complete sun.misc.JavaLangAccess in
+           initializeSystemClass(), but HotSpot calls that method from native
+           code after System is initialized and JNode has no such hook - it was
+           never called here. Without the accessor, AnnotationType.getInstance()
+           dereferences a null SharedSecrets.getJavaLangAccess() the first time
+           ClassDecoder asks for a class's annotations, which broke the security
+           plugin during startup. JNodeJavaLangAccess carries the same
+           implementation and is installed here, where the heap, the threads and
+           the compile service are all up. */
+        JNodeJavaLangAccess.install();
 
         // Trigger initialization of the global environment variables.
         System.getenv();

@@ -647,25 +647,30 @@ public final class SwingToolkit extends JNodeToolkit {
         log.debug("onInitialize");
 
         // Set the repaint manager
-
-        RepaintManager.setCurrentManager(repaintManager = new RepaintManager() {
-            private WeakHashMap<Component, BufferedImage> bufferMap = new WeakHashMap<Component, BufferedImage>();
-            @SuppressWarnings("unused")
-            private final Component DEFA_KEY = new Component() {
-                private static final long serialVersionUID = 1L;
-            };
-
-            @Override
-            public Image getOffscreenBuffer(Component c, int proposedWidth, int proposedHeight) {
-                BufferedImage buffer = bufferMap.get(c);
-                if (buffer == null || buffer.getWidth() < proposedWidth || buffer.getHeight() < proposedHeight) {
-                    buffer = new BufferedImage(proposedWidth, proposedHeight, BufferedImage.TYPE_INT_ARGB);
-                    bufferMap.put(c, buffer);
-                }
-
-                return buffer;
+        RepaintManager.setCurrentManager(repaintManager = new SwingRepaintManager(new JNodeAwtContext() {
+            public JComponent getAwtRoot() {
+                final JNodeAwtContext ctx = getAwtContext();
+                return (ctx == null) ? null : ctx.getAwtRoot();
             }
-        });
+
+            public JDesktopPane getDesktop() {
+                final JNodeAwtContext ctx = getAwtContext();
+                return (ctx == null) ? null : ctx.getDesktop();
+            }
+
+            public void adjustDesktopSize(int width, int height) {
+                getAwtContext().adjustDesktopSize(width, height);
+            }
+
+            public void setBackgroundImage(BufferedImage img) {
+                getAwtContext().setBackgroundImage(img);
+            }
+
+            public Component getTopLevelRootComponent() {
+                final JNodeAwtContext ctx = getAwtContext();
+                return (ctx == null) ? null : ctx.getTopLevelRootComponent();
+            }
+        }));
 
         try {
             MetalLookAndFeel.setCurrentTheme(new JNodeOceanTheme());

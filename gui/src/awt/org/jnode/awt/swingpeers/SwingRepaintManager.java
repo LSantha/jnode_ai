@@ -100,17 +100,21 @@ final class SwingRepaintManager extends RepaintManager {
      * @see javax.swing.RepaintManager#paintDirtyRegions()
      */
     public void paintDirtyRegions() {
-        super.paintDirtyRegions();
-        /*
+        /* jnode: paint the accumulated dirty region straight through the AWT
+           root into the desktop peer's screen graphics, which is what the
+           pre-7 JNode repaint manager did. Upstream's implementation paints
+           through the offscreen buffers of RepaintManager.getOffscreenBuffer()
+           - this port has no native window to blit them through, so those
+           buffers end up visible as grey flicker (Tetris board, desktop) while
+           the rest of the screen keeps the last painted content. */
         if ((!shutdown) && !dirtyRegion.isEmpty()) {
             final JComponent root = context.getAwtRoot();
             if (root != null) {
-                Rectangle r = new Rectangle(dirtyRegion);
+                final Rectangle r = new Rectangle(dirtyRegion);
                 dirtyRegion.setRect(0, 0, 0, 0);
                 root.paintImmediately(r);
             }
         }
-        */
     }
 
     /**

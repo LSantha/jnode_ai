@@ -57,8 +57,9 @@
       <export name="sun.net.InetAddressCachePolicy"/>
       <export name="sun.net.idn.Punycode"/>
       <export name="sun.net.idn.StringPrep"/>
-      <export name="sun.net.util.IPAddressUtil"/>
+      <export name="sun.net.util.*"/>
       <export name="sun.net.www.*"/>
+      <export name="sun.net.www.protocol.file.*"/>
       <export name="sun.net.www.protocol.jar.*"/>
       <export name="sun.net.www.protocol.http.InMemoryCookieStore"/>
       <export name="sun.net.spi.nameservice.NameService"/>

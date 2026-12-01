@@ -50,6 +50,7 @@ import java.awt.image.VolatileImage;
 import java.awt.peer.ContainerPeer;
 import java.awt.peer.FramePeer;
 import org.apache.log4j.Logger;
+import org.jnode.awt.JNodeAwtContext;
 import org.jnode.awt.JNodeGenericPeer;
 import org.jnode.awt.JNodeGraphics2D;
 import org.jnode.awt.GraphicsFactory;
@@ -354,11 +355,23 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
     /**
      * Response on paint events.
      */
-    @SuppressWarnings("unused")
     private void processPaintEvent(PaintEvent event) {
         final Graphics g = getGraphics();
         if (g != null) {
-            if (event.getID() == PaintEvent.PAINT) {
+            /* jnode: paint the Swing root (the content pane) rather than the
+               JFrame wrapper. The AWT root paints itself and all of its
+               lightweight children in one pass, which is what the old
+               SwingRepaintManager did; JFrame.paint() alone only walks the
+               heavyweight child callback and leaves the desktop blank in this
+               port. The event rectangle is used as the clip, as on any other
+               peer, so only the damaged area is repainted. */
+            final JNodeAwtContext ctx = toolkit.getAwtContext();
+            final javax.swing.JComponent root = (ctx != null) ? ctx.getAwtRoot() : null;
+            if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
+                final Rectangle r = event.getUpdateRect();
+                g.setClip(r.x, r.y, r.width, r.height);
+                root.paint(g);
+            } else if (event.getID() == PaintEvent.PAINT) {
                 targetComponent.paint(g);
             } else {
                 targetComponent.update(g);
@@ -375,7 +388,7 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
         switch (id) {
             case PaintEvent.PAINT:
             case PaintEvent.UPDATE: {
-                //processPaintEvent((PaintEvent)event);
+                processPaintEvent((PaintEvent) event);
                 break;
             }
             case KeyEvent.KEY_PRESSED:

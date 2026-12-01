@@ -37,6 +37,7 @@
       <export name="javax.security.cert.*"/>
       <export name="javax.security.sasl.*"/>
 
+      <export name="com.sun.awt.*"/>
       <export name="javax.swing.*"/>
       <export name="javax.swing.border.*"/>
       <export name="javax.swing.colorchooser.*"/>

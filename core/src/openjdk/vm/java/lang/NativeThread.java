@@ -142,7 +142,24 @@ class NativeThread {
     }
 
     private static long fieldOffset(String name) throws NoSuchFieldException {
-        return UNSAFE.objectFieldOffset(Thread.class.getDeclaredField(name));
+        // jnode: do NOT use Thread.class.getDeclaredField() here. Reflective
+        // member access goes through AccessibleObject.checkMemberAccess(),
+        // which calls System.getSecurityManager() and therefore triggers
+        // java.lang.System.<clinit>. That initializer runs
+        // NativeSystem.makeSystemOut0() -> VmSystem.getSystemOut() -> the JDK 7
+        // PrintStream and charset provider chain, all before the heap manager,
+        // the thread machinery and LoadCompileService are up. That chain ends
+        // up calling Thread.currentThread() (ThreadLocal) and
+        // Integer.valueOf(0) (during a runtime JIT compile) while
+        // IntegerCache.<clinit> is still in progress, which faults on the not
+        // yet assigned IntegerCache.cache. The VmType field table gives the
+        // same offsets without loading or initializing any Java class.
+        final org.jnode.vm.classmgr.VmField field = VmType.fromClass(Thread.class)
+            .getField(name);
+        if (field == null) {
+            throw new NoSuchFieldException(name);
+        }
+        return ((org.jnode.vm.classmgr.VmInstanceField) field).getOffset();
     }
 
     /**
