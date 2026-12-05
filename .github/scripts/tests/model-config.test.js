@@ -41,8 +41,24 @@ test("every role in the map resolves to a model and a variant", () => {
   for (const role of Object.keys(ROLE_MODELS)) {
     const r = modelFor(role);
     assert.ok(r.model, role + " has no model");
-    assert.ok(r.variant, role + " has no variant");
+    // A variant is allowed to be the empty string: that means the endpoint
+    // exposes no variant for the model and the run must be sent without one.
+    assert.notStrictEqual(r.variant, undefined, role + " has no variant");
   }
+});
+
+test("a model with no variants resolves to an empty variant, not the default", () => {
+  // Verified against the live endpoint: every effort value is rejected as
+  // "Variant unavailable" for mimo-v2.6-flash-free.
+  assert.strictEqual(variantFor("opencode/mimo-v2.6-flash-free"), "");
+  assert.strictEqual(modelFor("coding").model, "opencode/mimo-v2.6-flash-free");
+  assert.strictEqual(modelFor("coding").variant, "");
+});
+
+test("models with an effort ladder keep a non-empty variant", () => {
+  assert.strictEqual(variantFor("opencode/beam-free"), "max");
+  assert.strictEqual(variantFor("opencode/deepseek-v4.1-flash-free"), "max");
+  assert.strictEqual(variantFor("opencode/never-listed"), DEFAULT_VARIANT);
 });
 
 test("an unknown role throws rather than defaulting silently", () => {

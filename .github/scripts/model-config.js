@@ -19,7 +19,12 @@
  *   - MODEL_VARIANTS: the effort each model wants. Only list a model when its
  *     preference differs from DEFAULT_VARIANT, so there is no dead entry to
  *     maintain. An unlisted model keeps the default rather than failing the
- *     job on a typo here.
+ *     job on a typo here. An entry whose value is the EMPTY STRING means the
+ *     endpoint exposes no variant for that model at all: the run must be sent
+ *     without one, because every value the endpoint accepts for other models is
+ *     rejected as "Variant unavailable" for it. Verified against the live
+ *     endpoint 2026-12-02: opencode/mimo-v2.6-flash-free rejects none, low,
+ *     medium, minimal, xhigh, max and thinking.
  */
 'use strict';
 
@@ -28,6 +33,7 @@
 // included). OpenCode's accepted set is provider-dependent, so the record is
 // per model rather than one global value.
 const MODEL_VARIANTS = {
+  "opencode/mimo-v2.6-flash-free": "",
   "opencode/beam-free": "max",
   "opencode/deepseek-v4.1-flash-free": "max"
 };
@@ -40,7 +46,14 @@ const DEFAULT_VARIANT = "high";
 // coding is the workhorse: every ticket's DEV turn and every /oc fix, and the
 // review role is deliberately a different model, so the work is checked by
 // something other than what wrote it. History of this slot, newest first:
-//   - beam-free at max (from 2026-11-20): a coding-focused 501B sparse MoE
+//   - mimo-v2.6-flash-free (from 2026-12-02): the maintainer's pick, replacing
+//     beam. It exposes NO variant on the endpoint (verified: none/low/medium/
+//     minimal/xhigh/max/thinking are all rejected as "Variant unavailable"), so
+//     it is listed with an empty variant value and runs without one - do not
+//     give it an effort entry. Free, 200k context, 32k output, multimodal
+//     coding positioning; still no effort control, which is the main loss
+//     against beam's low..max ladder.
+//   - beam-free at max (2026-11-20 to 2026-12-02): a coding-focused 501B sparse MoE
 //     (23B active) with a 1M context and an effort ladder to max. Promoted
 //     when inkling-2-small-free was marked deprecated and the endpoint began
 //     answering "Model unavailable" - the role would have failed every DEV
@@ -68,7 +81,7 @@ const DEFAULT_VARIANT = "high";
 //
 // review runs deepseek-v4.1-flash-free at max (from 2026-11-09), back in the
 // slot it held before inkling, at the maintainer's request for the second JFAT
-// round. The independence the slot exists for is preserved: beam writes,
+// round. The independence the slot exists for is preserved: mimo writes,
 // deepseek checks. Two consequences worth knowing, both benign:
 //   - review and triage are now the same model, so the reviewer is no longer a
 //     third family independent of the triager - only of the writer.
@@ -77,13 +90,20 @@ const DEFAULT_VARIANT = "high";
 //     below posts a review on another known model without editing this file,
 //     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
-  coding: "opencode/beam-free",
+  coding: "opencode/mimo-v2.6-flash-free",
   review: "opencode/deepseek-v4.1-flash-free",
   triage: "opencode/deepseek-v4.1-flash-free"
 };
 
+// variantFor must distinguish "not listed" (take the default) from "listed with
+// an empty value" (the model has no variant; send none). A plain || would turn
+// the empty entry into the default and fail the run, which is exactly the bug
+// this map shape exists to prevent.
 function variantFor(model) {
-  return MODEL_VARIANTS[model] || DEFAULT_VARIANT;
+  if (Object.prototype.hasOwnProperty.call(MODEL_VARIANTS, model)) {
+    return MODEL_VARIANTS[model];
+  }
+  return DEFAULT_VARIANT;
 }
 
 function modelFor(role) {
