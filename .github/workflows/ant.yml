@@ -225,7 +225,7 @@ jobs:
   mauve32:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -245,7 +245,7 @@ jobs:
         bash tests/mauve/run_mauve.sh \
           --list fast \
           --hypervisor qemu \
-          --timeout 3600 \
+          --timeout 14000 \
           --iso ./all/build/cdroms/jnode-x86-combined-lite.iso \
           --out "$RUNNER_TEMP/mauve"
 

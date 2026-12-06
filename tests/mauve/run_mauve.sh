@@ -145,14 +145,16 @@ if [[ "$HYPERVISOR" == "vbox" ]]; then
 elif [[ "$HYPERVISOR" == "qemu" ]]; then
     : > "$BOOT_LOG"
     : > "$CONSOLE_LOG"
-    qemu-system-x86_64 -machine accel=tcg -m 2048 \
+    # Bound the run: if the guest does not power off within TIMEOUT, QEMU is
+    # killed and the (already flushed) results are still collected from the FAT.
+    timeout "$TIMEOUT" qemu-system-x86_64 -machine accel=tcg -m 2048 \
         -cdrom "$ISO_CI" \
         -drive "file=$FAT_IMG,if=ide,index=0,format=raw" \
         -boot order=d \
         -serial "file:$BOOT_LOG" \
         -serial "file:$CONSOLE_LOG" \
         -display none 2>/dev/null || true
-    echo "QEMU exited"
+    echo "QEMU exited (or timed out after ${TIMEOUT}s)"
 else
     echo "ERROR: unknown hypervisor: $HYPERVISOR" >&2
     exit 2
