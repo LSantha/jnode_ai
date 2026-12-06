@@ -7,13 +7,51 @@
 msg_file="$1"
 
 # Where the model comes from, in priority order:
-#   1. OPENCODE_MODEL - exported by the CI workflows for the run that made the
-#      commit, so it is exact for that run and always wins.
-#   2. the operator's current selection in opencode.json - the automatic local
-#      source. It is the configured model, so it follows a model switch without
-#      anyone re-exporting anything. It is an approximation only when a session
-#      was started with an explicit --model that differs from the config.
+#   1. OPENCODE_MODEL - exported per CI run, exact for the run that committed.
+#   2. the live session row in opencode.db, keyed by OPENCODE_SESSION_ID, which
+#      every agent shell already exports. This is the source that survives
+#      concurrent sessions: two sessions running different models each resolve
+#      their own, and the row is updated when a session switches model, so it
+#      cannot go stale the way a stored value would. session_v2 holds the
+#      current row; the legacy session table still shows an earlier model of
+#      the same id, so it must not be read.
+#   3. the operator's current selection in opencode.json - a single global
+#      value, so it is only a last resort: correct when one session is active,
+#      wrong as soon as two sessions run different models.
+# Nothing found: stamp nothing. Never block or rewrite a human commit.
 model="$OPENCODE_MODEL"
+
+if [ -z "$model" ] && [ -n "$OPENCODE_SESSION_ID" ]; then
+    db="${OPENCODE_DATA_HOME:-$HOME/.local/share/opencode}/opencode.db"
+    if [ -f "$db" ] && command -v python3 >/dev/null 2>&1; then
+        model=$(timeout 5 python3 - "$db" "$OPENCODE_SESSION_ID" <<'PY' 2>/dev/null
+import json, sqlite3, sys
+try:
+    con = sqlite3.connect('file:%s?mode=ro' % sys.argv[1], uri=True)
+    row = con.execute(
+        'select model from session_v2 where id = ? limit 1', (sys.argv[2],)).fetchone()
+except Exception:
+    sys.exit(0)
+if not row or not row[0]:
+    sys.exit(0)
+try:
+    m = json.loads(row[0])
+except Exception:
+    sys.exit(0)
+mid, pid = m.get('id'), m.get('providerID')
+if not mid:
+    sys.exit(0)
+if pid and mid.startswith(pid + '/'):
+    sys.stdout.write(mid)          # id already carries the provider
+elif pid:
+    sys.stdout.write(pid + '/' + mid)
+else:
+    sys.stdout.write(mid)
+PY
+)
+    fi
+fi
+
 if [ -z "$model" ]; then
     for cfg in "${OPENCODE_CONFIG_HOME:-}" "$HOME/.config/opencode/opencode.json" \
         "$HOME/.opencode/opencode.json"; do
