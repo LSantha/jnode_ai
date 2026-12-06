@@ -8,18 +8,20 @@ msg_file="$1"
 
 # Where the model comes from, in priority order:
 #   1. OPENCODE_MODEL - exported per CI run, exact for the run that committed.
-#   2. the live session row in opencode.db, keyed by OPENCODE_SESSION_ID, which
-#      every agent shell already exports. This is the source that survives
-#      concurrent sessions: two sessions running different models each resolve
-#      their own, and the row is updated when a session switches model, so it
-#      cannot go stale the way a stored value would. session_v2 holds the
-#      current row; the legacy session table still shows an earlier model of
-#      the same id, so it must not be read.
-#   3. the operator's current selection in opencode.json - a single global
-#      value, so it is only a last resort: correct when one session is active,
-#      wrong as soon as two sessions run different models.
+#   2. ASSISTED_BY - the same contract for any other agent (Kilo Code, a
+#      wrapper script, a future CI) that can set an env var. An explicit
+#      statement always beats inference.
+#   3. the live session row in opencode.db, keyed by OPENCODE_SESSION_ID, which
+#      only an OpenCode shell exports. Two concurrent OpenCode sessions running
+#      different models each resolve their own, and the row is updated on a
+#      model switch, so it cannot go stale. session_v2 holds the current row;
+#      the legacy session table still shows an earlier model of the same id.
+#   4. the operator's selection in opencode.json, but ONLY inside an OpenCode
+#      shell: it is a single global value, so in a Kilo Code or plain terminal
+#      it would name the wrong agent. Absent that evidence, stamp nothing.
 # Nothing found: stamp nothing. Never block or rewrite a human commit.
 model="$OPENCODE_MODEL"
+[ -n "$model" ] || model="$ASSISTED_BY"
 
 if [ -z "$model" ] && [ -n "$OPENCODE_SESSION_ID" ]; then
     db="${OPENCODE_DATA_HOME:-$HOME/.local/share/opencode}/opencode.db"
@@ -52,7 +54,7 @@ PY
     fi
 fi
 
-if [ -z "$model" ]; then
+if [ -z "$model" ] && [ -n "$OPENCODE_SESSION_ID" ]; then
     for cfg in "${OPENCODE_CONFIG_HOME:-}" "$HOME/.config/opencode/opencode.json" \
         "$HOME/.opencode/opencode.json"; do
         [ -n "$cfg" ] || continue
