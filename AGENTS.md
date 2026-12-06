@@ -59,6 +59,17 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 - Never push force to main/master
 - Don't commit secrets or credentials
 
+## Commit attribution (all agents, any harness)
+
+`.github/hooks/prepare-commit-msg` appends an `Assisted-by: <model>` trailer to
+commits. `.github/AGENTS.md` holds the full source precedence.
+
+If you are **not** OpenCode (Kilo Code, another harness, a wrapper): export
+`ASSISTED_BY=<provider>/<model>` before committing. The OpenCode-specific
+sources are gated on `OPENCODE_SESSION_ID` and will not fire here, so without
+that variable your commits carry no trailer. A missing trailer is deliberate -
+it is preferred over crediting the wrong agent.
+
 ## Key Files
 
 - `all/conf/default-plugin-list.xml` - Default plugins
