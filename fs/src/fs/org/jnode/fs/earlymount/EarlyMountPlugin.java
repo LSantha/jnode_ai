@@ -329,8 +329,13 @@ public class EarlyMountPlugin extends Plugin {
             if (part.length() == 0) {
                 continue;
             }
-            path.append('/').append(part);
+            if (path.length() > 0) {
+                path.append('/');
+            }
+            path.append(part);
             // Returns false if it already exists, which is fine.
+            // VMFileSystemAPI.getEntry() rejects paths with a leading '/',
+            // so we build relative paths here (e.g. "mnt/hda0", not "/mnt/hda0").
             api.mkDir(path.toString());
         }
     }
