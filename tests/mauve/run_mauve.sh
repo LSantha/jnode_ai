@@ -170,9 +170,22 @@ elif [[ "$HYPERVISOR" == "qemu" ]]; then
     poll_start=$SECONDS
     echo "Booting qemu (pid $qemu_pid); waiting up to ${TIMEOUT}s for the guest to halt..."
     # Stop waiting on the halt marker or on QEMU exiting early (crash/reboot).
-    if timeout "$TIMEOUT" bash -c \
-        'until grep -q "System has finished" "$1" || ! kill -0 "$2" 2>/dev/null; do sleep 2; done' \
-        _ "$BOOT_LOG" "$qemu_pid"; then
+    # Heartbeat every 60s: the stall watchdog cancels jobs whose log has been
+    # quiet for 25 minutes, which a slow-list run easily exceeds.
+    halted=0
+    waited=0
+    while (( waited < TIMEOUT )); do
+        if grep -q "System has finished" "$BOOT_LOG" || ! kill -0 "$qemu_pid" 2>/dev/null; then
+            halted=1
+            break
+        fi
+        sleep 2
+        waited=$(( waited + 2 ))
+        if (( waited % 60 == 0 )); then
+            echo "  still running... ${waited}s"
+        fi
+    done
+    if (( halted )); then
         sleep 2  # let the final serial writes drain
         if grep -q "System has finished" "$BOOT_LOG"; then
             echo "Guest halted after $(( SECONDS - poll_start ))s"
