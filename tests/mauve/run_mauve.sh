@@ -10,6 +10,11 @@
 #   run_mauve.sh [--list fast|slow] [--classes FILE] [--hypervisor vbox|qemu]
 #                [--timeout SECS] [--out DIR] [--iso PATH]
 #
+# --timeout is a ceiling for a hung guest only: the VM is stopped as soon as
+# the guest halts (the 'System has finished' boot-log marker), so a healthy
+# fast-list run finishes in ~10 minutes whatever the ceiling is.  The default
+# is 2x the observed fast-list runtime.
+#
 # Exit status: 0 = clean, 1 = run/collections failed, 2 = failures/errors present.
 
 set -euo pipefail
@@ -20,7 +25,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 HYPERVISOR="vbox"
 LIST="fast"
 CLASSES_FILE=""
-TIMEOUT=600
+TIMEOUT=1200
 BUILD_DIR="/tmp/jnode-mauve-out"
 ISO_SRC="$ROOT/all/build/cdroms/jnode-x86-lite.iso"
 VM_NAME="JNode-mauve-ci"
@@ -67,6 +72,8 @@ echo ""
 cleanup() {
     if [[ "$HYPERVISOR" == "vbox" ]]; then
         VBoxManage controlvm "$VM_NAME" poweroff 2>/dev/null || true
+    elif [[ "$HYPERVISOR" == "qemu" && -n "${qemu_pid:-}" ]]; then
+        kill "$qemu_pid" 2>/dev/null || true
     fi
 }
 trap cleanup EXIT
@@ -145,16 +152,39 @@ if [[ "$HYPERVISOR" == "vbox" ]]; then
 elif [[ "$HYPERVISOR" == "qemu" ]]; then
     : > "$BOOT_LOG"
     : > "$CONSOLE_LOG"
-    # Bound the run: if the guest does not power off within TIMEOUT, QEMU is
-    # killed and the (already flushed) results are still collected from the FAT.
-    timeout "$TIMEOUT" qemu-system-x86_64 -machine accel=tcg -m 2048 \
+    # Wait for the guest to halt instead of burning the whole timeout: JNode's
+    # halt does not power off QEMU, so a foreground run sits idle until
+    # `timeout` kills it (observed on the fast list: the guest halts ~9 min
+    # after boot, but the 14000s ceiling then idled the job for ~3h45m).
+    # Run QEMU in the background and poll the boot log for the halt marker.
+    # The timeout is now only a ceiling for a hung guest: it fails fast, and
+    # the already-flushed results are still collected from the FAT either way.
+    qemu-system-x86_64 -machine accel=tcg -m 2048 \
         -cdrom "$ISO_CI" \
         -drive "file=$FAT_IMG,if=ide,index=0,format=raw" \
         -boot order=d \
         -serial "file:$BOOT_LOG" \
         -serial "file:$CONSOLE_LOG" \
-        -display none 2>/dev/null || true
-    echo "QEMU exited (or timed out after ${TIMEOUT}s)"
+        -display none >/dev/null 2>&1 &
+    qemu_pid=$!
+    poll_start=$SECONDS
+    echo "Booting qemu (pid $qemu_pid); waiting up to ${TIMEOUT}s for the guest to halt..."
+    # Stop waiting on the halt marker or on QEMU exiting early (crash/reboot).
+    if timeout "$TIMEOUT" bash -c \
+        'until grep -q "System has finished" "$1" || ! kill -0 "$2" 2>/dev/null; do sleep 2; done' \
+        _ "$BOOT_LOG" "$qemu_pid"; then
+        sleep 2  # let the final serial writes drain
+        if grep -q "System has finished" "$BOOT_LOG"; then
+            echo "Guest halted after $(( SECONDS - poll_start ))s"
+        else
+            echo "QEMU exited before the guest halted ($(( SECONDS - poll_start ))s)"
+        fi
+    else
+        echo "TIMEOUT: guest did not halt within ${TIMEOUT}s"
+    fi
+    kill "$qemu_pid" 2>/dev/null || true
+    wait "$qemu_pid" 2>/dev/null || true
+    echo "QEMU stopped"
 else
     echo "ERROR: unknown hypervisor: $HYPERVISOR" >&2
     exit 2
