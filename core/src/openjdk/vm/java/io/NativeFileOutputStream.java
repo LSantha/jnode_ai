@@ -74,9 +74,7 @@ class NativeFileOutputStream {
         try {
             api = VMIOUtils.getAPI();
         } catch (IOException ioe) {
-            final FileNotFoundException fnfe = new FileNotFoundException(name);
-            fnfe.initCause(ioe);
-            throw fnfe;
+            throw NativeOpenFailure.wrap(name, ioe);
         }
         final VMFileHandle handle;
         try {
@@ -86,9 +84,7 @@ class NativeFileOutputStream {
                 handle.setPosition(handle.getLength());
             }
         } catch (IOException ioe) {
-            final FileNotFoundException fnfe = new FileNotFoundException(name);
-            fnfe.initCause(ioe);
-            throw fnfe;
+            throw NativeOpenFailure.wrap(name, ioe);
         }
         if (handle == null) {
             throw new FileNotFoundException(name);
@@ -105,9 +101,7 @@ class NativeFileOutputStream {
             } catch (IOException ignored) {
                 // preserve the original failure
             }
-            final FileNotFoundException fnfe = new FileNotFoundException(name);
-            fnfe.initCause(ioe);
-            throw fnfe;
+            throw NativeOpenFailure.wrap(name, ioe);
         }
     }
 

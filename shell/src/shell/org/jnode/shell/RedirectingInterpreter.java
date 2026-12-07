@@ -333,7 +333,7 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                 }
             } catch (IOException ex) {
                 throw new ShellInvocationException("cannot open '" +
-                        desc.fromFileName.text + "': " + ex.getMessage());
+                        desc.fromFileName.text + "': " + ex.getMessage(), ex);
             }
             try {
                 if (desc.toFileName != null) {
@@ -341,7 +341,7 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                 }
             } catch (IOException ex) {
                 throw new ShellInvocationException("cannot open '" +
-                        desc.toFileName.text + "': " + ex.getMessage());
+                        desc.toFileName.text + "': " + ex.getMessage(), ex);
             }
             desc.commandLine.setStreams(new CommandIO[] {in, out, err, CommandLine.DEFAULT_STDERR});
             return shell.invoke(desc.commandLine, null, null);
@@ -384,7 +384,7 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                     }
                 } catch (IOException ex) {
                     throw new ShellInvocationException("cannot open '" +
-                            desc.fromFileName.text + "': " + ex.getMessage());
+                            desc.fromFileName.text + "': " + ex.getMessage(), ex);
                 }
                 try {
                     // redirect to
@@ -394,7 +394,7 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                     }
                 } catch (IOException ex) {
                     throw new ShellInvocationException("cannot open '" +
-                            desc.toFileName + "': " + ex.getMessage());
+                            desc.toFileName.text + "': " + ex.getMessage(), ex);
                 }
                 if (stageNo > 0) {
                     // pipe from
