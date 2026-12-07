@@ -336,30 +336,39 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
         //   cmd=run /mnt/hda0/autorun.ini
         // GRUB appends loaded module paths (e.g. " /tests.jgz") to the kernel
         // command line; those are stripped so they are not passed as arguments.
-        final String cmdLine = System.getProperty(CMDLINE_PROPERTY_NAME, "");
-        int from = 0;
-        while (true) {
-            final int at = cmdLine.indexOf(COMMAND_KEY, from);
-            if (at < 0) {
-                break;
-            }
-            final int start = at + COMMAND_KEY.length();
-            final int next = cmdLine.indexOf(' ' + COMMAND_KEY, start);
-            final String cmd = stripModulePaths(((next < 0) ? cmdLine.substring(start)
-                    : cmdLine.substring(start, next)).trim());
-            try {
-                if (cmd.length() > 0) {
-                    runCommand(cmd);
+        //
+        // Only the boot shell (the shell started with the 'boot' Main-Class-Arg)
+        // processes the kernel command line.  Every other CommandShell shares
+        // the same system properties, e.g. the serial console shell started by
+        // SerialConsolePlugin, and would otherwise run every 'cmd=' command a
+        // second time, racing the boot shell for the redirection targets and
+        // other resources used by those commands.
+        if (bootShell) {
+            final String cmdLine = System.getProperty(CMDLINE_PROPERTY_NAME, "");
+            int from = 0;
+            while (true) {
+                final int at = cmdLine.indexOf(COMMAND_KEY, from);
+                if (at < 0) {
+                    break;
                 }
-            } catch (Throwable ex) {
-                errPW.println("Error while processing bootarg commands: "
-                        + ex.getMessage());
-                stackTrace(ex);
+                final int start = at + COMMAND_KEY.length();
+                final int next = cmdLine.indexOf(' ' + COMMAND_KEY, start);
+                final String cmd = stripModulePaths(((next < 0) ? cmdLine.substring(start)
+                        : cmdLine.substring(start, next)).trim());
+                try {
+                    if (cmd.length() > 0) {
+                        runCommand(cmd);
+                    }
+                } catch (Throwable ex) {
+                    errPW.println("Error while processing bootarg commands: "
+                            + ex.getMessage());
+                    stackTrace(ex);
+                }
+                if (next < 0) {
+                    break;
+                }
+                from = next + 1;
             }
-            if (next < 0) {
-                break;
-            }
-            from = next + 1;
         }
 
         if (bootShell) {
