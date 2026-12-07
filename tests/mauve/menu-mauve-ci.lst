@@ -1,0 +1,24 @@
+# GRUB Configuration - CI 32-bit Mauve autonomous run
+#
+# The guest is fully autonomous and needs no CI-specific jnode.ini in the source
+# tree: the whole action is driven from the kernel command line.
+#   boot -> earlymount mounts /mnt/hda0
+#        -> cmd=run /mnt/hda0/autorun.ini
+#             (autorun.ini: run run.ini > results.txt; sync; halt)
+#        -> halt powers off the VM
+#
+# The redirection/sync/halt live in autorun.ini, NOT in the kernel cmdline:
+# '>' and ';' are not valid in a GRUB `kernel` line and cause a GRUB syntax
+# error.  The cmdline therefore carries only simple path arguments.
+#
+# No serial interaction is needed. Both UARTs are captured to files:
+#   UART1 (COM1) -> kernel boot log (earlymount messages, plugin loading)
+#   UART2 (COM2) -> shell/console log
+default 0
+timeout 0
+
+# ---------------------------
+title JNode 32-bit Mauve CI
+serial --unit=0 --speed=115200 --word=8 --parity=no --stop=1
+kernel /jnode32.gz mp=no kdb lkd earlymount=hda0 cmd=run /mnt/hda0/autorun.ini
+module /tests.jgz

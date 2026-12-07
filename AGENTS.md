@@ -31,6 +31,7 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 | `gui/` | AWT, video/input drivers |
 | `all/build.xml` | Master build file |
 | `tests/jdwp/` | JDWP integration tests (75 tests, pytest, requires VirtualBox JNode VM) |
+| `tests/mauve/` | Autonomous GNU Mauve regression suite (in-guest, fast/slow lists; see `tests/mauve/AGENTS.md`) |
 
 ## Running Tests
 
@@ -39,6 +40,7 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 - **Framework**: JUnit 4.5, JMock, Mockito
 - **Test locations**: `<subproject>/src/test/` (390 test files total)
 - **JDWP tests**: `python3 -m pytest tests/jdwp/ -v` (requires running JNode VM with JDWP listener; see `tests/jdwp/AGENTS.md`). **Run these after any JDWP code change** — they are the regression test suite for the debug backend.
+- **Mauve tests**: `tests/mauve/run_mauve.sh` (autonomous, no serial; default `tests/mauve/fast.txt`). **When an issue fix makes a Mauve testlet pass, add it to `tests/mauve/fast.txt` (or `slow.txt` if >= 3 s)** — see `tests/mauve/AGENTS.md`.
 
 ## Boot Testing
 

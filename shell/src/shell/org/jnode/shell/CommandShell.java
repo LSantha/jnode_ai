@@ -39,7 +39,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.StringTokenizer;
 import java.util.TreeMap;
 
 import javax.naming.NameNotFoundException;
@@ -301,6 +300,25 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
      * 
      * @see java.lang.Runnable#run()
      */
+    /**
+     * Strip trailing GRUB module paths from a command line.  GRUB appends each
+     * loaded module path (e.g. " /tests.jgz") to the kernel command line, so a
+     * {@code cmd=...} command would otherwise receive the module path as an
+     * extra argument.
+     */
+    private static String stripModulePaths(String cmd) {
+        int idx = cmd.indexOf(" /");
+        while (idx >= 0) {
+            final int sp = cmd.indexOf(' ', idx + 1);
+            final String tok = (sp < 0) ? cmd.substring(idx + 1) : cmd.substring(idx + 1, sp);
+            if (tok.endsWith(".jgz")) {
+                return cmd.substring(0, idx).trim();
+            }
+            idx = cmd.indexOf(" /", idx + 1);
+        }
+        return cmd;
+    }
+
     public void run() {
         // Here, we are running in the CommandShell (main) Thread
         // so, we can register ourself as the current shell
@@ -311,21 +329,45 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
             throw new ShellFailureException("Shell setup failure", ex);
         }
 
-        // Run commands from the JNode command line first
-        final String cmdLine = System.getProperty(CMDLINE_PROPERTY_NAME, "");
-        final StringTokenizer tok = new StringTokenizer(cmdLine);
-
-        while (tok.hasMoreTokens()) {
-            final String e = tok.nextToken();
-            try {
-                if (e.startsWith(COMMAND_KEY)) {
-                    final String cmd = e.substring(COMMAND_KEY.length());
-                    runCommand(cmd);
+        // Run commands from the JNode command line first.  A 'cmd=' token takes
+        // the remainder of the command line (up to the next ' cmd=' token) as a
+        // single command line, so it can carry arguments, redirections and
+        // ';'-separated commands, e.g.
+        //   cmd=run /mnt/hda0/autorun.ini
+        // GRUB appends loaded module paths (e.g. " /tests.jgz") to the kernel
+        // command line; those are stripped so they are not passed as arguments.
+        //
+        // Only the boot shell (the shell started with the 'boot' Main-Class-Arg)
+        // processes the kernel command line.  Every other CommandShell shares
+        // the same system properties, e.g. the serial console shell started by
+        // SerialConsolePlugin, and would otherwise run every 'cmd=' command a
+        // second time, racing the boot shell for the redirection targets and
+        // other resources used by those commands.
+        if (bootShell) {
+            final String cmdLine = System.getProperty(CMDLINE_PROPERTY_NAME, "");
+            int from = 0;
+            while (true) {
+                final int at = cmdLine.indexOf(COMMAND_KEY, from);
+                if (at < 0) {
+                    break;
                 }
-            } catch (Throwable ex) {
-                errPW.println("Error while processing bootarg commands: "
-                        + ex.getMessage());
-                stackTrace(ex);
+                final int start = at + COMMAND_KEY.length();
+                final int next = cmdLine.indexOf(' ' + COMMAND_KEY, start);
+                final String cmd = stripModulePaths(((next < 0) ? cmdLine.substring(start)
+                        : cmdLine.substring(start, next)).trim());
+                try {
+                    if (cmd.length() > 0) {
+                        runCommand(cmd);
+                    }
+                } catch (Throwable ex) {
+                    errPW.println("Error while processing bootarg commands: "
+                            + ex.getMessage());
+                    stackTrace(ex);
+                }
+                if (next < 0) {
+                    break;
+                }
+                from = next + 1;
             }
         }
 
@@ -807,6 +849,37 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
             throw new ShellInvocationException("Cannot open command file: " + ex.getMessage(), ex);
         } finally {
             setHistoryEnabled(enabled);
+        }
+    }
+
+    /**
+     * Run a command script with the given stream as the shell's default stdout
+     * for the duration of the run.  This makes an output redirection applied to
+     * the {@code run} command (e.g. {@code run file > out.txt}) apply to the
+     * commands inside the script as well, matching the usual shell behaviour.
+     * Without this, the commands in the script would resolve their default
+     * stdout to the shell's console and the redirection would capture nothing.
+     *
+     * @param file the command script file.
+     * @param alias the alias to use, or null.
+     * @param args the script arguments, or null.
+     * @param out the output stream to use as the default stdout, or null to
+     *            leave the shell's current output unchanged.
+     * @return the command's return code.
+     */
+    public int runCommandFile(File file, String alias, String[] args, CommandIO out)
+        throws ShellException {
+        if (out == null) {
+            return runCommandFile(file, alias, args);
+        }
+        final CommandOutput saved = this.cout;
+        if (out instanceof CommandOutput) {
+            this.cout = (CommandOutput) out;
+        }
+        try {
+            return runCommandFile(file, alias, args);
+        } finally {
+            this.cout = saved;
         }
     }
 

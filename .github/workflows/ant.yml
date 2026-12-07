@@ -222,8 +222,56 @@ jobs:
         path: /tmp/com1_64.txt
       if: always()
 
+  mauve32:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    - name: Install system dependencies
+      run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils xorriso dosfstools mtools
+
+    - name: Download build artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: jnode-build
+
+    # Autonomous in-guest run: boot -> earlymount -> `cmd=run ... > results.txt;
+    # sync; halt` -> host reads the FAT image back. Exits 2 if any testcase
+    # failed or errored, which fails the job. --timeout is only a hung-guest
+    # ceiling: run_mauve.sh stops the VM as soon as the guest halts.
+    - name: Run Mauve (32-bit, QEMU)
+      run: |
+        bash tests/mauve/run_mauve.sh \
+          --list fast \
+          --hypervisor qemu \
+          --timeout 1200 \
+          --iso ./all/build/cdroms/jnode-x86-combined-lite.iso \
+          --out "$RUNNER_TEMP/mauve"
+
+    - name: Publish Test Summary
+      uses: test-summary/action@v2
+      with:
+        paths: '${{ runner.temp }}/mauve/TEST-mauve.xml'
+        show: 'all'
+      if: always()
+
+    - name: Upload Mauve results
+      uses: actions/upload-artifact@v4
+      with:
+        name: jnode_mauve_results
+        path: |
+          ${{ runner.temp }}/mauve/TEST-mauve.xml
+          ${{ runner.temp }}/mauve/results.txt
+          ${{ runner.temp }}/mauve/summary.txt
+          ${{ runner.temp }}/mauve/boot.log
+          ${{ runner.temp }}/mauve/console.log
+        if-no-files-found: warn
+      if: always()
+
   heal:
-    needs: [build, test, boot32, boot64]
+    needs: [build, test, boot32, boot64, mauve32]
     if: failure() && !cancelled() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
