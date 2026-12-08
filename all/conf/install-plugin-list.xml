@@ -75,6 +75,7 @@
   <plugin id="org.jnode.driver.system.pnp"/>
   <plugin id="org.jnode.driver.ps2"/>
   <plugin id="org.jnode.driver.serial"/>
+  <plugin id="org.jnode.driver.serial.console"/>
 
   <plugin id="org.jnode.fs"/>
   <plugin id="org.jnode.fs.ext2"/>
@@ -98,6 +99,12 @@
 
   <plugin id="org.jnode.shell.syntax"/>
   <plugin id="org.jnode.shell.help"/>
+  <plugin id="org.jnode.command.argument"/>
+  <plugin id="org.jnode.command.common"/>
+  <plugin id="org.jnode.command.file"/>
+  <plugin id="org.jnode.command.system"/>
+  <plugin id="org.jnode.command.util"/>
+  <plugin id="org.jnode.shell.command.driver.console"/>
   <plugin id="org.jnode.fs.command"/> <!-- needed by JFat format command-->
   <plugin id="org.jnode.fs.jfat"/>
   <plugin id="org.jnode.fs.jfat.command"/>
