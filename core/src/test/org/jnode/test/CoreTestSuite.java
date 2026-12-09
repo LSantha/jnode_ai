@@ -20,6 +20,7 @@
  
 package org.jnode.test;
 
+import org.jnode.driver.input.KeyboardInterpreterTest;
 import org.jnode.driver.serial.console.AsyncSerialConsoleWriterTest;
 import org.jnode.driver.serial.console.RawKeyboardReaderTest;
 import org.jnode.plugin.model.PluginJarTest;
@@ -64,6 +65,7 @@ import org.junit.runners.Suite.SuiteClasses;
     VmThreadSchedulingTest.class,
     AsyncSerialConsoleWriterTest.class,
     RawKeyboardReaderTest.class,
+    KeyboardInterpreterTest.class,
     PluginJarTest.class,
     HeapHammerTest.class,
     VmHeapManagerOomeTest.class,

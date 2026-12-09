@@ -59,11 +59,32 @@ public interface KeyboardInterpreter {
 
     /**
      * Interpret a given keycode as a KeyboardEvent.
-     * 
+     *
      * @param keycode a keycode
      * @return the corresponding KeyboardEvent
      * @throws UnsupportedKeyException
      */
     public KeyboardEvent interpretKeycode(int keycode);
+
+    /**
+     * Interpret a given keycode together with an explicit modifier state,
+     * using the layout tables of this interpreter, and return the resulting
+     * keypress event.
+     * <p/>
+     * Unlike {@link #interpretKeycode(int)} this does <em>not</em> use or
+     * change the interpreter's own modifier state: the caller supplies the
+     * modifiers (e.g. {@link java.awt.event.InputEvent#SHIFT_DOWN_MASK}) and
+     * the layout decides the character and the virtual keycode that go with
+     * them, exactly like a real keypress would produce.  Key composition
+     * (dead keys) is not supported; a key that has no character at all
+     * (function keys, for instance) yields
+     * {@link java.awt.event.KeyEvent#CHAR_UNDEFINED}.
+     *
+     * @param keycode   a KeyEvent VK_ constant
+     * @param modifiers the modifier state to interpret the key with
+     * @return the corresponding keypress event, or {@code null} when the
+     *         keycode has no entry in the layout
+     */
+    public KeyboardEvent interpretKeycode(int keycode, int modifiers);
 
 }

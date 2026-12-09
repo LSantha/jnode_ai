@@ -51,6 +51,11 @@ public class Keys {
     public int getScanCode(int keycode) {
         for (int scancode = 0; scancode < keys.length; scancode++) {
             final Key key = keys[scancode];
+            // jnode: layouts only fill the scancodes they define, so the
+            // remaining slots are null and must not be dereferenced.
+            if (key == null) {
+                continue;
+            }
             if ((key.getLowerVirtuelKey() == keycode) ||
                 (key.getUpperVirtuelKey() == keycode) ||
                 (key.getAltGrVirtuelKey() == keycode)) {
