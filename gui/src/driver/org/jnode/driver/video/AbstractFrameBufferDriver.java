@@ -99,23 +99,16 @@ public abstract class AbstractFrameBufferDriver extends Driver implements FrameB
      */
     @Override
     public final void releaseOwnership(FrameBufferAPIOwner owner) {
-        FrameBufferAPIOwner newOwner = null;
-        
-        if (!owners.isEmpty()) {
-            if (owners.peek().equals(owner)) {
-                // the owner doesn't need to be notified since the caller knows it
-                // simply remove it from the stack
-                owners.pop();
-                if (!owners.isEmpty()) {
-                    newOwner = owners.peek();
-                }
-            } else {
-                throw new IllegalArgumentException("parameter is not the current owner");
-            }
-        }            
-        
-        // notify new owner (if any) that he gained ownership
-        if (newOwner != null) {
+        final FrameBufferAPIOwner oldTop = owners.isEmpty() ? null : owners.peek();
+        if (!owners.remove(owner)) {
+            return;
+        }
+        final FrameBufferAPIOwner newOwner = owners.isEmpty() ? null : owners.peek();
+        // notify the new owner (if any) that he gained ownership - but only
+        // when the release actually revealed it.  jnode: an owner that is not
+        // on top (e.g. AWT releasing while the text console is above it after
+        // a failed handoff) used to throw here, aborting the release.
+        if (newOwner != null && newOwner != oldTop) {
             newOwner.ownershipGained();
         }
     }
