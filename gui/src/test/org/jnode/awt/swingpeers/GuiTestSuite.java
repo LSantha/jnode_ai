@@ -25,6 +25,7 @@ import org.junit.runners.Suite.SuiteClasses;
 
 @RunWith(Suite.class)
 @SuiteClasses({
+    org.jnode.awt.KeyboardHandlerTest.class,
     SwingToolkitClippingTest.class
 })
 public class GuiTestSuite {
