@@ -322,7 +322,7 @@ public class MouseHandler implements PointerListener {
             postEvent(source, MouseEvent.MOUSE_WHEEL, time, 0, MouseEvent.NOBUTTON, newZ);
         }
 
-        boolean eventFired = false;
+        boolean buttonChanged = false;
         for (int i = 0; i < 3; i++) {
             if (time - buttonClickTime[i] > CLICK_REPEAT_DURATION) {
                 buttonClickCount[i] = 0;
@@ -335,7 +335,7 @@ public class MouseHandler implements PointerListener {
                     postEvent(source, MouseEvent.MOUSE_PRESSED, time, buttonClickCount[i], BUTTON_NUMBER[i], 0);
                     dragSource = source;
                     buttonPressed[i] = true;
-                    eventFired = true;
+                    buttonChanged = true;
                     postClicked = true;
                     break;
                 }
@@ -347,7 +347,7 @@ public class MouseHandler implements PointerListener {
                     postClicked = false;
                 }
                 buttonPressed[i] = false;
-                eventFired = true;
+                buttonChanged = true;
                 break;
             }
         }
@@ -364,11 +364,16 @@ public class MouseHandler implements PointerListener {
             if (source.isCursorSet())
                 source.setCursor(source.getCursor());
 
-            eventFired = true;
             postClicked = false;
         }
 
-        if (!eventFired) {
+        /* jnode: a mouse drag must keep reporting to the component that the
+           button was pressed on, even after the pointer has moved onto
+           another component (the frame being dragged follows the pointer and
+           therefore moves out from under it).  The enter/exit events above
+           used to suppress the drag event as well, which stopped a window
+           drag after a single movement step. */
+        if (!buttonChanged) {
             if (buttonPressed[0]) {
                 postEvent(dragSource, MouseEvent.MOUSE_DRAGGED, time, buttonClickCount[0], MouseEvent.BUTTON1, 0);
             } else if (buttonPressed[1]) {
