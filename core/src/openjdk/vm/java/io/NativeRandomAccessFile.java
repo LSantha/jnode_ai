@@ -88,17 +88,13 @@ class NativeRandomAccessFile {
         try {
             api = VMIOUtils.getAPI();
         } catch (IOException ioe) {
-            final FileNotFoundException fnfe = new FileNotFoundException(name);
-            fnfe.initCause(ioe);
-            throw fnfe;
+            throw NativeOpenFailure.wrap(name, ioe);
         }
         final VMFileHandle handle;
         try {
             handle = api.open(VMFile.getNormalizedPath(name), vmMode);
         } catch (IOException ioe) {
-            final FileNotFoundException fnfe = new FileNotFoundException(name);
-            fnfe.initCause(ioe);
-            throw fnfe;
+            throw NativeOpenFailure.wrap(name, ioe);
         }
         if (handle == null) {
             throw new FileNotFoundException(name);
@@ -115,9 +111,7 @@ class NativeRandomAccessFile {
             } catch (IOException ignored) {
                 // preserve the original failure
             }
-            final FileNotFoundException fnfe = new FileNotFoundException(name);
-            fnfe.initCause(ioe);
-            throw fnfe;
+            throw NativeOpenFailure.wrap(name, ioe);
         }
     }
 
