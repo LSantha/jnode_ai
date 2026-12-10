@@ -28,6 +28,11 @@ import org.jnode.vm.isolate.VmIsolate;
  */
 class NativeVMManagementImpl {
     /**
+     * Wall clock when this isolate came up, the base for {@link #getUptime0}.
+     */
+    private static final long startupTime = System.currentTimeMillis();
+
+    /**
      * @see sun.management.VMManagementImpl#getVersion0()
      */
     private static String getVersion0() {
@@ -53,6 +58,20 @@ class NativeVMManagementImpl {
     private static boolean isThreadCpuTimeEnabled(VMManagementImpl instance) {
         //todo implement it
         return false;
+    }
+    /**
+     * @see sun.management.VMManagementImpl#isThreadAllocatedMemoryEnabled()
+     */
+    private static boolean isThreadAllocatedMemoryEnabled(VMManagementImpl instance) {
+        // Not supported on JNode: ThreadMXBean.getThreadAllocatedBytes is
+        // unavailable, so contention-free allocated-memory accounting is off.
+        return false;
+    }
+    /**
+     * @see sun.management.VMManagementImpl#getUptime0()
+     */
+    private static long getUptime0(VMManagementImpl instance) {
+        return System.currentTimeMillis() - startupTime;
     }
     /**
      * @see sun.management.VMManagementImpl#getTotalClassCount()
@@ -90,10 +109,18 @@ class NativeVMManagementImpl {
     }
     /**
      * @see sun.management.VMManagementImpl#getVmArguments0()
+     *
+     * Note the signature must match the native declaration
+     * (<code>String[] getVmArguments0()</code>); this helper used to return
+     * String, which left the native unmarshalled and made
+     * RuntimeMXBean.getInputArguments() fail.
      */
-    private static String getVmArguments0(VMManagementImpl instance) {
-        //todo implement it
-        return null;
+    private static String[] getVmArguments0(VMManagementImpl instance) {
+        // JNode starts from a CD/disk image without a Java command line, so
+        // there are no input arguments to report. Return an empty array
+        // rather than null: RuntimeMXBean.getInputArguments() wraps this in
+        // Arrays.asList, which throws NullPointerException on a null array.
+        return new String[0];
     }
     /**
      * @see sun.management.VMManagementImpl#getStartupTime()
