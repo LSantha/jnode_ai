@@ -172,7 +172,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
      * @param name
      * @return The console
      */
-    public Console getConsole(String name) {
+    public synchronized Console getConsole(String name) {
         return (Console) consoles.get(name);
     }
 
@@ -195,7 +195,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
      *
      * @return Console
      */
-    public Console getFocus() {
+    public synchronized Console getFocus() {
         return current;
     }
 
@@ -214,7 +214,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
         }
     }
 
-    public void printConsoles(PrintWriter pw) {
+    public synchronized void printConsoles(PrintWriter pw) {
         ArrayList<Integer> list = new ArrayList<Integer>();
         list.addAll(stackMap.keySet());
         Collections.sort(list);
@@ -231,7 +231,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
         }
     }
 
-    public Console getConsoleByAccelerator(int keyCode) {
+    public synchronized Console getConsoleByAccelerator(int keyCode) {
         Stack<Console> stack = stackMap.get(keyCode);
         if (stack != null && !stack.empty()) {
             currentStack = stack;
@@ -241,7 +241,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
         return null;
     }
 
-    protected void setAccelerator(Console console) {
+    protected synchronized void setAccelerator(Console console) {
         for (int i = 0; i < 12; i++) {
             final int keyCode = KeyEvent.VK_F1 + i;
             Stack<Console> stack = stackMap.get(keyCode);
@@ -258,7 +258,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
         }
     }
 
-    protected void stackConsole(Console console) {
+    protected synchronized void stackConsole(Console console) {
         if (currentStack != null) currentStack.push(console);
     }
 
@@ -269,7 +269,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
      *
      * @param console
      */
-    public void unregisterConsole(Console console) {
+    public synchronized void unregisterConsole(Console console) {
         log.debug("unregisterConsole(" + console.getConsoleName() + ')');
         if (contextConsole.get() == console) {
             contextConsole.set(null);
@@ -332,7 +332,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
         }
     }
 
-    public void registerConsole(Console console) {
+    public synchronized void registerConsole(Console console) {
         consoles.put(console.getConsoleName(), console);
         if (current == null) {
             current = console;
@@ -343,7 +343,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
         }
     }
 
-    private void handleFocus() {
+    private synchronized void handleFocus() {
         if (consoles.isEmpty()) {
             if (parent != null)
                 parent.handleFocus();
@@ -359,7 +359,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
     /**
      * Close all consoles.
      */
-    public void closeAll() {
+    public synchronized void closeAll() {
         for (Iterator<Console> i = consoles.values().iterator(); i.hasNext();) {
             Console console = (Console) i.next();
             i.remove(); // remove from iterator before closing to avoid
@@ -403,11 +403,11 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
         }
     }
 
-    public Set<String> getConsoleNames() {
+    public synchronized Set<String> getConsoleNames() {
         return new HashSet<String>(consoles.keySet());
     }
 
-    public Collection<Console> getConsoles() {
+    public synchronized Collection<Console> getConsoles() {
         return new ArrayList<Console>(consoles.values());
     }
 
@@ -420,7 +420,7 @@ public abstract class AbstractConsoleManager implements ConsoleManager {
         this.parent = (AbstractConsoleManager) parent;
     }
 
-    void restack(final AbstractConsole console) {
+    synchronized void restack(final AbstractConsole console) {
         int accel = console.getAcceleratorKeyCode();
         if (accel == 0) return;
 
