@@ -20,6 +20,7 @@
 
 package org.jnode.fs.iso9660;
 
+import java.lang.reflect.Field;
 import java.util.Iterator;
 
 import org.jnode.fs.FSEntry;
@@ -68,6 +69,26 @@ public class EntryRecordTest {
 
         assertTrue(record.isIdentifierValid());
         assertEquals("..", record.getFileIdentifier());
+    }
+
+    @Test
+    public void testRecordingTimeDecodedFromBytes18To24() throws Exception {
+        byte[] buffer = createRecord("FOO.TXT;1", 9, 0x02);
+        byte[] date = new byte[] {0x7E, 0x0C, 0x0A, 0x14, 0x0F, 0x10, 0x08};
+        System.arraycopy(date, 0, buffer, 18, date.length);
+
+        EntryRecord record = new EntryRecord(mock(ISO9660Volume.class), buffer, 1, ENCODING);
+        ISO9660DTime time = record.getRecordingTime();
+
+        assertEquals(0x02, record.getFlags());
+        assertEquals(126, dtimeField(time, "year"));
+        assertEquals(12, dtimeField(time, "month"));
+        assertEquals(10, dtimeField(time, "day"));
+        assertEquals(20, dtimeField(time, "hour"));
+        assertEquals(15, dtimeField(time, "minute"));
+        assertEquals(16, dtimeField(time, "second"));
+        assertEquals(8, dtimeField(time, "gmtOffset"));
+        assertEquals(1796926516000L, time.toJavaMillis());
     }
 
     @Test
@@ -305,6 +326,12 @@ public class EntryRecordTest {
         System.arraycopy(systemUse, 0, buffer, recordLength - systemUse.length,
             systemUse.length);
         return buffer;
+    }
+
+    private static int dtimeField(ISO9660DTime time, String name) throws Exception {
+        Field field = ISO9660DTime.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.getInt(time);
     }
 
     private static byte[] spEntry() {
