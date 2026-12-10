@@ -92,7 +92,6 @@
 
       <export name="javax.accessibility.*"/>
       <export name="javax.activation.*"/>
-      <export name="javax.activity.*"/>
       <export name="javax.annotation.*"/>
       <export name="javax.naming.directory.*"/>
       <export name="javax.naming.event.*"/>
