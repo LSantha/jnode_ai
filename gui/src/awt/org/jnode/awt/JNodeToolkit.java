@@ -48,6 +48,7 @@ import java.awt.Image;
 import java.awt.PrintJob;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.Insets;
 import java.awt.Point;
 import java.awt.datatransfer.Clipboard;
@@ -62,6 +63,7 @@ import java.awt.image.ImageProducer;
 import java.awt.image.VolatileImage;
 import java.awt.peer.DesktopPeer;
 import java.awt.peer.FontPeer;
+import java.awt.peer.MouseInfoPeer;
 import java.awt.peer.RobotPeer;
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -239,6 +241,40 @@ public abstract class JNodeToolkit extends ClasspathToolkit implements FrameBuff
      */
     final MouseHandler getMouseHandler() {
         return mouseHandler;
+    }
+
+    private final MouseInfoPeer mouseInfoPeer = new MouseInfoPeer() {
+        public int fillPointWithCoords(Point point) {
+            final MouseHandler handler = mouseHandler;
+            if (handler != null) {
+                point.x = handler.getX();
+                point.y = handler.getY();
+            } else {
+                point.x = 0;
+                point.y = 0;
+            }
+            return 0;
+        }
+
+        public boolean isWindowUnderMouse(Window w) {
+            if ((w == null) || !w.isShowing()) {
+                return false;
+            }
+            final MouseHandler handler = mouseHandler;
+            if (handler == null) {
+                return false;
+            }
+            final Component top = getTopComponentAt(handler.getX(), handler.getY());
+            return (top != null) && ((top == w) || w.isAncestorOf(top));
+        }
+    };
+
+    /**
+     * @see java.awt.Toolkit#getMouseInfoPeer()
+     */
+    @Override
+    protected MouseInfoPeer getMouseInfoPeer() {
+        return mouseInfoPeer;
     }
 
     /**

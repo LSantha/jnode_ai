@@ -166,9 +166,9 @@ class NativeFreetypeFontScaler {
     }
     
     /**
-     * @see sun.font.FreetypeFontScaler#createScalerContextNative(long, double[], boolean, int, int, float, float)
+     * @see sun.font.FreetypeFontScaler#createScalerContextNative(long, double[], int, int, float, float)
      */
-    private static long createScalerContextNative(FreetypeFontScaler instance, long arg1, double[] arg2, boolean arg3, int arg4, int arg5, float arg6, float arg7) {
+    private static long createScalerContextNative(FreetypeFontScaler instance, long arg1, double[] arg2, int arg3, int arg4, float arg5, float arg6) {
         //todo implement it
         return 0;
     }

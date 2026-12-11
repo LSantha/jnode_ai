@@ -151,14 +151,9 @@ public class TaskBar extends JPanel {
             }
         }
 
-        //todo fix nimbus startup
-//        JMenuItem nimbus = new JMenuItem("Nimbus");
-//        lfMenu.add(nimbus);
-//        nimbus.addActionListener(new SetLFAction("com.sun.java.swing.plaf.nimbus.NimbusLookAndFeel") {
-//            public void actionPerformed(ActionEvent e) {
-//                super.actionPerformed(e);
-//            }
-//        });
+        JMenuItem nimbus = new JMenuItem("Nimbus");
+        lfMenu.add(nimbus);
+        nimbus.addActionListener(new SetLFAction("javax.swing.plaf.nimbus.NimbusLookAndFeel"));
 
         JMenuItem metal_theme = new JMenuItem("Metal Default");
         lfMenu.add(metal_theme);
