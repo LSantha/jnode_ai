@@ -470,7 +470,7 @@ public final class JNodeShellTool extends AbstractTool {
         }
     }
 
-    /** Java 6 has no Arrays.copyOfRange with primitive boxes; use the API array form. */
+    /** Hand-rolled subarray: avoids the boxing Arrays.copyOfRange would do for String[]. */
     private static String[] subarray(String[] src, int from, int to) {
         int len = to - from + 1;
         String[] dst = new String[len];

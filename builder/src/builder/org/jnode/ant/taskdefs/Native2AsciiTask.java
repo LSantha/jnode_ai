@@ -109,7 +109,7 @@ public class Native2AsciiTask extends FileSetTask {
     }
 
     /**
-     * Simple growable byte buffer (JDK 6 target: no ByteArrayOutputStream
+     * Simple growable byte buffer (JDK 7 target: no ByteArrayOutputStream
      * dependency games, just an array we grow by doubling).
      */
     private static final class ByteArrayBuffer {

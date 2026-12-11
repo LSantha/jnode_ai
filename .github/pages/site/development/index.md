@@ -146,7 +146,7 @@ gdb -ex "target remote localhost:1234" \
 ### Code Style
 
 - **File encoding**: US-ASCII (no smart quotes, em-dash, non-breaking space)
-- **Java target**: 1.6 (`java.target=1.6`, `java.source=1.6`)
+- **Java target**: 1.7 (`java.target=1.7`, `java.source=1.7`) -- Java 7 features are in favour; lambdas and method references are Java 8
 - **Formatter**: `jnode-eclipse-formatter-settings.xml`
 - **No tabs** — 4 spaces
 - **Line length**: 120 chars

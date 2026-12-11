@@ -8,7 +8,7 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 
 - **Command**: `sh build.sh <target>` from root
 - **Main targets**: `assemble`, `x86`, `x86_64`, `cd-x86-lite`, `cd-x86_64-lite`, `cd-x86-combined-lite`, `tests`
-- **Java**: 1.6, 1.7, or 1.8 required
+- **Java**: 1.7 or 1.8 required (host JDK; CI uses Zulu 8)
 - **Assemblers**: 32-bit uses nasm (or JNAsm if enabled), 64-bit requires yasm
 - **Output**: `all/build/cdroms/jnode-*.iso`
 - **Classlib**: Downloaded during build to `all/lib/classlib.jar`
@@ -52,7 +52,7 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 ## Code Style
 
 - **File encoding**: US-ASCII
-- **Java target**: 1.6
+- **Java target**: 1.7 (`java.source`/`java.target` in `all/build.xml`) -- Java 7 features (diamond, strings in `switch`, multi-catch, try-with-resources) are in favour where they make sense; lambdas and method references are Java 8 and still off-limits
 - **Formatting**: Use `jnode-eclipse-formatter-settings.xml`
 
 ## Constraints

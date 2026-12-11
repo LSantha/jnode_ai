@@ -173,7 +173,7 @@ If you find yourself past 5 minutes still "looking into it", you have failed the
 
 **Build cost reality.** Cold `cd-x86-lite` is ≈ 7 min on the CI runner. ISO cache key already exists in `opencode.yml`; locally just rerun. Do **not** rebuild the ISO for a one-line typo fix — only `cd <subproject> && ant test`.
 
-**Java 1.6 is non-negotiable.** See `.wiki/Code-Conventions.md`. No lambdas, no try-with-resources, no diamond, no `java.util.Objects`, no `String.isEmpty()` antipattern, no `java.nio.file`.
+**The Java level is 1.7.** See `.wiki/Code-Conventions.md`. Lambdas and method references (`->`, `::`) are Java 8 -- not available. Diamond, strings-in-`switch`, multi-catch and try-with-resources are Java 7 and **in favour where they make sense**; `java.util.Objects` is available and preferred over hand-rolled null/equals helpers; prefer `String.isEmpty()` over `.length() == 0`. `java.nio.file` stays off-limits (no `sun.nio.fs` provider, no plugin export).
 
 ## 5. Reporting formats
 
@@ -216,7 +216,7 @@ Use inline comments on the diff via `pull_request_review_comment` context (exist
 
 | Marker | Meaning | Required action |
 |---|---|---|
-| 🔴 | Must-fix: bug, license violation, Java 1.6 violation, missing test | request changes |
+| :red_circle: | Must-fix: bug, license violation, Java level violation (Java 8 API/feature, or `java.nio.file`), missing test | request changes |
 | 🟡 | Should-fix: correctness, test validity, maintainability, or a tracked follow-up | request changes; a deferred 🟡 requires a follow-up issue created in the same review |
 | 🟢 | Nit: typo, formatting, optional refactor | comment, do not block |
 
@@ -296,7 +296,7 @@ When handling review feedback on an existing PR:
 
 ## 6. Self-check (run before every PR)
 
-- [ ] Java 1.6 only (no `->`, no `::`, no `<>`, no multi-catch, no try-with-resources, no `java.util.Objects`, no `java.nio.file`).
+- [ ] Java 1.7 only (no `->`, no `::`; diamond, multi-catch and try-with-resources are fine and preferred; no `java.nio.file`).
 - [ ] US-ASCII file encoding (no smart quotes, no em-dash, no non-breaking space).
 - [ ] LGPL 2.1 header present on every new `.java` file.
 - [ ] Formatter applied (`jnode-eclipse-formatter-settings.xml` in repo root).
@@ -413,7 +413,7 @@ cd .wiki && git add . && git commit -m "Wiki: <page>" && git push
 node .github/scripts/sync-labels.js
 
 # Self-check
-rg -n "->|::" <changed.java>                       # Java 1.6 violations
+rg -n "->|::" <changed.java>                       # Java 8+ violations (lambdas / method refs)
 rg -n "TODO|FIXME|XXX" <changed.java>              # leftover markers
 file <changed.java>                                # encoding must be ASCII
 
@@ -434,7 +434,7 @@ file <changed.java>                                # encoding must be ASCII
 - `.opencode/skills/update-wiki/SKILL.md`
 - `AGENTS.md` — root agent instructions
 - `.wiki/index.md` — Task Routing table
-- `.wiki/Code-Conventions.md` — Java 1.6 + formatter + license header rules
+- `.wiki/Code-Conventions.md` -- Java 1.7 + formatter + license header rules
 - `.wiki/Testing.md` — host-JVM vs boot-test split
 - `.wiki/Build-System.md` — `sh build.sh` targets
 - `.wiki/Boot-Sequence.md` — for kernel/VM work

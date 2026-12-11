@@ -21,7 +21,7 @@ echo ERROR: JAVA_HOME is set to a wrong value, was expecting "%JAVA_HOME%\bin\ja
 GOTO :HELP
 
 :HELP
-echo A typical java home is C:\Program Files\Java\jdk1.6.0 (or 'jdk1.6.1' ...)
+echo A typical java home is C:\Program Files\Java\jdk1.7.0 (or 'jdk1.8.0' ...)
 pause
 GOTO :END
 

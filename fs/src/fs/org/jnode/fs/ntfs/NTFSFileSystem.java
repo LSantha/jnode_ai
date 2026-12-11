@@ -87,7 +87,8 @@ public class NTFSFileSystem extends AbstractFileSystem<FSEntry> {
             residentAttribute.getData(residentAttribute.getAttributeOffset(), nameBuffer, 0, nameBuffer.length);
 
             try {
-                // XXX: For Java 6, should use the version that accepts a Charset.
+                // new String(byte[], Charset) has been available since 1.6 and would drop
+                // this catch; left as-is pending an NTFS boot check.
                 return new String(nameBuffer, "UTF-16LE");
             } catch (UnsupportedEncodingException e) {
                 throw new IllegalStateException("UTF-16LE charset missing from JRE", e);

@@ -260,15 +260,17 @@
 		</fail>
 
 		<!-- Accepted runtimes, anchored so substrings cannot match accidentally:
-		     1.6/1.7/1.8 (JDK 6-8 numbering) and 9/10/11 (post-6 numbering),
+		     1.7/1.8 (JDK 7-8 numbering) and 9/10/11 (post-6 numbering),
 		     optionally followed by a version/vendor suffix (11.0.13, 9+, ...).
+		     1.6 is no longer accepted: the build compiles with
+		     -source 1.7 -target 1.7, which JDK 6's javac cannot do.
 		     Everything above 11 is rejected: the build is only verified up
 		     to 11 (source level 6 was dropped in JDK 12). -->
-		<fail message="Java Runtime version 1.6, 1.7, 1.8, 9, 10 or 11 needed. Your version is: ${java.runtime.version}">
+		<fail message="Java Runtime version 1.7, 1.8, 9, 10 or 11 needed. Your version is: ${java.runtime.version}">
 			<condition>
 				<not>
 					<matches string="${java.runtime.version}"
-						pattern="^(1\.[678]|9|10|11)($|[+.].*)" casesensitive="false"/>
+						pattern="^(1\.[78]|9|10|11)($|[+.].*)" casesensitive="false"/>
 				</not>
 			</condition>
 		</fail>

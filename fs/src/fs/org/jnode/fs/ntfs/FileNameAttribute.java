@@ -192,7 +192,9 @@ public final class FileNameAttribute extends NTFSResidentAttribute {
         public String getFileName() {
             if (name == null) {
                 try {
-                    //XXX: For Java 6, should use the version that accepts a Charset.
+                    // new String(byte[], Charset) (String(byte[], java.nio.charset.Charset))
+                    // has been available since 1.6 and would drop this catch; left as-is
+                    // pending an NTFS boot check.
                     name = new String(getFileNameAsByteArray(), "UTF-16LE");
                 } catch (UnsupportedEncodingException e) {
                     throw new IllegalStateException("UTF-16LE charset missing from JRE", e);

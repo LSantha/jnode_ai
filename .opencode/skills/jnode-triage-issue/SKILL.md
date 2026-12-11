@@ -103,7 +103,7 @@ Investigate/question triage is scoping, not answering - there is no DEV, PR, or 
 Sufficient = pipeline can start DEV/investigation with no human reply. Vague = blocked.
 
 - bug sufficient iff ALL: numbered steps from clean checkout + build target + boot/run cmd + actual behavior + expected behavior + log/trace excerpt (or `TEST-*.xml` excerpt). Missing any one = vague.
-- feature sufficient iff ALL: problem + proposal/spec + requirements (incl. Java 1.6, ASCII, header, formatter) + acceptance checkboxes + how-to-test. Missing acceptance or test path = vague.
+- feature sufficient iff ALL: problem + proposal/spec + requirements (incl. Java 1.7, ASCII, header, formatter) + acceptance checkboxes + how-to-test. Missing acceptance or test path = vague.
 - investigation sufficient iff: single quoted question + scope In/Out. Else vague.
 - chore/test sufficient iff: file/dir scope + verify command (`ant test` module or boot check). Else vague.
 - question: sufficient iff question + context + what-was-tried present. Else vague.
@@ -299,7 +299,7 @@ Skip the addendum only on `kind/orchestrator` masters and PRs.
 - `.github/scripts/opencode-post-step.js` - heading-to-label map (content-match for needs-info)
 - `.github/scripts/sync-labels.js` - label families (`kind/*` incl. `kind/test`, `agent/*`, `area/*`, `auto-merge`, `no-auto`)
 - `.github/scripts/orchestrator-helpers.js` - `COMPLETION_LABELS` vs `SHORT_CIRCUIT_LABELS`
-- `.wiki/Code-Conventions.md` - Java 1.6 + formatter + license header
+- `.wiki/Code-Conventions.md` - Java 1.7 + formatter + license header
 - `.wiki/Testing.md` - host-JVM vs boot-test split
 - `.wiki/Build-System.md` - `sh build.sh` targets
 - `.wiki/Glossary.md` - term definitions for area hints
