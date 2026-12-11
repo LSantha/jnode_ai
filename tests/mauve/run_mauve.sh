@@ -12,8 +12,8 @@
 #
 # --timeout is a ceiling for a hung guest only: the VM is stopped as soon as
 # the guest halts (the 'System has finished' boot-log marker), so a healthy
-# fast-list run finishes in ~10 minutes whatever the ceiling is.  The default
-# is 2x the observed fast-list runtime.
+# fast-list run finishes in ~13-19 minutes whatever the ceiling is.  The
+# default is 2x the observed fast-list runtime.
 #
 # Exit status: 0 = clean, 1 = run/collections failed, 2 = failures/errors present.
 
@@ -25,7 +25,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 HYPERVISOR="vbox"
 LIST="fast"
 CLASSES_FILE=""
-TIMEOUT=1200
+TIMEOUT=1800
 BUILD_DIR="/tmp/jnode-mauve-out"
 ISO_SRC="$ROOT/all/build/cdroms/jnode-x86-lite.iso"
 VM_NAME="JNode-mauve-ci"

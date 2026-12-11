@@ -241,12 +241,15 @@ jobs:
     # sync; halt` -> host reads the FAT image back. Exits 2 if any testcase
     # failed or errored, which fails the job. --timeout is only a hung-guest
     # ceiling: run_mauve.sh stops the VM as soon as the guest halts.
+    # Observed fast-list runs take 765-1168 s, so 1800 s leaves enough room
+    # for a slow runner without turning a healthy run into a zero-result
+    # timeout.
     - name: Run Mauve (32-bit, QEMU)
       run: |
         bash tests/mauve/run_mauve.sh \
           --list fast \
           --hypervisor qemu \
-          --timeout 1200 \
+          --timeout 1800 \
           --iso ./all/build/cdroms/jnode-x86-combined-lite.iso \
           --out "$RUNNER_TEMP/mauve"
 
