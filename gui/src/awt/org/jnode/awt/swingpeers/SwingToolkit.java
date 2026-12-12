@@ -28,6 +28,7 @@ import java.awt.Checkbox;
 import java.awt.CheckboxMenuItem;
 import java.awt.Choice;
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dialog;
@@ -97,6 +98,7 @@ import javax.swing.UIManager;
 import javax.swing.border.Border;
 import javax.swing.border.EmptyBorder;
 import javax.swing.plaf.metal.MetalLookAndFeel;
+import javax.swing.plaf.nimbus.NimbusLookAndFeel;
 import org.jnode.awt.JNodeAwtContext;
 import org.jnode.awt.JNodeToolkit;
 import org.jnode.annotation.SharedStatics;
@@ -434,9 +436,18 @@ public final class SwingToolkit extends JNodeToolkit {
     }
 
     List<Rectangle> getWindowPaintRegions(JInternalFrame source) {
-        if (source == null || source instanceof SwingWindow) {
+        if (source == null) {
             return null;
         }
+        // SwingWindow popups (menus/submenus) need occlusion regions
+        // too: a parent popup repainted via RepaintManager while its
+        // child submenu is open above it otherwise paints over the
+        // child's overlap strip (flicker; hovering the child repaints
+        // it back). Unlike regular frames, popups are NOT clipped to
+        // the desktop work area: stacking is taskbar < start button <
+        // menu, so a menu legitimately paints over the taskbar top
+        // border. Only frames above the source occlude it.
+        final boolean popup = source instanceof SwingWindow;
         final JDesktopPane desktop = source.getDesktopPane();
         if (desktop == null) {
             return null;
@@ -458,15 +469,17 @@ public final class SwingToolkit extends JNodeToolkit {
         }
         Rectangle sourceBounds = new Rectangle(source.getX(), source.getY(), source.getWidth(),
             source.getHeight());
-        sourceBounds = sourceBounds.intersection(new Rectangle(0, 0, desktop.getWidth(),
-            desktop.getHeight()));
-        if (sourceBounds.isEmpty()) {
-            return new ArrayList<Rectangle>();
+        if (!popup) {
+            sourceBounds = sourceBounds.intersection(new Rectangle(0, 0, desktop.getWidth(),
+                desktop.getHeight()));
+            if (sourceBounds.isEmpty()) {
+                return new ArrayList<Rectangle>();
+            }
         }
         if (occlusions.isEmpty()) {
             final Rectangle fullBounds = new Rectangle(source.getX(), source.getY(),
                 source.getWidth(), source.getHeight());
-            if (sourceBounds.equals(fullBounds)) {
+            if (popup || sourceBounds.equals(fullBounds)) {
                 return null;
             }
             final List<Rectangle> clipped = new ArrayList<Rectangle>();
@@ -481,6 +494,49 @@ public final class SwingToolkit extends JNodeToolkit {
                 subtract(region, occlusion, remaining);
             }
             regions = remaining;
+        }
+        return regions;
+    }
+
+    /**
+     * Paint regions for graphics of the desktop frame itself
+     * (taskbar, desktop background and other lightweight desktop
+     * components): the full screen minus the bounds of visible
+     * popup (SwingWindow) frames. Direct RepaintManager repaints
+     * of desktop-frame components (e.g. the start button when a
+     * menu opens) must not paint over an open menu that lies above
+     * the taskbar; the desktop pass clears these regions and
+     * repaints the popups on top afterwards instead. Returns null
+     * when no popup is showing.
+     */
+    List<Rectangle> getDesktopFramePaintRegions() {
+        final JNodeAwtContext ctx = getAwtContext();
+        if (ctx == null) {
+            return null;
+        }
+        final JDesktopPane desktop = ctx.getDesktop();
+        if (desktop == null) {
+            return null;
+        }
+        List<Rectangle> regions = null;
+        for (JInternalFrame frame : desktop.getAllFrames()) {
+            if (!(frame instanceof SwingWindow) || !frame.isVisible()
+                    || frame.isIcon()) {
+                continue;
+            }
+            if (regions == null) {
+                final Dimension ss = getScreenSize();
+                regions = new ArrayList<Rectangle>();
+                regions.add(new Rectangle(0, 0, ss.width, ss.height));
+            }
+            final List<Rectangle> remaining = new ArrayList<Rectangle>();
+            for (Rectangle region : regions) {
+                subtract(region, frame.getBounds(), remaining);
+            }
+            regions = remaining;
+            if (regions.isEmpty()) {
+                break;
+            }
         }
         return regions;
     }
@@ -672,11 +728,76 @@ public final class SwingToolkit extends JNodeToolkit {
             }
         }));
 
+        boolean nimbusInstalled = false;
         try {
-            MetalLookAndFeel.setCurrentTheme(new JNodeOceanTheme());
-            UIManager.setLookAndFeel(new MetalLookAndFeel());
-        } catch (Exception x) {
-            log.warn("Look And Feel not found: ", x);
+            UIManager.setLookAndFeel(new NimbusLookAndFeel());
+            nimbusInstalled = true;
+        } catch (Throwable x) {
+            log.warn("Nimbus Look And Feel not found, falling back to Metal: ", x);
+        }
+        if (nimbusInstalled) {
+          try {
+            // The Nimbus DesktopPane background painter fills the whole
+            // desktop with expensive gradients on every repaint (and
+            // its translucent colours render opaque on JNode); remove
+            // it so the desktop uses the solid background colour.
+            // NimbusStyle reads from the look & feel's own defaults
+            // table (getDefaultsForPrefix), not UIManager's shared one.
+            javax.swing.LookAndFeel laf = UIManager.getLookAndFeel();
+            if (laf instanceof NimbusLookAndFeel) {
+                ((NimbusLookAndFeel) laf).getDefaults()
+                    .put("DesktopPane[Enabled].backgroundPainter", null);
+            }
+            UIManager.getDefaults().put("DesktopPane[Enabled].backgroundPainter", null);
+            // Force evaluation of the Nimbus palette derived colours
+            // now, so first paints (e.g. the start menu on first hover)
+            // do not flash dark while they are lazily computed.
+            final String[] paletteKeys = {"text", "control", "nimbusBase", "nimbusBlueGrey",
+                "nimbusOrange", "nimbusGreen", "nimbusRed", "nimbusBorder", "nimbusSelection",
+                "nimbusInfoBlue", "nimbusAlertYellow", "nimbusFocus", "nimbusSelectedText",
+                "nimbusSelectionBackground", "nimbusDisabledText", "nimbusLightBackground",
+                "infoText", "info", "menuText", "menu", "scrollbar", "controlText",
+                "controlHighlight", "controlLHighlight", "controlShadow", "controlDkShadow",
+                "textHighlight", "textHighlightText", "textInactiveText", "desktop",
+                "activeCaption", "inactiveCaption", "textForeground", "textBackground", "background"};
+            for (String paletteKey : paletteKeys) {
+                try {
+                    UIManager.getColor(paletteKey);
+                } catch (Throwable ignore) {
+                }
+            }
+            // Pre-paint sample components offscreen so their Synth
+            // styles (including derived colours) are populated before
+            // anything is shown; first real paints then come out right.
+            try {
+                java.awt.image.BufferedImage warmImg = new java.awt.image.BufferedImage(
+                        200, 200, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                java.awt.Graphics2D warmG = warmImg.createGraphics();
+                javax.swing.JPopupMenu warmMenu = new javax.swing.JPopupMenu();
+                warmMenu.add(new javax.swing.JMenuItem("warm"));
+                warmMenu.setSize(120, 60);
+                warmMenu.paint(warmG);
+                javax.swing.JButton warmButton = new javax.swing.JButton("warm");
+                warmButton.setSize(120, 30);
+                warmG.translate(0, 70);
+                warmButton.paint(warmG);
+                warmG.translate(0, -70);
+                warmG.dispose();
+            } catch (Throwable ignore) {
+            }
+          } catch (Throwable x) {
+            // Warming/painter tweaks are best-effort only: never
+            // replace a successfully installed Nimbus default with
+            // the (brown) Metal fallback here.
+            log.warn("Nimbus desktop warming failed: ", x);
+          }
+        } else {
+            try {
+                MetalLookAndFeel.setCurrentTheme(new JNodeOceanTheme());
+                UIManager.setLookAndFeel(new MetalLookAndFeel());
+            } catch (Throwable x2) {
+                log.warn("Look And Feel not found: ", x2);
+            }
         }
         // Create the desktop
         desktopFrame = new DesktopFrame(getScreenSize());

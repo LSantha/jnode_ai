@@ -207,8 +207,10 @@ public class Desktop implements Runnable {
                 awtRoot.add(taskBar, BorderLayout.SOUTH);
                 awtRoot.add(desktopPane, BorderLayout.CENTER);
 
-                // Use the theme's desktop color for the desktop background
-                desktopPane.setBackground(JNodeOceanTheme.DESKTOP_BG);
+                // Desktop background colour comes from DesktopFrame
+                // (active L&F's Desktop.background, or the user's saved
+                // colour); do not hardcode the Metal theme brown here,
+                // it flashed brown on Nimbus startup.
                 desktopPane.setOpaque(true);
 
                 awtRoot.invalidate();

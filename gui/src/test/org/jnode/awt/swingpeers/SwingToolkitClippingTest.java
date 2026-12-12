@@ -28,6 +28,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -85,12 +86,85 @@ public class SwingToolkitClippingTest {
     }
 
     @Test
+    public void popupOccludedByChildPopupAbove() {
+        // Parent menu popup with a child submenu above it overlapping
+        // the parent's right edge by 4px: the parent's paint regions
+        // must exclude the overlap strip, or RepaintManager repaints
+        // of the parent paint over the child (flicker).
+        SwingWindow parent = new SwingWindow(null);
+        setBoundsField(parent, 0, 100, 128, 140);
+        desktop.add(parent);
+        parent.setVisible(true);
+
+        SwingWindow child = new SwingWindow(null);
+        setBoundsField(child, 124, 120, 120, 90);
+        desktop.add(child);
+        child.setVisible(true);
+
+        desktop.setComponentZOrder(child, 0);
+        desktop.setComponentZOrder(parent, 1);
+        desktop.setComponentZOrder(source, desktop.getComponentCount() - 1);
+
+        List<Rectangle> regions = toolkit.getWindowPaintRegions(parent);
+
+        assertNotNull(regions);
+        int area = 0;
+        for (Rectangle r : regions) {
+            assertTrue("region intersects child: " + r,
+                    !r.intersects(child.getBounds()));
+            area += r.width * r.height;
+        }
+        assertEquals(128 * 140 - 4 * 90, area);
+        // The child on top is unoccluded.
+        assertNull(toolkit.getWindowPaintRegions(child));
+    }
+
+    @Test
+    public void popupExtendingBelowDesktopIsNotClipped() {
+        // Stacking taskbar < start button < menu: popups legitimately
+        // paint over the taskbar top border, so they are not clipped
+        // to the desktop work area (unlike regular frames).
+        SwingWindow popup = new SwingWindow(null);
+        setBoundsField(popup, 0, 500, 128, 140);
+        desktop.add(popup);
+        popup.setVisible(true);
+
+        assertNull(toolkit.getWindowPaintRegions(popup));
+    }
+
+    @Test
     public void returnsEmptyRegionsWhenFullyCovered() {
         addFrontFrame("front", 5, 0, 237, 564);
 
         List<Rectangle> regions = toolkit.getWindowPaintRegions(source);
 
         assertTrue(regions.isEmpty());
+    }
+
+    // SwingWindow with a null target cannot setBounds (reshape
+    // delegates to the target window); set the fields directly.
+    private static void setBoundsField(java.awt.Component c, int x, int y,
+                                       int width, int height) {
+        try {
+            java.lang.reflect.Field fx = java.awt.Component.class
+                    .getDeclaredField("x");
+            java.lang.reflect.Field fy = java.awt.Component.class
+                    .getDeclaredField("y");
+            java.lang.reflect.Field fw = java.awt.Component.class
+                    .getDeclaredField("width");
+            java.lang.reflect.Field fh = java.awt.Component.class
+                    .getDeclaredField("height");
+            fx.setAccessible(true);
+            fy.setAccessible(true);
+            fw.setAccessible(true);
+            fh.setAccessible(true);
+            fx.setInt(c, x);
+            fy.setInt(c, y);
+            fw.setInt(c, width);
+            fh.setInt(c, height);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
     }
 
     private void addFrontFrame(String title, int x, int y, int width, int height) {

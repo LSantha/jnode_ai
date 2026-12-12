@@ -94,6 +94,31 @@ public class TaskBar extends JPanel {
         add(startButton, BorderLayout.WEST);
         startMenu = new JPopupMenu();
 
+        // Nimbus derived colours can paint dark on the very first paint
+        // of a menu; repaint on selection change so any first-paint
+        // colour error is corrected on the next EDT tick.
+        javax.swing.MenuSelectionManager.defaultManager().addChangeListener(
+            new javax.swing.event.ChangeListener() {
+                public void stateChanged(javax.swing.event.ChangeEvent e) {
+                    SwingUtilities.invokeLater(new Runnable() {
+                        public void run() {
+                            startMenu.repaint();
+                            if (desktop.desktopMenu != null) {
+                                desktop.desktopMenu.repaint();
+                            }
+                            javax.swing.MenuElement[] path =
+                                javax.swing.MenuSelectionManager.defaultManager().getSelectedPath();
+                            if ((path != null) && (path.length > 0)) {
+                                java.awt.Component c = path[path.length - 1].getComponent();
+                                if (c instanceof JPopupMenu) {
+                                    c.repaint();
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+
         JMenu awtMenu = new JMenu("AWT tests");
         startMenu.add(awtMenu);
         awtMenu.add(createMenuItem("AWTDemo", "org.jnode.test.gui.AWTDemo"));
@@ -144,7 +169,11 @@ public class TaskBar extends JPanel {
         for (i = 0; i < lafs.length; ++i) {
             final UIManager.LookAndFeelInfo laf = lafs[i];
             String name = laf.getName();
-            if (!"Metal".equals(name)) {
+            // "Metal" is replaced by the explicit Metal theme items
+            // below; "Nimbus" likewise: newer classlibs register it
+            // as an installed L&F, which would duplicate the
+            // explicit Nimbus item added after this loop.
+            if (!"Metal".equals(name) && !"Nimbus".equals(name)) {
                 JMenuItem item = new JMenuItem(name);
                 item.addActionListener(new SetLFAction(laf));
                 lfMenu.add(item);
@@ -226,11 +255,53 @@ public class TaskBar extends JPanel {
 
             try {
                 UIManager.setLookAndFeel(lf);
+                // Drop the Nimbus DesktopPane background painter: it
+                // repaints the whole desktop with gradients on every
+                // repaint (slow, and its translucent colours render
+                // opaque on JNode). NimbusStyle reads the painter from
+                // the look & feel's own defaults table, so remove it
+                // there. No-op for other look & feels.
+                if (lf instanceof javax.swing.plaf.nimbus.NimbusLookAndFeel) {
+                    ((javax.swing.plaf.nimbus.NimbusLookAndFeel) lf).getDefaults()
+                        .put("DesktopPane[Enabled].backgroundPainter", null);
+                }
+                UIManager.getDefaults().put("DesktopPane[Enabled].backgroundPainter", null);
+                // Force evaluation of Nimbus palette derived colours so
+                // first paints do not flash dark (see SwingToolkit).
+                final String[] paletteKeys = {"text", "control", "nimbusBase", "nimbusBlueGrey",
+                    "nimbusOrange", "nimbusGreen", "nimbusRed", "nimbusBorder", "nimbusSelection",
+                    "nimbusInfoBlue", "nimbusAlertYellow", "nimbusFocus", "nimbusSelectedText",
+                    "nimbusSelectionBackground", "nimbusDisabledText", "nimbusLightBackground",
+                    "infoText", "info", "menuText", "menu", "scrollbar", "controlText",
+                    "controlHighlight", "controlLHighlight", "controlShadow", "controlDkShadow",
+                    "textHighlight", "textHighlightText", "textInactiveText", "desktop",
+                    "activeCaption", "inactiveCaption", "textForeground", "textBackground", "background"};
+                for (String paletteKey : paletteKeys) {
+                    try {
+                        UIManager.getColor(paletteKey);
+                    } catch (Throwable ignore) {
+                    }
+                }
+                try {
+                    java.awt.image.BufferedImage warmImg = new java.awt.image.BufferedImage(
+                            200, 200, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+                    java.awt.Graphics2D warmG = warmImg.createGraphics();
+                    javax.swing.JPopupMenu warmMenu = new javax.swing.JPopupMenu();
+                    warmMenu.add(new javax.swing.JMenuItem("warm"));
+                    warmMenu.setSize(120, 60);
+                    warmMenu.paint(warmG);
+                    javax.swing.JButton warmButton = new javax.swing.JButton("warm");
+                    warmButton.setSize(120, 30);
+                    warmG.translate(0, 70);
+                    warmButton.paint(warmG);
+                    warmG.translate(0, -70);
+                    warmG.dispose();
+                } catch (Throwable ignore) {
+                }
             } catch (UnsupportedLookAndFeelException ex) {
                 log.error("", ex);
                 return;
             }
-            final Color bg_color = desktop.desktopPane.getBackground();
             //TODO review this, Classpath plaf code is still instable failures can occure
             //so we try to minimise the effect of a failure
             try {
@@ -248,11 +319,12 @@ public class TaskBar extends JPanel {
             } catch (Exception x) {
                 log.error("", x);
             }
-            SwingUtilities.invokeLater(new Runnable() {
-                public void run() {
-                    desktop.desktopPane.setBackground(bg_color);
-                }
-            });
+            // No save/restore of the desktop background colour here:
+            // DesktopFrame installs it as a ColorUIResource by
+            // default, so installDefaults follows the new L&F's
+            // Desktop.background (brown under Metal, light under
+            // Nimbus). A user-saved colour is a plain Color and is
+            // preserved by installDefaults across switches.
         }
     }
 
