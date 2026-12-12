@@ -54,8 +54,13 @@ public class VMWareConfiguration extends FrameBufferConfiguration {
     public BufferedImage createCompatibleImage(int w, int h, int transparency) {
         if (transparency == Transparency.TRANSLUCENT)
             return new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        else if (transparency == Transparency.BITMASK)
+            // BITMASK needs an alpha channel so fully transparent
+            // pixels stay transparent when blitted (e.g. MetalBumps
+            // title-bar texture: opaque RGB turned its transparent
+            // background black). TYPE_INT_ARGB carries 0/255 alpha.
+            return new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         else
-            // todo handle Transparency.BITMASK
             return new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
     }
 }

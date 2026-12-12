@@ -120,12 +120,18 @@ public abstract class AbstractSurface implements Surface {
             }
         } else {
             // todo optimize for the ellipse
+            // Sample at pixel centres (x+0.5, y+0.5), not integer
+            // corners: with corner sampling, 1px features whose edges
+            // lie exactly on integer coordinates (e.g. the bottom bar
+            // of a 1px icon outline at y=[12,13]) were lost entirely,
+            // because the point-in-path test on the boundary edge
+            // returns outside.
             for (int row = 0; row < bounds.height; row++) {
                 final int y = bounds.y + row;
                 for (int col = 0; col < bounds.width; col++) {
                     final int x = bounds.x + col;
-                    if (txShape.contains(x, y)) {
-                        if ((txClip == null) || txClip.contains(x, y)) {
+                    if (txShape.contains(x + 0.5, y + 0.5)) {
+                        if ((txClip == null) || txClip.contains(x + 0.5, y + 0.5)) {
                             drawPixel((int) (tx + x), (int) (ty + y), c, mode);
                         }
                     }
@@ -391,6 +397,25 @@ public abstract class AbstractSurface implements Surface {
                 "getRGBPixels(Rectangle) is not implemented for this video driver");
     }
 
+    /**
+     * @see org.jnode.driver.video.Surface#setRGBPixels(int[], Rectangle)
+     */
+    public void setRGBPixels(int[] pixels, Rectangle region) {
+        int k = 0;
+        for (int y = region.y; y < region.y + region.height; y++) {
+            for (int x = region.x; x < region.x + region.width; x++) {
+                setRGBPixel(x, y, pixels[k++]);
+            }
+        }
+    }
+
+    /**
+     * @see org.jnode.driver.video.Surface#supportsBulkPixels()
+     */
+    public boolean supportsBulkPixels() {
+        return false;
+    }
+
     protected void setSize(int width, int height) {
         this.width = width;
         this.height = height;
@@ -399,14 +424,14 @@ public abstract class AbstractSurface implements Surface {
     /**
      * @return The height of this surface
      */
-    protected final int getHeight() {
+    public final int getHeight() {
         return this.height;
     }
 
     /**
      * @return The width of this surface
      */
-    protected final int getWidth() {
+    public final int getWidth() {
         return this.width;
     }
 

@@ -26,7 +26,7 @@ import java.awt.image.Raster;
 import org.jnode.driver.video.Surface;
 import org.jnode.system.resource.MemoryResource;
 
-final class BitmapGraphics32bpp extends AbstractBitmapGraphics {
+public final class BitmapGraphics32bpp extends AbstractBitmapGraphics {
 
     private int[] pixelBuffer;
 
@@ -175,6 +175,17 @@ final class BitmapGraphics32bpp extends AbstractBitmapGraphics {
             dstOfs += w;
         }
         return ret;
+    }
+
+    public final void doSetPixels(int[] src, Rectangle r) {
+        int dstOfs = getOffset(r.x, r.y);
+        int srcOfs = 0;
+        for (int j = 0; j < r.height; j++) {
+            mem.setInts(src, srcOfs, dstOfs, r.width);
+
+            dstOfs += bytesPerLine;
+            srcOfs += r.width;
+        }
     }
 
     private final int[] getPixelBuffer(int width) {

@@ -138,6 +138,10 @@ public class BufferedImageSurface extends AbstractSurface {
     public void drawLine(int x1, int y1, int x2, int y2, int color, int mode) {
         if ((y1 == y2) && (bitmapGraphics != null)) {
             bitmapGraphics.drawLine(Math.min(x1, x2), y1, Math.abs(x2 - x1) + 1, color, mode);
+        } else if ((x1 == x2) && (bitmapGraphics != null)) {
+            // Vertical lines via the bulk fillRect path instead of
+            // the superclass Bresenham per-pixel loop.
+            fillRect(x1, Math.min(y1, y2), 1, Math.abs(y2 - y1) + 1, color, mode);
         } else {
             super.drawLine(x1, y1, x2, y2, color, mode);
         }
@@ -155,8 +159,22 @@ public class BufferedImageSurface extends AbstractSurface {
      */
     @Override
     public void fillRect(int x, int y, int w, int h, int color, int mode) {
-        super.fillRect(x, y, w, h, color, mode);
-        //bitmapGraphics.fillRect(x, y, w, h, color, mode);
+        if (bitmapGraphics != null) {
+            // Bulk fill (row-wise mem.setInt in the 32bpp impl);
+            // the superclass path draws line-by-line -> per-pixel
+            // drawPixel, which made even empty component paints
+            // (background fill) cost milliseconds per repaint.
+            bitmapGraphics.fillRect(x, y, w, h, color, mode);
+        } else {
+            super.fillRect(x, y, w, h, color, mode);
+        }
+    }
+
+    /**
+     * @return the live writable raster of the backing image
+     */
+    public WritableRaster getWritableRaster() {
+        return (WritableRaster) sImage.getRaster();
     }
 
     /**

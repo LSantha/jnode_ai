@@ -139,6 +139,26 @@ public interface Surface {
     int[] getRGBPixels(Rectangle region);
 
     /**
+     * Sets the pixels of the specified region from the given array
+     * of RGB pixel values (same format as returned by
+     * {@link #getRGBPixels(Rectangle)}), in row-major order.
+     *
+     * @param pixels the pixel values
+     * @param region a rectangular region of the screen in screen coordinates
+     */
+    void setRGBPixels(int[] pixels, Rectangle region);
+
+    /**
+     * Whether bulk pixel access via {@link #getRGBPixels(Rectangle)}
+     * and {@link #setRGBPixels(int[], Rectangle)} is efficient on
+     * this surface (used by the graphics layer to select its bulk
+     * blit paths).
+     *
+     * @return true if bulk pixel access is supported efficiently
+     */
+    boolean supportsBulkPixels();
+
+    /**
      * Close this surface
      */
     public void close();

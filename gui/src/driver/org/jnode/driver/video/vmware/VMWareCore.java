@@ -33,6 +33,7 @@ import java.security.PrivilegedExceptionAction;
 import javax.naming.NameNotFoundException;
 import org.apache.log4j.Logger;
 import org.jnode.awt.util.BitmapGraphics;
+import org.jnode.awt.util.BitmapGraphics32bpp;
 import org.jnode.driver.DriverException;
 import org.jnode.driver.bus.pci.PCIDevice;
 import org.jnode.driver.bus.pci.PCI_IDs;
@@ -1057,6 +1058,20 @@ public class VMWareCore extends AbstractSurface implements VMWareConstants, PCI_
     @Override
     public int[] getRGBPixels(Rectangle region) {
         return bitmapGraphics.doGetPixels(region);
+    }
+
+    @Override
+    public void setRGBPixels(int[] pixels, Rectangle region) {
+        if (bitmapGraphics instanceof BitmapGraphics32bpp) {
+            ((BitmapGraphics32bpp) bitmapGraphics).doSetPixels(pixels, region);
+        } else {
+            super.setRGBPixels(pixels, region);
+        }
+    }
+
+    @Override
+    public boolean supportsBulkPixels() {
+        return bitmapGraphics instanceof BitmapGraphics32bpp;
     }
 
     @Override
