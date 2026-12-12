@@ -53,7 +53,6 @@ import org.jnode.vm.classmgr.VmClassLoader;
 import org.jnode.vm.classmgr.VmCompiledCode;
 import org.jnode.vm.classmgr.VmCompiledExceptionHandler;
 import org.jnode.vm.classmgr.VmConstClass;
-import org.jnode.vm.classmgr.VmConstantPool;
 import org.jnode.vm.classmgr.VmMethod;
 import org.jnode.vm.classmgr.VmStaticField;
 import org.jnode.vm.classmgr.VmType;
@@ -67,8 +66,6 @@ import org.vmmagic.unboxed.Address;
 import org.vmmagic.unboxed.Extent;
 import org.vmmagic.unboxed.ObjectReference;
 import org.vmmagic.unboxed.Offset;
-import sun.nio.ch.Interruptible;
-import sun.reflect.annotation.AnnotationType;
 
 /**
  * System support for the Virtual Machine
@@ -137,8 +134,6 @@ public final class VmSystem {
             systemLoader = loader;
             loader.initialize();
 
-            VmSystem.out = getSystemOut();
-
             // Initialize VmThread
             VmThread.initialize();
 
@@ -172,6 +167,22 @@ public final class VmSystem {
             // Setup class loading & compilation service
             LoadCompileService.start();
 
+            /* jnode: the boot output stream, and the locale that follows it,
+               are constructed here rather than above as they used to be.
+               The 6-level PrintStream constructor allocated nothing and loaded
+               no classes, so getSystemOut() could run immediately after the
+               classloader was up. The 7-level one constructs an
+               OutputStreamWriter, which pulls in sun.nio.cs.StreamEncoder and
+               the whole charset provider chain and allocates their tables -
+               work that needs the heap manager, the thread machinery and the
+               compile service that are only ready by this point. VmSystem.out
+               is not read anywhere during the steps above (BootLog writes
+               through Unsafe.debug), and java.lang.System's own static
+               initializer, which asks for the same stream via makeSystemOut0,
+               cannot have run yet because System.getProperties below is the
+               first thing that touches it. */
+            VmSystem.out = getSystemOut();
+
             // Load the initial jarfile
             initJar = loadInitJar(rm);
 
@@ -185,29 +196,16 @@ public final class VmSystem {
     }
 
     private static void initOpenJDKSpecifics() {
-        //todo this will be moved to java.lang.System during openjdk integration
-        sun.misc.SharedSecrets.setJavaLangAccess(new sun.misc.JavaLangAccess() {
-            public sun.reflect.ConstantPool getConstantPool(Class klass) {
-                return new VmConstantPool(VmType.fromClass(klass));
-            }
-
-            public void setAnnotationType(Class klass, AnnotationType type) {
-                klass.setAnnotationType(type);
-            }
-
-            public AnnotationType getAnnotationType(Class klass) {
-                return klass.getAnnotationType();
-            }
-
-            public <E extends Enum<E>> E[] getEnumConstantsShared(Class<E> klass) {
-                return klass.getEnumConstantsShared();
-            }
-
-            public void blockedOn(Thread t, Interruptible b) {
-                //t.blockedOn(b);
-                throw new UnsupportedOperationException();
-            }
-        });
+        /* java.lang.System installs the complete sun.misc.JavaLangAccess in
+           initializeSystemClass(), but HotSpot calls that method from native
+           code after System is initialized and JNode has no such hook - it was
+           never called here. Without the accessor, AnnotationType.getInstance()
+           dereferences a null SharedSecrets.getJavaLangAccess() the first time
+           ClassDecoder asks for a class's annotations, which broke the security
+           plugin during startup. JNodeJavaLangAccess carries the same
+           implementation and is installed here, where the heap, the threads and
+           the compile service are all up. */
+        JNodeJavaLangAccess.install();
 
         // Trigger initialization of the global environment variables.
         System.getenv();
@@ -295,7 +293,7 @@ public final class VmSystem {
 //        res.put("java.awt.printerjob", "");
         //todo
         res.put("java.class.path", ":");
-        res.put("java.class.version", "50.0");
+        res.put("java.class.version", "51.0");
         res.put("java.compiler", "Internal"); //todo is this needed?
         res.put("java.endorsed.dirs", "/jifs/lib/");
         res.put("java.ext.dirs", "/jifs/lib/");
@@ -306,11 +304,11 @@ public final class VmSystem {
         res.put("java.runtime.version", vm.getVersion());
         res.put("java.specification.name", "Java Platform API Specification");
         res.put("java.specification.vendor", "Sun Microsystems Inc.");
-        res.put("java.specification.version", "1.6");
+        res.put("java.specification.version", "1.7");
         res.put("java.vendor", "JNode.org");
         res.put("java.vendor.url", "http://jnode.org");
         res.put("java.vendor.url.bug", "http://jnode.org");
-        res.put("java.version", "1.6");
+        res.put("java.version", "1.7");
         res.put("java.vm.info", "JNode");
         res.put("java.vm.name", "JNode");
         res.put("java.vm.specification.name", "Java Virtual Machine Specification");

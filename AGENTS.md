@@ -8,7 +8,7 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 
 - **Command**: `sh build.sh <target>` from root
 - **Main targets**: `assemble`, `x86`, `x86_64`, `cd-x86-lite`, `cd-x86_64-lite`, `cd-x86-combined-lite`, `tests`
-- **Java**: 1.6, 1.7, or 1.8 required
+- **Java**: 1.7 or 1.8 required (host JDK; CI uses Zulu 8)
 - **Assemblers**: 32-bit uses nasm (or JNAsm if enabled), 64-bit requires yasm
 - **Output**: `all/build/cdroms/jnode-*.iso`
 - **Classlib**: Downloaded during build to `all/lib/classlib.jar`
@@ -31,6 +31,7 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 | `gui/` | AWT, video/input drivers |
 | `all/build.xml` | Master build file |
 | `tests/jdwp/` | JDWP integration tests (75 tests, pytest, requires VirtualBox JNode VM) |
+| `tests/mauve/` | Autonomous GNU Mauve regression suite (in-guest, fast/slow lists; see `tests/mauve/AGENTS.md`) |
 
 ## Running Tests
 
@@ -39,6 +40,7 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 - **Framework**: JUnit 4.5, JMock, Mockito
 - **Test locations**: `<subproject>/src/test/` (390 test files total)
 - **JDWP tests**: `python3 -m pytest tests/jdwp/ -v` (requires running JNode VM with JDWP listener; see `tests/jdwp/AGENTS.md`). **Run these after any JDWP code change** — they are the regression test suite for the debug backend.
+- **Mauve tests**: `tests/mauve/run_mauve.sh` (autonomous, no serial; default `tests/mauve/fast.txt`). **When an issue fix makes a Mauve testlet pass, add it to `tests/mauve/fast.txt` (or `slow.txt` if >= 3 s)** — see `tests/mauve/AGENTS.md`.
 
 ## Boot Testing
 
@@ -50,7 +52,7 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 ## Code Style
 
 - **File encoding**: US-ASCII
-- **Java target**: 1.6
+- **Java target**: 1.7 (`java.source`/`java.target` in `all/build.xml`) -- Java 7 features (diamond, strings in `switch`, multi-catch, try-with-resources) are in favour where they make sense; lambdas and method references are Java 8 and still off-limits
 - **Formatting**: Use `jnode-eclipse-formatter-settings.xml`
 
 ## Constraints
@@ -58,6 +60,17 @@ JNode is a Java operating system with custom JVM. ~3,300 Java files, 25 assembly
 - Never commit unless explicitly requested
 - Never push force to main/master
 - Don't commit secrets or credentials
+
+## Commit attribution (all agents, any harness)
+
+`.github/hooks/prepare-commit-msg` appends an `Assisted-by: <model>` trailer to
+commits. `.github/AGENTS.md` holds the full source precedence.
+
+If you are **not** OpenCode (Kilo Code, another harness, a wrapper): export
+`ASSISTED_BY=<provider>/<model>` before committing. The OpenCode-specific
+sources are gated on `OPENCODE_SESSION_ID` and will not fire here, so without
+that variable your commits carry no trailer. A missing trailer is deliberate -
+it is preferred over crediting the wrong agent.
 
 ## Key Files
 

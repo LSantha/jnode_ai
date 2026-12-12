@@ -229,6 +229,42 @@ abstract class SwingBaseWindowPeer<awtT extends Window, swingPeerT extends Swing
         //TODO implement it
     }
 
+    /**
+     * jnode: OpenJDK 7 addition to WindowPeer. JNode has no compositing window
+     * manager, so the opacity is not applied - java.awt.peer.WindowPeer
+     * documents exactly this for JNode peers.
+     */
+    public void setOpacity(float opacity) {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 addition to WindowPeer, see setOpacity.
+     */
+    public void setOpaque(boolean isOpaque) {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 addition to WindowPeer - there is no security warning
+     * splash to reposition on JNode.
+     */
+    public void repositionSecurityWarning() {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 additions to WindowPeer - no incremental window update
+     * and no always-on-top state to push on this port.
+     */
+    public void updateWindow() {
+        //TODO implement it
+    }
+
+    public void updateAlwaysOnTopState() {
+        //TODO implement it
+    }
+
     private class WindowEventDispatcher implements InternalFrameListener {
 
         /**

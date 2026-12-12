@@ -222,6 +222,14 @@ final class FileHandleImpl implements VMFileHandle {
         fhm.close(this);
     }
 
+    /**
+     * Flush any cached data to the device.
+     * @see VMFileHandle#flush()
+     */
+    public synchronized void flush() throws IOException {
+        file.flush();
+    }
+
     void closeFromManager() throws IOException {
         try {
             file.flush();
@@ -306,8 +314,11 @@ final class FileHandleImpl implements VMFileHandle {
         return true;
     }
 
-    public MappedByteBuffer mapImpl(char mode, long position, int size) {
-        // TODO Auto-generated method stub
-        return null;
+    public MappedByteBuffer mapImpl(char mode, long position, int size) throws IOException {
+        // JNode has no page cache or demand paging and no write-back path for
+        // shared file mappings, so FileChannel.map() is not supported yet.
+        // Returning null here violated FileChannel.map()'s contract and made
+        // callers fail with a NullPointerException instead.
+        throw new IOException("Memory-mapped files are not supported");
     }
 }

@@ -26,8 +26,12 @@ import java.io.PrintWriter;
 import javax.naming.NameNotFoundException;
 
 import org.jnode.shell.AbstractCommand;
+import org.jnode.shell.Command;
+import org.jnode.shell.CommandLine;
+import org.jnode.shell.CommandShell;
 import org.jnode.shell.Shell;
 import org.jnode.shell.ShellUtils;
+import org.jnode.shell.io.CommandIO;
 import org.jnode.shell.syntax.Argument;
 import org.jnode.shell.syntax.FileArgument;
 import org.jnode.shell.syntax.StringArgument;
@@ -79,7 +83,17 @@ public class RunCommand extends AbstractCommand {
         
         String[] args = argArgs.getValues();
 
-        int rc = shell.runCommandFile(file, null, args);
+        // If this `run` command has an output redirection (e.g. `run file > out`),
+        // propagate it to the commands inside the script so they write to the same
+        // stream.  Otherwise the script's commands would use the shell console and
+        // the redirection would capture nothing.
+        final CommandIO out = getIO(Command.STD_OUT);
+        final int rc;
+        if ((out != CommandLine.DEFAULT_STDOUT) && (shell instanceof CommandShell)) {
+            rc = ((CommandShell) shell).runCommandFile(file, null, args, out);
+        } else {
+            rc = shell.runCommandFile(file, null, args);
+        }
         if (rc != 0) {
             exit(rc);
         }

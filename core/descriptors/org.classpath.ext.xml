@@ -37,6 +37,7 @@
       <export name="javax.security.cert.*"/>
       <export name="javax.security.sasl.*"/>
 
+      <export name="com.sun.awt.*"/>
       <export name="javax.swing.*"/>
       <export name="javax.swing.border.*"/>
       <export name="javax.swing.colorchooser.*"/>
@@ -49,6 +50,7 @@
       <export name="javax.swing.plaf.metal.icons.*"/>
       <export name="javax.swing.plaf.metal.icons.ocean.*"/>
       <export name="javax.swing.plaf.multi.*"/>
+      <export name="javax.swing.plaf.nimbus.*"/>
       <export name="javax.swing.plaf.synth.*"/>
       <export name="javax.swing.table.*"/>
       <export name="javax.swing.text.*"/>
@@ -60,10 +62,8 @@
       
       <export name="org.ietf.jgss.*"/>
 
-      <export name="com.sun.java.swing.Painter"/>
       <export name="com.sun.java.swing.plaf.windows.DesktopProperty"/>
       <export name="com.sun.java.swing.plaf.motif.*"/>
-      <export name="com.sun.java.swing.plaf.nimbus.*"/>
       <export name="com.sun.java.swing.plaf.*"/>
       <export name="com.sun.java.swing.plaf.motif.icons.*"/>
       <export name="com.sun.swing.internal.plaf.basic.resources.*"/>
@@ -103,5 +103,8 @@
   
   <extension point="org.jnode.security.permissions">
 	  <permission class="java.util.PropertyPermission" name="gnu.javax.swing.DebugGraphics" actions="read"/>
+	  <!-- swing's repaint manager schedules its processing runnable on
+	       the system event queue, guarded by this permission -->
+	  <permission class="java.awt.AWTPermission" name="accessEventQueue"/>
   </extension>       
 </fragment>

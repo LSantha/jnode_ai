@@ -35,6 +35,7 @@ import java.awt.FontMetrics;
 import java.awt.Frame;
 import java.awt.Graphics;
 import java.awt.GraphicsConfiguration;
+import java.awt.peer.ComponentPeer;
 import java.awt.Image;
 import java.awt.Insets;
 import java.awt.MenuBar;
@@ -49,6 +50,7 @@ import java.awt.image.VolatileImage;
 import java.awt.peer.ContainerPeer;
 import java.awt.peer.FramePeer;
 import org.apache.log4j.Logger;
+import org.jnode.awt.JNodeAwtContext;
 import org.jnode.awt.JNodeGenericPeer;
 import org.jnode.awt.JNodeGraphics2D;
 import org.jnode.awt.GraphicsFactory;
@@ -353,11 +355,23 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
     /**
      * Response on paint events.
      */
-    @SuppressWarnings("unused")
     private void processPaintEvent(PaintEvent event) {
         final Graphics g = getGraphics();
         if (g != null) {
-            if (event.getID() == PaintEvent.PAINT) {
+            /* jnode: paint the Swing root (the content pane) rather than the
+               JFrame wrapper. The AWT root paints itself and all of its
+               lightweight children in one pass, which is what the old
+               SwingRepaintManager did; JFrame.paint() alone only walks the
+               heavyweight child callback and leaves the desktop blank in this
+               port. The event rectangle is used as the clip, as on any other
+               peer, so only the damaged area is repainted. */
+            final JNodeAwtContext ctx = toolkit.getAwtContext();
+            final javax.swing.JComponent root = (ctx != null) ? ctx.getAwtRoot() : null;
+            if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
+                final Rectangle r = event.getUpdateRect();
+                g.setClip(r.x, r.y, r.width, r.height);
+                root.paint(g);
+            } else if (event.getID() == PaintEvent.PAINT) {
                 targetComponent.paint(g);
             } else {
                 targetComponent.update(g);
@@ -374,7 +388,7 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
         switch (id) {
             case PaintEvent.PAINT:
             case PaintEvent.UPDATE: {
-                //processPaintEvent((PaintEvent)event);
+                processPaintEvent((PaintEvent) event);
                 break;
             }
             case KeyEvent.KEY_PRESSED:
@@ -661,5 +675,63 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
 
     public void applyShape(Region shape) {
         //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 additions to WindowPeer. JNode has no compositing window
+     * manager, so neither is applied.
+     */
+    public void setOpacity(float opacity) {
+        //TODO implement it
+    }
+
+    public void setOpaque(boolean isOpaque) {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 addition to WindowPeer - there is no security warning
+     * splash to reposition on JNode.
+     */
+    public void repositionSecurityWarning() {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 addition to WindowPeer - nothing to update on the
+     * desktop frame.
+     */
+    public void updateWindow() {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 additions to WindowPeer/ContainerPeer. The desktop frame
+     * has no children to validate and no native activation to emulate.
+     */
+    public void validateUnconditionally(java.awt.Container cont) {
+        //TODO implement it
+    }
+
+    public void emulateActivation(boolean doActivate) {
+        //TODO implement it
+    }
+
+    /**
+     * jnode: OpenJDK 7 additions to ComponentPeer. The desktop frame has no
+     * back buffer to flip, no z-order stacking and no per-peer graphics data.
+     */
+    public void flip(int x1, int y1, int x2, int y2,
+            BufferCapabilities.FlipContents flipContents) {
+        //TODO implement it
+    }
+
+
+    public void setZOrder(ComponentPeer above) {
+        //TODO implement it
+    }
+
+    public boolean updateGraphicsData(GraphicsConfiguration gc) {
+        return false;
     }
 }

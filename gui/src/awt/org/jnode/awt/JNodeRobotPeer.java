@@ -22,16 +22,27 @@ package org.jnode.awt;
 
 import java.awt.GraphicsDevice;
 import java.awt.Rectangle;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.awt.peer.RobotPeer;
 import org.jnode.driver.input.KeyboardAPI;
 import org.jnode.driver.input.KeyboardEvent;
 import org.jnode.driver.input.KeyboardInterpreter;
+import org.jnode.driver.input.PointerEvent;
 
 /**
  * @author Levente S\u00e1ntha
  */
 public class JNodeRobotPeer<toolkitT extends JNodeToolkit> extends
     JNodeGenericPeer<toolkitT, GraphicsDevice> implements RobotPeer {
+
+    /**
+     * The modifiers currently held down by robot-generated key events.
+     * The real keyboard has its own state in {@link KeyboardHandler}; robot
+     * events are synthesized and need their own bookkeeping so that a key
+     * pressed while SHIFT/CTRL/ALT is held carries the right modifiers.
+     */
+    private int modifiers;
 
     /**
      * @param toolkit
@@ -136,7 +147,7 @@ public class JNodeRobotPeer<toolkitT extends JNodeToolkit> extends
      * @see java.awt.peer.RobotPeer#mousePress(int)
      */
     public void mousePress(int buttons) {
-        getToolkitImpl().getMouseHandler().mousePress(buttons);
+        getToolkitImpl().getMouseHandler().mousePress(toPointerButtons(buttons));
     }
 
     /**
@@ -153,7 +164,7 @@ public class JNodeRobotPeer<toolkitT extends JNodeToolkit> extends
      * @see java.awt.peer.RobotPeer#mouseRelease(int)
      */
     public void mouseRelease(int buttons) {
-        getToolkitImpl().getMouseHandler().mouseRelease(buttons);
+        getToolkitImpl().getMouseHandler().mouseRelease(toPointerButtons(buttons));
     }
 
     /**
@@ -170,20 +181,129 @@ public class JNodeRobotPeer<toolkitT extends JNodeToolkit> extends
     }
 
     /**
-     * @param keycode
+     * Synthesize a keyboard event for a {@link KeyEvent} VK code.
+     * <p>
+     * The robot works in VK codes, while
+     * {@link org.jnode.driver.input.KeyboardInterpreter} interprets hardware
+     * scancodes - feeding VK codes through the scancode path therefore used
+     * the real keyboard's modifier state. The event is built from the layout
+     * tables instead, so that a robot keypress produces exactly what a real
+     * keypress of that key with those modifiers produces.
+     *
+     * @param keycode a {@link KeyEvent} VK_ constant
      * @param pressed true=key pressed, false=key released
      */
     private void sendKeyboardEvent(int keycode, boolean pressed) {
-        final KeyboardHandler kbHandler = getToolkitImpl().getKeyboardHandler();
-        final KeyboardAPI api = kbHandler.getKeyboardAPI();
-        final KeyboardInterpreter kbInt = api.getKbInterpreter();
-        final KeyboardEvent event = kbInt.interpretKeycode(keycode);
-        if (event != null) {
-            if (pressed)
-                kbHandler.keyPressed(event);
-            else
-                kbHandler.keyReleased(event);
+        final int mask = modifierMask(keycode);
+        final int eventModifiers = pressed ? (modifiers | mask) : (modifiers & ~mask);
+        modifiers = eventModifiers;
+        final char keyChar = pressed ? charForKey(keycode, eventModifiers)
+            : KeyEvent.CHAR_UNDEFINED;
+        int eventKeyCode = keycode;
+        final KeyboardEvent layoutEvent = interpretLayout(keycode, eventModifiers);
+        if (layoutEvent != null) {
+            // The layout decides which virtual keycode the modifier state
+            // belongs to (Shift+1 is the exclamation mark key),
+            // exactly like the real keyboard path does.
+            eventKeyCode = layoutEvent.getKeyCode();
         }
-        // simply ignore keys with invalid/unknown keycodes
+        final KeyboardEvent event = new KeyboardEvent(
+            pressed ? KeyEvent.KEY_PRESSED : KeyEvent.KEY_RELEASED,
+            System.currentTimeMillis(), eventModifiers, eventKeyCode, keyChar);
+        final KeyboardHandler kbHandler = getToolkitImpl().getKeyboardHandler();
+        if (pressed) {
+            kbHandler.keyPressed(event);
+        } else {
+            kbHandler.keyReleased(event);
+        }
     }
+
+    /**
+     * Ask the layout tables which character and virtual keycode the given key
+     * produces with the given modifier state.
+     * <p/>
+     * jnode: the layout is asked from the keyboard device, not from the
+     * keyboard handler's own API: the handler's shim never carries a layout
+     * interpreter (only the keyboard driver sets one), so asking it returned
+     * null and every printable key was delivered without a character - which
+     * is why the shell echoed keys bound by virtual keycode (TAB is bound to
+     * completion) but dropped everything else.
+     *
+     * @param keycode   a {@link KeyEvent} VK_ constant
+     * @param modifiers the modifier state to interpret the key with
+     * @return the layout's event, or {@code null} when no layout is
+     *         installed or the key has no layout entry
+     */
+    private KeyboardEvent interpretLayout(int keycode, int modifiers) {
+        final KeyboardHandler kbHandler = getToolkitImpl().getKeyboardHandler();
+        if (kbHandler == null) {
+            return null;
+        }
+        final KeyboardInterpreter interpreter = kbHandler.getKbInterpreter();
+        if (interpreter == null) {
+            return null;
+        }
+        return interpreter.interpretKeycode(keycode, modifiers);
+    }
+
+    /**
+     * @return the character that a key press would produce, or
+     *         {@link KeyEvent#CHAR_UNDEFINED} when the layout has none
+     */
+    private char charForKey(int keycode, int modifiers) {
+        final KeyboardEvent layoutEvent = interpretLayout(keycode, modifiers);
+        return (layoutEvent == null) ? KeyEvent.CHAR_UNDEFINED : layoutEvent.getKeyChar();
+    }
+
+    /**
+     * Translate the button mask given to {@link RobotPeer#mousePress(int)}
+     * into the {@link PointerEvent} button bits that {@link MouseHandler}
+     * expects. The AWT masks (both the legacy {@code BUTTONn_MASK} and the
+     * {@code BUTTONn_DOWN_MASK} variants) do not overlap the pointer bits,
+     * so passing them through unchanged made robot clicks invisible.
+     * <p/>
+     * NOTE: this relies on the JDK 6 values of these constants, in which
+     * {@code BUTTON1_MASK} (16), {@code BUTTON2_MASK} (8) and
+     * {@code BUTTON3_MASK} (4) are distinct single bits, and so are the
+     * {@code BUTTONn_DOWN_MASK} variants (1024, 2048, 4096).  From JDK 8 on
+     * {@code BUTTON2_MASK} and {@code BUTTON3_MASK} are multi-bit composites
+     * ({@code 2<<15} and {@code 3<<15}), so an input mask would
+     * match several buttons at once and this translation silently breaks -
+     * rewrite it when the classlib is ever upgraded past JDK 6.
+     */
+    private static int toPointerButtons(int robotButtons) {
+        int buttons = 0;
+        if ((robotButtons & (InputEvent.BUTTON1_MASK | InputEvent.BUTTON1_DOWN_MASK)) != 0) {
+            buttons |= PointerEvent.BUTTON_LEFT;
+        }
+        if ((robotButtons & (InputEvent.BUTTON2_MASK | InputEvent.BUTTON2_DOWN_MASK)) != 0) {
+            buttons |= PointerEvent.BUTTON_MIDDLE;
+        }
+        if ((robotButtons & (InputEvent.BUTTON3_MASK | InputEvent.BUTTON3_DOWN_MASK)) != 0) {
+            buttons |= PointerEvent.BUTTON_RIGHT;
+        }
+        return buttons;
+    }
+
+    /**
+     * @return the modifier mask contributed by a modifier key VK code, or 0
+     */
+    private static int modifierMask(int keycode) {
+        switch (keycode) {
+            case KeyEvent.VK_SHIFT:
+                return InputEvent.SHIFT_DOWN_MASK;
+            case KeyEvent.VK_CONTROL:
+                return InputEvent.CTRL_DOWN_MASK;
+            case KeyEvent.VK_ALT:
+                return InputEvent.ALT_DOWN_MASK;
+            case KeyEvent.VK_META:
+                return InputEvent.META_DOWN_MASK;
+            case KeyEvent.VK_ALT_GRAPH:
+                return InputEvent.ALT_GRAPH_DOWN_MASK;
+            default:
+                return 0;
+        }
+    }
+
+
 }

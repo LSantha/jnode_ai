@@ -137,6 +137,31 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
     public final void flip(BufferCapabilities.FlipContents flipContents) {
     }
 
+    /**
+     * jnode: OpenJDK 7 addition to ComponentPeer. JNode has no partial flip, so
+     * the region-aware overload forwards the whole region to the single
+     * whole-buffer flip, exactly as java.awt.peer.ComponentPeer documents.
+     */
+    public final void flip(int x1, int y1, int x2, int y2,
+            BufferCapabilities.FlipContents flipContents) {
+        flip(flipContents);
+    }
+
+    /**
+     * jnode: OpenJDK 7 additions to ComponentPeer. JNode has no z-order
+     * stacking and no per-peer graphics data, and java.awt.Component.updateZOrder
+     * (the caller of setZOrder) is an empty method on this port while
+     * setGraphicsConfiguration recreates the peer instead of asking
+     * updateGraphicsData - so both are inert here, matching that behaviour.
+     */
+    public final void setZOrder(ComponentPeer above) {
+        //TODO implement it
+    }
+
+    public final boolean updateGraphicsData(GraphicsConfiguration gc) {
+        return false;
+    }
+
     public final Image getBackBuffer() {
         return null;
     }

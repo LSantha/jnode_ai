@@ -19,7 +19,12 @@
  *   - MODEL_VARIANTS: the effort each model wants. Only list a model when its
  *     preference differs from DEFAULT_VARIANT, so there is no dead entry to
  *     maintain. An unlisted model keeps the default rather than failing the
- *     job on a typo here.
+ *     job on a typo here. An entry whose value is the EMPTY STRING means the
+ *     endpoint exposes no variant for that model at all: the run must be sent
+ *     without one, because every value the endpoint accepts for other models is
+ *     rejected as "Variant unavailable" for it. Verified against the live
+ *     endpoint 2026-12-02: opencode/mimo-v2.6-flash-free rejects none, low,
+ *     medium, minimal, xhigh, max and thinking.
  */
 'use strict';
 
@@ -28,9 +33,9 @@
 // included). OpenCode's accepted set is provider-dependent, so the record is
 // per model rather than one global value.
 const MODEL_VARIANTS = {
-  "opencode/deepseek-v4.1-flash-free": "max",
-  "opencode/crouton-alpha-free": "max",
-  "opencode/inkling-2-small-free": "max"
+  "opencode/mimo-v2.6-flash-free": "",
+  "opencode/beam-free": "max",
+  "opencode/deepseek-v4.1-flash-free": "max"
 };
 
 const DEFAULT_VARIANT = "high";
@@ -41,10 +46,32 @@ const DEFAULT_VARIANT = "high";
 // coding is the workhorse: every ticket's DEV turn and every /oc fix, and the
 // review role is deliberately a different model, so the work is checked by
 // something other than what wrote it. History of this slot, newest first:
+//   - mimo-v2.6-flash-free (from 2026-12-02): the maintainer's pick, replacing
+//     beam. It exposes NO variant on the endpoint (verified: none/low/medium/
+//     minimal/xhigh/max/thinking are all rejected as "Variant unavailable"), so
+//     it is listed with an empty variant value and runs without one - do not
+//     give it an effort entry. Free, 200k context, 32k output, multimodal
+//     coding positioning; still no effort control, which is the main loss
+//     against beam's low..max ladder.
+//   - beam-free at max (2026-11-20 to 2026-12-02): a coding-focused 501B sparse MoE
+//     (23B active) with a 1M context and an effort ladder to max. Promoted
+//     when inkling-2-small-free was marked deprecated and the endpoint began
+//     answering "Model unavailable" - the role would have failed every DEV
+//     turn. Chosen over the other active free models on status, coding and
+//     agentic positioning, structured output, and the fastest pass of a
+//     multi-file tool-use probe.
+//   - inkling-2-small-free at max (2026-11-09 to 2026-11-20, the second JFAT
+//     round): promoted out of the review slot at the maintainer's request. It
+//     earned coding on the review slot's own terms - five rounds on the #851
+//     robustness ticket, and it caught what the coder missed (#847's boundary
+//     regression at clidx == chainSize, #849's read-only HFS+ break, and a
+//     half-done formatter fix on #873 whose serial was still arbitrary). The
+//     same reads the disk and checks the claim, which is what a JFAT fix needs.
+//     Retired only because the provider deprecated it, not on merit.
 //   - crouton-alpha-free at max (from 2026-11-06 21:45): free, six-level effort
-//     ladder (minimal..max). Trialled after pulse-alpha's provider went down
-//     mid-evening; pulse is no longer offered, so its entry is removed rather
-//     than left to fail at dispatch.
+//     ladder (minimal..max). Carried every DEV turn of the first JFAT batch
+//     (#841, #845, #847, #849, #853, #861, #865, #869, #873) and lost the slot
+//     by comparison, not by failure.
 //   - pulse-alpha-free at max (19:28-21:40 same day): one strong outing - the
 //     #834 MBR test, plus the #837 JFAT deep review that survived an
 //     independent validity round - then the provider returned "Upstream request
@@ -52,20 +79,31 @@ const DEFAULT_VARIANT = "high";
 //   - deepseek-v4.1-flash-free: carried the role all session before that, and
 //     is the known-good fallback.
 //
-// review runs inkling-2-small-free at max (from 2026-11-07): Thinking Machines'
-// second-generation model, 594B/17B active, pitched for agentic coding and
-// controllable reasoning effort - a third independent family from both writer
-// and triage, free, and the answer to deepseek's quota being the single point
-// of failure for every review round. deepseek stays on triage and is the
-// review fallback if inkling's rounds come back shallow.
+// review runs deepseek-v4.1-flash-free at max (from 2026-11-09), back in the
+// slot it held before inkling, at the maintainer's request for the second JFAT
+// round. The independence the slot exists for is preserved: mimo writes,
+// deepseek checks. Two consequences worth knowing, both benign:
+//   - review and triage are now the same model, so the reviewer is no longer a
+//     third family independent of the triager - only of the writer.
+//   - deepseek's quota was the single point of failure for every review round
+//     before inkling. If it 402s again, the per-run <!-- MODEL: --> override
+//     below posts a review on another known model without editing this file,
+//     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
-  coding: "opencode/crouton-alpha-free",
-  review: "opencode/inkling-2-small-free",
+  coding: "opencode/mimo-v2.6-flash-free",
+  review: "opencode/deepseek-v4.1-flash-free",
   triage: "opencode/deepseek-v4.1-flash-free"
 };
 
+// variantFor must distinguish "not listed" (take the default) from "listed with
+// an empty value" (the model has no variant; send none). A plain || would turn
+// the empty entry into the default and fail the run, which is exactly the bug
+// this map shape exists to prevent.
 function variantFor(model) {
-  return MODEL_VARIANTS[model] || DEFAULT_VARIANT;
+  if (Object.prototype.hasOwnProperty.call(MODEL_VARIANTS, model)) {
+    return MODEL_VARIANTS[model];
+  }
+  return DEFAULT_VARIANT;
 }
 
 function modelFor(role) {

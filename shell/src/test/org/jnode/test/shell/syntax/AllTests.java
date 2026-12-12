@@ -30,6 +30,7 @@ import org.junit.runners.Suite;
     DefaultTokenizerTest.class,
     DefaultInterpreterSequenceTest.class,
     DefaultInterpreterGlobTest.class,
+    RedirectFailureCauseTest.class,
     MuSyntaxTest.class, MuParserTest.class, MuParserTest2.class, MuPresetTest.class,
     SharedStackTest.class, ArgumentMultiplicityTest.class,
     CommandLineTest.class, RepeatSyntaxTest.class, SequenceSyntaxTest.class,

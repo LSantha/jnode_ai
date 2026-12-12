@@ -22,7 +22,6 @@ package org.jnode.fs.jfat;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.NoSuchElementException;
 import org.apache.log4j.Logger;
 import org.jnode.fs.FSFile;
 import org.jnode.fs.FSFileSlackSpace;
@@ -58,10 +57,20 @@ public class FatFile extends FatEntry implements FSFile, FSFileSlackSpace {
         int newClusters = (int) (newLength / clusterSize);
         if ((newLength % clusterSize) != 0) newClusters++;
 
-        getChain().free(oldClusters - newClusters);
+        if (oldClusters == newClusters) return;
+
+        // oldClusters is derived from the directory entry length; pass it down
+        // so the chain does not walk itself a second time to recompute it.
+        getChain().free(oldClusters - newClusters, oldClusters);
     }
 
     public void setLength(long length) throws IOException {
+        if (length < 0)
+            throw new IOException("length<0");
+        if (length > 0xFFFFFFFFL)
+            throw new IOException("length " + length
+                + " exceeds the FAT32 limit of 4294967295 (0xFFFFFFFF, 4 GiB)");
+
         long l = getLength();
 
         if (length == l) return;
@@ -86,7 +95,7 @@ public class FatFile extends FatEntry implements FSFile, FSFileSlackSpace {
             if (rem < dst.remaining()) dst.limit(dst.position() + (int) rem);
 
             getChain().read(offset, dst);
-        } catch (NoSuchElementException ex) {
+        } catch (ChainBeyondEndException ex) {
             log.debug("End Of Chain reached: shouldn't happen");
         } finally {
             dst.limit(limit);
@@ -100,6 +109,9 @@ public class FatFile extends FatEntry implements FSFile, FSFileSlackSpace {
 
     public void write(long offset, ByteBuffer src) throws IOException {
         if (offset < 0) throw new IllegalArgumentException("offset<0");
+        if (offset > 0xFFFFFFFFL)
+            throw new IOException("offset " + offset
+                + " exceeds the FAT32 limit of 4294967295 (0xFFFFFFFF, 4 GiB)");
 
         long lst = offset + src.remaining();
         long length = getLength();
@@ -121,10 +133,29 @@ public class FatFile extends FatEntry implements FSFile, FSFileSlackSpace {
         // routes through flushFiles() + fat.flush().
     }
 
+    /**
+     * Gets the slack space at the end of this file's last cluster.
+     * <p>
+     * Slack space is only defined for live entries: it is read through the cluster
+     * chain, starting at the file's length offset within its last cluster. For a
+     * deleted or freed entry the chain is no longer valid (the clusters have been
+     * freed and the stored start cluster is typically zero), so this method always
+     * throws an {@link IOException} instead of reading bytes that may belong to
+     * another file, or throwing a bare unchecked exception.
+     * </p>
+     *
+     * @return the slack space, or an empty array if the file length is an exact
+     *         multiple of the cluster size
+     * @throws IOException if this entry is deleted or freed, or if an error occurs
+     *                     reading the file
+     */
     @Override
     public byte[] getSlackSpace() throws IOException {
         int clusterSize = ((FatFileSystem) getFileSystem()).getClusterSize();
-        Fat fat = ((FatFileSystem) getFileSystem()).getFat();
+
+        if (getEntry().isFreeDirEntry()) {
+            throw new IOException("slack space is not available for deleted entries");
+        }
 
         int offset = (int) (getLength() % clusterSize);
         int slackSpaceSize = clusterSize - offset;
@@ -135,12 +166,7 @@ public class FatFile extends FatEntry implements FSFile, FSFileSlackSpace {
 
         byte[] slackSpace = new byte[slackSpaceSize];
 
-        if (getEntry().isFreeDirEntry()) {
-            int cluster = getStartCluster() + (int) (getLength() / clusterSize);
-            fat.readCluster(cluster, offset, ByteBuffer.wrap(slackSpace));
-        } else {
-            getChain().read(getLength(), ByteBuffer.wrap(slackSpace));
-        }
+        getChain().read(getLength(), ByteBuffer.wrap(slackSpace));
 
         return slackSpace;
     }

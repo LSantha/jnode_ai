@@ -274,6 +274,160 @@ module.exports = function createHelpers({ github, context, core }) {
            testFiles <= MAX_TEST_FILES;
   }
 
+  /**
+   * Is the PR's merge-base still the tip of its base branch?
+   *
+   * A branch cut before a later master merge, squash-merged as-is, DELETES
+   * whatever landed in the meantime: the squash applies the branch's whole tree,
+   * so the PR's own diff looks clean while master silently loses another agent's
+   * feature (JNodeOceanTheme, 270 lines, on #869 - ticket #872). The loss leaves
+   * no CI signal, because the reverted files still compile.
+   *
+   * Compares the merge-base of head and base with the base branch's current tip.
+   * Fail-closed: an unreadable PR or an API error reads as "not current", the
+   * same direction as isDiffSafe and isCIGreen, because a merge is unrecoverable
+   * while a refusal is not.
+   *
+   * @return {Promise<{current: boolean, base: string, lag: Array}>} where lag
+   *   lists the commits present on the base branch but not on the head - the
+   *   ones the squash would revert.
+   */
+  /**
+   * The compare API, however the running Octokit generation spells it.
+   *
+   * repos.compare and repos.compareCommits are the same endpoint
+   * GET /repos/{owner}/{repo}/compare/{base}...{head} under two names, because
+   * the SDK renamed it. Which one a job gets depends on the actions/github-script
+   * version on the runner image, which changes under us without any edit here -
+   * the runner image is not pinned. So the name is resolved by capability at
+   * call time, and a runtime that names neither falls through to a plain
+   * request against the documented URL, so this gate cannot be disabled by an
+   * SDK rename.
+   *
+   * @param headSha the PR head commit
+   * @param baseRef the base branch name
+   * @return the compare response, in every shape github returns it
+   */
+  async function compareHeadToBase(headSha, baseRef) {
+    var args = { owner: owner, repo: repo, base: headSha, head: baseRef };
+    var names = ["compare", "compareCommits"];
+    for (var i = 0; i < names.length; i++) {
+      if (typeof github.rest.repos[names[i]] === "function") {
+        core.info("checkBaseCurrency: using repos." + names[i]);
+        return github.rest.repos[names[i]](args);
+      }
+    }
+    // Neither name exists: build the documented URL by hand. A github.request
+    // that does not understand the shape will throw, and the caller already
+    // treats an unreadable compare as "not current".
+    return github.request({
+      method: "GET",
+      url: "/repos/" + owner + "/" + repo + "/compare/" + headSha + "..." + baseRef
+    });
+  }
+
+  async function checkBaseCurrency(prNumber) {
+    var stale = { current: false, base: "", lag: [] };
+    var pr;
+    try {
+      pr = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+    } catch (e) {
+      core.warning("checkBaseCurrency: pulls.get failed for PR #" + prNumber + ": " + e.message);
+      return stale;
+    }
+    var baseRef = pr.data && pr.data.base && pr.data.base.ref;
+    var headSha = pr.data && pr.data.head && pr.data.head.sha;
+    if (!baseRef || !headSha) return stale;
+    stale.base = baseRef;
+
+    var tip;
+    try {
+      var branch = await github.rest.repos.getBranch({ owner, repo, branch: baseRef });
+      tip = branch.data && branch.data.commit && branch.data.commit.sha;
+    } catch (e) {
+      core.warning("checkBaseCurrency: getBranch(" + baseRef + ") failed: " + e.message);
+      return stale;
+    }
+    if (!tip) return stale;
+
+    // compare head...base: the commits it returns are on the base branch but not
+    // on the head - exactly what the squash would revert.
+    //
+    // The route's JS name moved between Octokit generations: older ones expose
+    // repos.compare, the generation actions/github-script now ships exposes
+    // repos.compareCommits for the same GET /compare/{base}...{head} endpoint.
+    // This gate learned it the hard way on ticket #884: the runner's runtime
+    // answered "github.rest.repos.compare is not a function", so the check fell
+    // into its fail-closed branch and refused to merge a branch that was in fact
+    // current with master. Resolve by capability, never by assuming which
+    // generation a runner image happens to carry, and keep the plain request as
+    // a last resort for a runtime that names neither.
+    try {
+      var compare = await compareHeadToBase(headSha, baseRef);
+      var mergeBase = compare.data && compare.data.merge_base_commit &&
+        compare.data.merge_base_commit.sha;
+      if (!mergeBase) return stale;
+      var lag = [];
+      var commits = compare.data.commits || [];
+      for (var i = 0; i < commits.length; i++) {
+        var c = commits[i] || {};
+        var message = (c.commit && c.commit.message) || "";
+        lag.push({ sha: (c.sha || "").slice(0, 8), subject: message.split("\n")[0] });
+      }
+      // compare paginates at 250 commits; total_commits is the exact count, so
+      // the caller's "N commits" is honest even on a very lagging branch. total
+      // is carried separately from lag because lag may hold a synthetic
+      // truncation entry, and the history counter must not count it.
+      var total = typeof compare.data.total_commits === "number"
+        ? compare.data.total_commits : lag.length;
+      if (total > lag.length) {
+        lag.push({ sha: "", subject: "... and " + (total - lag.length) + " more" });
+      }
+      return { current: mergeBase === tip, base: baseRef, lag: lag, total: total };
+    } catch (e) {
+      core.warning("checkBaseCurrency: compare failed for PR #" + prNumber + ": " + e.message);
+      return stale;
+    }
+  }
+
+  /**
+   * Human-readable refusal naming the commits a squash would revert.
+   *
+   * @param prNumber the PR
+   * @param info the checkBaseCurrency result
+   * @param entry how the merge was requested - "review" (an agent review the
+   *   ticket-runner re-posts), "human" (a native GitHub approval), or "auto"
+   *   (an agent approval that would have auto-merged). The remedy line differs:
+   *   re-requesting a review does nothing for a human approval, which must be
+   *   given again on the updated branch, and an auto-merge refusal has no
+   *   approval to repeat at all.
+   */
+  function baseCurrencyComment(prNumber, info, entry) {
+    var base = info.base || "master";
+    var lines = [
+      "Not merging: PR #" + prNumber + "'s branch is behind " + base +
+        ", so a squash would revert those commits."
+    ];
+    if (info.lag && info.lag.length) {
+      lines.push("");
+      for (var i = 0; i < info.lag.length && i < 11; i++) {
+        var item = info.lag[i];
+        lines.push(item.sha ? "- `" + item.sha + "` " + item.subject : "- " + item.subject);
+      }
+      lines.push("");
+      lines.push("Merge " + base + " into the branch (or re-push it on a current base), then " +
+        (entry === "human"
+          ? "approve again on the GitHub PR Review UI - the approval above does not carry over."
+          : entry === "auto"
+          ? "approve it on the GitHub PR Review UI; the agent verdict above does not merge it."
+          : "re-request the review.") +
+        " The diff must then contain only this PR's own changes.");
+    } else {
+      lines.push("The base branch state could not be read, so the merge is refused rather than guessed at.");
+    }
+    return lines.join("\n");
+  }
+
   /** True when CI check runs on the PR head SHA show success and no failure. */
   async function isCIGreen(prNumber) {
     var pr;
@@ -503,12 +657,39 @@ module.exports = function createHelpers({ github, context, core }) {
    * as commit_title, which overrides both the repo setting and GitHub's
    * one-commit rule.
    */
+  /**
+   * Strip the decorations agents leave on a title before it becomes a squash
+   * subject: a leading "#<issue>" prefix (any separator - hyphen, colon,
+   * en-dash or whitespace alone), a trailing "(<n> chars)" title-length aid,
+   * and a trailing "(#<n>)" that duplicates the issue or PR reference already
+   * carried by the prefix and the appended suffix. "#N - x", "#N: x",
+   * "x (NN chars)" and "x (#N)" all collapse to "<clean title>".
+   */
+  function stripTitleDecorations(title, num, prNumber) {
+    var s = (title || "").replace(/^#\d+\s*[-:\u2013]?\s*/, "");
+    for (;;) {
+      var before = s;
+      s = s.replace(/\s*\(\d+\s*chars?\)\s*$/i, "");
+      var m = s.match(/\s*\(#(\d+)\)\s*$/);
+      if (m) {
+        var ref = parseInt(m[1], 10);
+        if ((num && ref === num) || (prNumber && ref === prNumber)) {
+          s = s.replace(/\s*\(#\d+\)\s*$/, "");
+        }
+      }
+      s = s.trim();
+      if (s === before) {
+        return s;
+      }
+    }
+  }
+
   function mergeSubject(pr) {
     var data = pr && pr.data ? pr.data : {};
     var title = data.title || "";
     var num = closingIssueNumber(data) || issueFromHeadRef(data) ||
       issueFromTitle(title);
-    var strip = title.replace(/^#\d+\s*-\s*/, "").trim();
+    var strip = stripTitleDecorations(title, num, data.number || 0);
     var subject = num ? "#" + num + " - " + strip : strip;
     // GitHub appends " (#N)" itself only on the default-title path; an explicit
     // commit_title is used verbatim, so the reference is added here.
@@ -527,7 +708,7 @@ module.exports = function createHelpers({ github, context, core }) {
   }
 
   function issueFromTitle(title) {
-    var m = (title || "").match(/^#(\d+)\s*-/);
+    var m = (title || "").match(/^#(\d+)\s*[-:\u2013]?\s*/);
     return m ? parseInt(m[1], 10) : 0;
   }
 
@@ -634,6 +815,8 @@ module.exports = function createHelpers({ github, context, core }) {
     getAgentReviewVerdict: getAgentReviewVerdict,
     isAutoMergeEligible: isAutoMergeEligible,
     isDiffSafe: isDiffSafe,
+    checkBaseCurrency: checkBaseCurrency,
+    baseCurrencyComment: baseCurrencyComment,
     touchesForbiddenPath: touchesForbiddenPath,
     parkForCI: parkForCI,
     DEFAULT_MAX_TURNS: DEFAULT_MAX_TURNS,
@@ -642,6 +825,8 @@ module.exports = function createHelpers({ github, context, core }) {
     isBotUser: isBotUser,
     collectReviewerModels: collectReviewerModels,
     buildMergeMessage: buildMergeMessage,
+    mergeSubject: mergeSubject,
+    issueFromTitle: issueFromTitle,
     isTrustedAuthor: isTrustedAuthor,
     mergePR: mergePR,
     extractLabels: extractLabels,

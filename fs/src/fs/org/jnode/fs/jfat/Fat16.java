@@ -22,6 +22,7 @@ package org.jnode.fs.jfat;
 
 import java.io.IOException;
 import org.jnode.driver.block.BlockDeviceAPI;
+import org.jnode.util.LittleEndian;
 
 /**
  * A FAT implementation for FAT-16.
@@ -29,7 +30,7 @@ import org.jnode.driver.block.BlockDeviceAPI;
  * @author Luke Quinane
  */
 public class Fat16 extends Fat {
-    protected Fat16(BootSector bs, BlockDeviceAPI api) {
+    protected Fat16(BootSector bs, BlockDeviceAPI api) throws IOException {
         super(bs, api);
     }
 
@@ -41,22 +42,19 @@ public class Fat16 extends Fat {
         return (int) getUInt16(index);
     }
 
-    public int set(int index, int element) throws IOException {
-        long old = getUInt16(index);
-
-        setInt16(index, element & 0xFFFF);
-
-        return (int) (old & 0x0000FFFF);
+    @Override
+    protected int getFromBuffer(byte[] fat, int index) {
+        return LittleEndian.getUInt16(fat, (int) offset(index));
     }
 
-    public long getClusterPosition(int index) {
-        BootSector bootSector = getBootSector();
+    public synchronized int set(int index, int element) throws IOException {
+        long old = getUInt16(index);
 
-        if (index == 0) {
-            return bootSector.getFirstRootDirSector() * bootSector.getBytesPerSector();
-        }
+        int masked = element & 0xFFFF;
+        setInt16(index, masked);
+        noteFreeTransition(index, (int) (old & 0x0000FFFF), masked);
 
-        return getClusterSector(index) * (long) bootSector.getBytesPerSector();
+        return (int) (old & 0x0000FFFF);
     }
 
     public boolean isEofChain(int entry) {
@@ -65,5 +63,13 @@ public class Fat16 extends Fat {
 
     public int eofChain() {
         return 0xFFF8;
+    }
+
+    public boolean isBadCluster(int entry) {
+        return (entry == 0xFFF7);
+    }
+
+    public boolean isReservedEntry(int entry) {
+        return (entry >= 0xFFF0 && entry <= 0xFFF6);
     }
 }

@@ -22,10 +22,28 @@ package org.jnode.fs.jfat;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 
 
 public class FatRootDirectory extends FatDirectory {
+    /**
+     * Cluster-level read buffer for the fixed FAT12/16 root directory. Avoids reading 32 bytes at a time:
+     * a cluster holds entriesPerCluster entries, so we read that many entries per disk I/O instead of 1.
+     * Invalidated on every write. FAT32 does not use this buffer (it goes through FatDirectory).
+     */
+    private byte[] entryClusterBuffer;
+    private int entryClusterIndex = -1;
+
+    private static long rootEntryOffset(BootSector bootSector, int index) {
+        if (index >= bootSector.getNrRootDirEntries()) {
+            throw new NoSuchElementException();
+        }
+        return bootSector.getFirstRootDirSector() * bootSector.getBytesPerSector() + 32L * index;
+    }
+
     /*
      * for root directory
      */
@@ -41,7 +59,7 @@ public class FatRootDirectory extends FatDirectory {
     }
 
     @Override
-    public FatDirEntry getFatDirEntry(int index, boolean allowDeleted) throws IOException {
+    public synchronized FatDirEntry getFatDirEntry(int index, boolean allowDeleted) throws IOException {
         if (getFatFileSystem().getFat().isFat32()) {
             // FAT32 uses the FAT to allocate space to the root directory too, so no special handling is required
             return super.getFatDirEntry(index, allowDeleted);
@@ -49,23 +67,34 @@ public class FatRootDirectory extends FatDirectory {
 
         BootSector bootSector = getFatFileSystem().getBootSector();
 
-        // Check if this is the end of the root entires
-        if (index >= bootSector.getNrRootDirEntries()) {
-            throw new NoSuchElementException();
+        // the bound check must stay first: FatDirectory.getFatFreeEntries and FatEntriesFactory rely on it
+        rootEntryOffset(bootSector, index);
+
+        final int entrySize = FatDirEntry.LENGTH;
+        final int clusterSize = getFatFileSystem().getClusterSize();
+        final int entriesPerCluster = clusterSize / entrySize;
+        final int clusterIndex = index / entriesPerCluster;
+        final int offsetInCluster = (index % entriesPerCluster) * entrySize;
+
+        if (entryClusterBuffer == null || entryClusterIndex != clusterIndex) {
+            long rootStart = bootSector.getFirstRootDirSector() * (long) bootSector.getBytesPerSector();
+            long rootRegionBytes = bootSector.getNrRootDirEntries() * entrySize;
+            long clusterOffset = rootStart + (long) clusterIndex * clusterSize;
+            int bytesToRead = (int) Math.min((long) clusterSize, rootRegionBytes - (long) clusterIndex * clusterSize);
+
+            ByteBuffer dest = ByteBuffer.allocate(bytesToRead);
+            getFatFileSystem().getApi().read(clusterOffset, dest);
+            entryClusterBuffer = dest.array();
+            entryClusterIndex = clusterIndex;
         }
 
-        FatMarshal entry = new FatMarshal(32);
-        ByteBuffer dest = entry.getByteBuffer();
-        long rootDirectoryOffset = bootSector.getFirstRootDirSector() * bootSector.getBytesPerSector();
-
-        dest.limit(dest.position() + entry.length());
-        getFatFileSystem().getApi().read(rootDirectoryOffset + 32 * index, dest);
-
+        FatMarshal entry = new FatMarshal(entrySize);
+        System.arraycopy(entryClusterBuffer, offsetInCluster, entry.getArray(), 0, entrySize);
         return createDirEntry(entry, index, allowDeleted);
     }
 
     @Override
-    public void setFatDirEntry(FatDirEntry entry) throws IOException {
+    public synchronized void setFatDirEntry(FatDirEntry entry) throws IOException {
         if (getFatFileSystem().getFat().isFat32()) {
             super.setFatDirEntry(entry);
             return;
@@ -73,12 +102,60 @@ public class FatRootDirectory extends FatDirectory {
 
         BootSector bootSector = getFatFileSystem().getBootSector();
 
-        if (entry.getIndex() >= bootSector.getNrRootDirEntries()) {
+        final long rootDirectoryOffset;
+        try {
+            rootDirectoryOffset = rootEntryOffset(bootSector, entry.getIndex());
+        } catch (NoSuchElementException e) {
             throw new IOException("Directory is full");
         }
+        getFatFileSystem().getApi().write(rootDirectoryOffset, entry.getByteBuffer());
+        entryClusterBuffer = null;
+        entryClusterIndex = -1;
+        onShortEntryWritten(entry);
+    }
 
-        long rootDirectoryOffset = bootSector.getFirstRootDirSector() * bootSector.getBytesPerSector();
-        getFatFileSystem().getApi().write(rootDirectoryOffset + 32L * entry.getIndex(), entry.getByteBuffer());
+    @Override
+    public synchronized void setFatDirEntries(Collection<FatDirEntry> entries) throws IOException {
+        if (getFatFileSystem().getFat().isFat32()) {
+            super.setFatDirEntries(entries);
+            return;
+        }
+        if (entries == null)
+            throw new IllegalArgumentException("entries cannot be null");
+        if (entries.isEmpty())
+            return;
+
+        BootSector bootSector = getFatFileSystem().getBootSector();
+        int clusterSize = getFatFileSystem().getClusterSize();
+        int entriesPerCluster = clusterSize / FatDirEntry.LENGTH;
+        Map<Integer, List<FatDirEntry>> byCluster = groupByCluster(entries, entriesPerCluster);
+        long rootStart = bootSector.getFirstRootDirSector() * (long) bootSector.getBytesPerSector();
+
+        for (Map.Entry<Integer, List<FatDirEntry>> cluster : byCluster.entrySet()) {
+            List<FatDirEntry> clusterEntries = cluster.getValue();
+            int minIndex = minIndexOf(clusterEntries);
+            int maxIndex = maxIndexOf(clusterEntries);
+
+            try {
+                rootEntryOffset(bootSector, maxIndex);
+            } catch (NoSuchElementException e) {
+                throw new IOException("Directory is full");
+            }
+
+            long spanFrom = rootStart + (long) minIndex * FatDirEntry.LENGTH;
+            int length = (maxIndex - minIndex + 1) * FatDirEntry.LENGTH;
+            ByteBuffer dest = ByteBuffer.allocate(length);
+            getFatFileSystem().getApi().read(spanFrom, dest);
+            byte[] buf = dest.array();
+            spliceEntries(clusterEntries, buf, minIndex);
+            getFatFileSystem().getApi().write(spanFrom, ByteBuffer.wrap(buf));
+        }
+
+        entryClusterBuffer = null;
+        entryClusterIndex = -1;
+
+        for (FatDirEntry entry : entries)
+            onShortEntryWritten(entry);
     }
 
     public String getShortName() {

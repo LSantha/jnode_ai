@@ -37,9 +37,19 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: jnode-build
+        # The pack files are uploaded alongside the derived jars because the build's
+        # classlib freshness gate keys on the PACK, not the jar: all/build.xml's
+        # <uptodate srcfile="all/lib/classlib.properties"
+        #           targetfile="all/lib/classlib.pack.gz"/> decides whether to
+        # re-download. Without them the test job's ./test.sh always deletes both packs
+        # and re-fetches 14 MB + 19 MB from the GitHub release, which the CDN
+        # intermittently answers with 502/504 (it took master's test job down on
+        # 2e5ce6c7, with three retries and no usable backoff in Ant's <get>).
         path: |
           */build/**
           all/lib/classlib.jar
+          all/lib/classlib.pack.gz
+          all/lib/classlib-src.jar.bz2
         retention-days: 1
         if-no-files-found: error
 
@@ -119,6 +129,12 @@ jobs:
 
           if timeout 300s bash -c 'until grep -q -i "System has finished" /tmp/com1.txt; do sleep 1; done'; then
             echo "Successfully booted JNode 32-bit!"
+            if grep -q "Unbalanced item handling" /tmp/com1.txt; then
+              echo "Unbalanced item handling detected in boot log!"
+              kill $qemu_pid $tail_pid || true
+              cat /tmp/com1.txt
+              exit 1
+            fi
             kill $qemu_pid $tail_pid || true
             exit 0
           fi
@@ -180,6 +196,12 @@ jobs:
 
           if timeout 300s bash -c 'until grep -q -i "System has finished" /tmp/com1_64.txt; do sleep 1; done'; then
             echo "Successfully booted JNode 64-bit!"
+            if grep -q "Unbalanced item handling" /tmp/com1_64.txt; then
+              echo "Unbalanced item handling detected in boot log!"
+              kill $qemu_pid $tail_pid || true
+              cat /tmp/com1_64.txt
+              exit 1
+            fi
             kill $qemu_pid $tail_pid || true
             exit 0
           fi
@@ -200,8 +222,59 @@ jobs:
         path: /tmp/com1_64.txt
       if: always()
 
+  mauve32:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    - name: Install system dependencies
+      run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils xorriso dosfstools mtools
+
+    - name: Download build artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: jnode-build
+
+    # Autonomous in-guest run: boot -> earlymount -> `cmd=run ... > results.txt;
+    # sync; halt` -> host reads the FAT image back. Exits 2 if any testcase
+    # failed or errored, which fails the job. --timeout is only a hung-guest
+    # ceiling: run_mauve.sh stops the VM as soon as the guest halts.
+    # Observed fast-list runs take 765-1168 s, so 1800 s leaves enough room
+    # for a slow runner without turning a healthy run into a zero-result
+    # timeout.
+    - name: Run Mauve (32-bit, QEMU)
+      run: |
+        bash tests/mauve/run_mauve.sh \
+          --list fast \
+          --hypervisor qemu \
+          --timeout 1800 \
+          --iso ./all/build/cdroms/jnode-x86-combined-lite.iso \
+          --out "$RUNNER_TEMP/mauve"
+
+    - name: Publish Test Summary
+      uses: test-summary/action@v2
+      with:
+        paths: '${{ runner.temp }}/mauve/TEST-mauve.xml'
+        show: 'all'
+      if: always()
+
+    - name: Upload Mauve results
+      uses: actions/upload-artifact@v4
+      with:
+        name: jnode_mauve_results
+        path: |
+          ${{ runner.temp }}/mauve/TEST-mauve.xml
+          ${{ runner.temp }}/mauve/results.txt
+          ${{ runner.temp }}/mauve/summary.txt
+          ${{ runner.temp }}/mauve/boot.log
+          ${{ runner.temp }}/mauve/console.log
+        if-no-files-found: warn
+      if: always()
+
   heal:
-    needs: [build, test, boot32, boot64]
+    needs: [build, test, boot32, boot64, mauve32]
     if: failure() && !cancelled() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:

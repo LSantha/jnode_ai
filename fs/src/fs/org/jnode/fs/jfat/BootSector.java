@@ -25,11 +25,23 @@ import java.nio.ByteBuffer;
 
 import org.apache.log4j.Logger;
 import org.jnode.driver.block.BlockDeviceAPI;
+import org.jnode.fs.FileSystemException;
 import org.jnode.partitions.ibm.IBMPartitionTable;
 import org.jnode.util.LittleEndian;
 import org.jnode.util.NumberUtils;
 
 /**
+ * The sector buffer is authoritative. The {@code set*} methods write through to the
+ * sector buffer immediately (marking it dirty) and are the only way to change what
+ * {@link #write(BlockDeviceAPI, long)} emits. They do <em>not</em> refresh the decoded
+ * fields ({@code getBytesPerSector()}, {@code getSectorsPerFat()}, {@code getCountOfClusters()},
+ * {@code isFat32()}, ...) or the computed fields derived from them ({@code FATSz},
+ * {@code FirstDataSector}, {@code type}, ...); those always reflect the last
+ * {@link #read(BlockDeviceAPI)} (or an explicit decode of the constructor-supplied sector).
+ * {@code write()} serialises the buffer verbatim and clears the dirty flag. To observe a
+ * {@code set*} value through an accessor, re-read the sector (e.g. into a new
+ * {@code BootSector}) - the field view of this instance is stale after {@code set*}.
+ *
  * @author gvt
  * @author Tango
  */
@@ -106,7 +118,7 @@ public class BootSector {
         dirty = false;
     }
 
-    public BootSector(byte[] sector) {
+    public BootSector(byte[] sector) throws FileSystemException {
         this.sector = new byte[sector.length];
         System.arraycopy(sector, 0, this.sector, 0, sector.length);
         decode();
@@ -117,17 +129,92 @@ public class BootSector {
         return IBMPartitionTable.containsPartitionTable(sector);
     }
 
-    public synchronized void read(BlockDeviceAPI device) throws IOException {
+    public synchronized void read(BlockDeviceAPI device) throws IOException, FileSystemException {
         device.read(0, ByteBuffer.wrap(sector));
         decode();
         dirty = false;
     }
 
     public synchronized void write(BlockDeviceAPI device, long offset) throws IOException {
-        //encode();//TODO: Notice here once (Changed Now)
         device.write(offset, ByteBuffer.wrap(sector));
 
         dirty = false;
+    }
+
+    private void validateBpb() throws FileSystemException {
+        if (BPB_BytsPerSec != 512 && BPB_BytsPerSec != 1024 && BPB_BytsPerSec != 2048
+            && BPB_BytsPerSec != 4096) {
+            throw new FileSystemException("Invalid BPB_BytsPerSec: " + BPB_BytsPerSec
+                + " (expected one of 512, 1024, 2048, 4096)");
+        }
+        // BPB_Media accepted set (fatgen103): F0h (removable media, e.g. floppy)
+        // and F8h-FFh (F8h = fixed disk, the rest removable). Anything else is
+        // rejected at mount with the field and value.
+        if (BPB_Media != 0xF0 && BPB_Media < 0xF8) {
+            throw new FileSystemException("Invalid BPB_Media: " + BPB_Media
+                + " (expected 0xF0 or 0xF8-0xFF)");
+        }
+        if (BPB_SecPerClus == 0 || (BPB_SecPerClus & (BPB_SecPerClus - 1)) != 0) {
+            throw new FileSystemException("Invalid BPB_SecPerClus: " + BPB_SecPerClus
+                + " (expected a non-zero power of two)");
+        }
+        if (BPB_NumFATs < 1) {
+            throw new FileSystemException("Invalid BPB_NumFATs: " + BPB_NumFATs
+                + " (expected >= 1)");
+        }
+        boolean isFat32 = (BPB_RootEntCnt == 0 && BPB_FATSz16 == 0);
+        if (isFat32) {
+            if (BPB_FATSz32 == 0) {
+                throw new FileSystemException("Invalid BPB_FATSz32: 0 (expected non-zero for FAT32)");
+            }
+        } else {
+            if (BPB_FATSz16 == 0) {
+                throw new FileSystemException("Invalid BPB_FATSz16: 0 (expected non-zero for FAT12/FAT16)");
+            }
+        }
+        if ((BPB_RootEntCnt == 0) != isFat32) {
+            throw new FileSystemException("Invalid BPB_RootEntCnt: " + BPB_RootEntCnt
+                + " (expected 0 iff FAT32, where FAT32 is RootEntCnt==0 and BPB_FATSz16==0)");
+        }
+        if (isFat32 && (BPB_ExtFlags & 0x80) != 0) {
+            int active = BPB_ExtFlags & 0x0F;
+            if (active >= BPB_NumFATs) {
+                throw new FileSystemException("Invalid BPB_ExtFlags: active FAT index " + active
+                    + " (expected < BPB_NumFATs " + BPB_NumFATs + ")");
+            }
+        }
+    }
+
+    private void validateFat32() throws FileSystemException {
+        // BPB_FSVer accepted set (fatgen103): 0x0000 is the only FAT32 version
+        // defined at the time JFAT was written (mkfs.fat and Linux both write
+        // it). A driver must refuse a volume whose version it does not know.
+        if (BPB_FSVer != 0x0000) {
+            throw new FileSystemException("Invalid BPB_FSVer: " + BPB_FSVer
+                + " (expected 0x0000, the only FAT32 version defined when JFAT was written)");
+        }
+        // BPB_RootClus valid range (fatgen103): 2 through CountOfClusters + 1;
+        // 0 and 1 are reserved. A corrupt or zeroed value otherwise surfaces as
+        // a cluster chain walk through reserved entries deep in the I/O path.
+        if (BPB_RootClus < 2 || BPB_RootClus > CountOfClusters + 1) {
+            throw new FileSystemException("Invalid BPB_RootClus: " + BPB_RootClus
+                + " (expected 2.." + (CountOfClusters + 1)
+                + ", i.e. >= 2 and <= CountOfClusters + 1)");
+        }
+    }
+
+    private void validateGeometry() throws FileSystemException {
+        if (TotSec < FirstDataSector) {
+            throw new FileSystemException("Invalid TotSec: " + TotSec
+                + " (expected >= FirstDataSector " + FirstDataSector + ")");
+        }
+        // Not a hard failure: legitimate FAT12 volumes have fewer than SZFAT12 (4085)
+        // clusters (test.mkfsfat12.gz mounts with 2847), so rejecting here would break
+        // every small FAT12 fixture. Kept as a warning only.
+        if (CountOfClusters < SZFAT12) {
+            log.warn("CountOfClusters " + CountOfClusters + " is below SZFAT12 (" + SZFAT12
+                + ") - mounting anyway (FAT12 volume)");
+        }
     }
 
     private void compute() {
@@ -170,7 +257,7 @@ public class BootSector {
         }
     }
 
-    private void decode() {
+    private void decode() throws FileSystemException {
         BS_jmpBoot = getBytes(0, 3);
         BS_OEMName = getString(3, 8);
         BPB_BytsPerSec = get16(11);
@@ -189,7 +276,12 @@ public class BootSector {
         if (BPB_FATSz16 == 0)
             BPB_FATSz32 = get32(36);
 
+        if (BPB_RootEntCnt == 0 && BPB_FATSz16 == 0)
+            BPB_ExtFlags = get16(40);
+
+        validateBpb();
         compute();
+        validateGeometry();
 
         if (!isFat32()) {
             BS_DrvNum = get8(36);
@@ -199,12 +291,12 @@ public class BootSector {
             BS_VolLab = getString(43, 11);
             BS_FilSysType = getString(54, 8);
         } else {
-            BPB_ExtFlags = get16(40);
             BPB_FSVer = get16(42);
             BPB_RootClus = get32(44);
             BPB_FSInfo = get16(48);
             BPB_BkBootSec = get16(50);
             BPB_Reserved = getBytes(52, 12);
+            validateFat32();
 
             BS_DrvNum = get8(64);
             BS_Reserved1 = get8(65);
@@ -212,48 +304,6 @@ public class BootSector {
             BS_VolID = get32(67);
             BS_VolLab = getString(71, 11);
             BS_FilSysType = getString(82, 8);
-        }
-    }
-
-    @SuppressWarnings("unused")
-    private void encode() {
-        setBytes(0, 3, BS_jmpBoot);
-        setString(3, 8, BS_OEMName);
-        set16(11, BPB_BytsPerSec);
-        set8(13, BPB_SecPerClus);
-        set16(14, BPB_RsvdSecCnt);
-        set8(16, BPB_NumFATs);
-        set16(17, BPB_RootEntCnt);
-        set16(19, BPB_TotSec16);
-        set8(21, BPB_Media);
-        set16(22, BPB_FATSz16);
-        set16(24, BPB_SecPerTrk);
-        set16(26, BPB_NumHeads);
-        set32(28, BPB_HiddSec);
-        set32(32, BPB_TotSec32);
-
-        if (!isFat32()) {
-            set8(36, BS_DrvNum);
-            set8(37, BS_Reserved1);
-            set8(38, BS_BootSig);
-            set32(39, BS_VolID);
-            setString(43, 11, BS_VolLab);
-            setString(54, 8, BS_FilSysType);
-        } else {
-            set32(36, BPB_FATSz32);
-            set16(40, BPB_ExtFlags);
-            set16(42, BPB_FSVer);
-            set32(44, BPB_RootClus);
-            set16(48, BPB_FSInfo);
-            set16(50, BPB_BkBootSec);
-            setBytes(52, 12, BPB_Reserved);
-
-            set8(64, BS_DrvNum);
-            set8(65, BS_Reserved1);
-            set8(66, BS_BootSig);
-            set32(67, BS_VolID);
-            setString(71, 11, BS_VolLab);
-            setString(82, 8, BS_FilSysType);
         }
     }
 
@@ -395,6 +445,36 @@ public class BootSector {
         return BPB_NumFATs;
     }
 
+    /**
+     * @return the raw BPB_ExtFlags field. Zero on FAT12/FAT16, where the
+     * field does not exist (offset 40 is part of BS_VolID there); only
+     * FAT32 volumes carry it.
+     */
+    public int getExtFlags() {
+        return isFat32() ? BPB_ExtFlags : 0;
+    }
+
+    /**
+     * @return true when BPB_ExtFlags bit 7 declares that only one FAT copy
+     * is active and the remaining copies may be stale or filler by design.
+     * Always false on FAT12/FAT16.
+     */
+    public boolean isFatMirrorDisabled() {
+        return (getExtFlags() & 0x80) != 0;
+    }
+
+    /**
+     * @return the zero-based index (BPB_ExtFlags bits 0-3) of the single
+     * active FAT when {@link #isFatMirrorDisabled()} is set; 0 for mirrored
+     * volumes and for FAT12/FAT16, where every copy is maintained.
+     */
+    public int getActiveFat() {
+        if (!isFatMirrorDisabled()) {
+            return 0;
+        }
+        return getExtFlags() & 0x0F;
+    }
+
     public long getRootDirectoryStartCluster() {
         return BPB_RootClus;
     }
@@ -428,8 +508,8 @@ public class BootSector {
     }
 
     /**
-     * The Setting methods are writing here.
-     *
+     * The set* methods write through to the sector buffer; see the class javadoc for
+     * the serialisation contract.
      */
     public void setBS_JmpBoot(byte[] BS_jmpBoot) {
         setBytes(0, 3, BS_jmpBoot);

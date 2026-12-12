@@ -80,7 +80,7 @@ class JNodeFileSystem extends FileSystem {
      * on some platforms, if restrictive is true.
      */
 	@Override
-	public boolean createFileExclusively(String pathname, boolean restrictive) throws IOException {
+	public boolean createFileExclusively(String pathname) throws IOException {
 		return VMFile.create(pathname);
 	}
 

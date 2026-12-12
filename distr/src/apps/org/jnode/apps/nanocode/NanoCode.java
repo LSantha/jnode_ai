@@ -32,8 +32,8 @@ import org.jnode.shell.AbstractCommand;
 /**
  * nanocode - a minimal Claude Code alternative.
  *
- * <p>Java 6 source level (no lambdas, no diamond, no try-with-resources) so
- * the same source compiles on the host JDK and on JNode's VM.
+ * <p>Java 7 source level (no lambdas, no method references) so the same source
+ * compiles on the host JDK and on JNode's VM.
  *
  * <p>This class is a thin entry point that wires together the components:
  * configuration, platform detection, console rendering, the tool registry,

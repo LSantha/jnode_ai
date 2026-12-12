@@ -118,9 +118,9 @@ public final class BashTool extends AbstractTool {
         reader.setDaemon(true);
         reader.start();
 
-        // Java 6 has no Process.poll() and no waitFor(timeout), so a
-        // daemon watcher thread owns the blocking wait and publishes
-        // the exit code.
+        // Process.poll() and waitFor(timeout) are Java 8, and JNode targets
+        // 1.7, so a daemon watcher thread owns the blocking wait and
+        // publishes the exit code.
         final int[] exitCodeBox = new int[] { EXIT_CODE_PENDING };
         Thread waiter = new Thread(new Runnable() {
             public void run() {

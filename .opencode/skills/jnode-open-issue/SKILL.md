@@ -127,7 +127,7 @@ Required: problem, proposal, requirements, acceptance, how-to-test.
 ## Requirements
 
 - Functional: <must/must-not list>
-- Non-functional: Java 1.6 only, US-ASCII, LGPL header on new files, formatter `jnode-eclipse-formatter-settings.xml`, no ASM/config touch (or justify)
+- Non-functional: Java 1.7 only (Java 7 features fine, no Java 8 lambdas/method refs, no `java.nio.file`), US-ASCII, LGPL header on new files, formatter `jnode-eclipse-formatter-settings.xml`, no ASM/config touch (or justify)
 - Out of scope: <explicit>
 
 ## Acceptance Criteria
@@ -255,7 +255,7 @@ Expected answer shape is an investigation comment, not a PR.
 
 ## Scope
 
-<what to focus: correctness | Java 1.6 | tests | perf-evidence>
+<what to focus: correctness | Java level | tests | perf-evidence>
 
 ## Context
 
@@ -294,7 +294,7 @@ Title convention: `<area-hint>: <summary>` or `<Summary> (Closes #N)` only for P
 - `.opencode/skills/jnode-issue-resolver/SKILL.md` - dispatch by verb, pre-flight, report shapes
 - `.github/scripts/sync-labels.js` - label families (`kind/*`, `agent/*`, `area/*`, `auto-merge`, `no-auto`)
 - `.github/scripts/opencode-post-step.js` - heading-to-label map (Triage content-match)
-- `.wiki/Code-Conventions.md` - Java 1.6 + formatter + license header
+- `.wiki/Code-Conventions.md` - Java 1.7 + formatter + license header
 - `.wiki/Testing.md` - host-JVM vs boot-test split
 - `.wiki/Build-System.md` - `sh build.sh` targets
 - `jnode-eclipse-formatter-settings.xml` - formatter

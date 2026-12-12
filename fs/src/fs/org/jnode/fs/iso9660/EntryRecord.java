@@ -71,7 +71,7 @@ public class EntryRecord extends Descriptor {
         this.extAttributeLength = getUInt8(buff, offset + 2);
         this.extentLocation = getUInt32LE(buff, offset + 3);
         this.dataLength = (int) getUInt32LE(buff, offset + 11);
-        this.recordingTime = new ISO9660DTime(buff, offset + 19);
+        this.recordingTime = new ISO9660DTime(buff, offset + 18);
         this.flags = getUInt8(buff, offset + 26);
         this.fileUnitSize = getUInt8(buff, offset + 27);
         this.interleaveSize = getUInt8(buff, offset + 28);

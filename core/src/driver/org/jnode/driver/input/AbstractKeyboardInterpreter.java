@@ -327,6 +327,41 @@ public abstract class AbstractKeyboardInterpreter implements KeyboardInterpreter
         return interpretScancode(scancode);
     }
 
+    /* (non-Javadoc)
+     * @see org.jnode.driver.input.KeyboardInterpreter#interpretKeycode(int,
+     *      int)
+     */
+    public KeyboardEvent interpretKeycode(int keycode, int modifiers) {
+        // The layout tables recognise the unshifted, the shifted and the
+        // AltGr virtual keycode of every key, so any of them maps back to
+        // the same physical key.
+        final int scancode = keys.getScanCode(keycode);
+        if (scancode < 0) {
+            return null;
+        }
+
+        final Key key = keys.getKey(scancode);
+        int vk = keycode;
+        final char ch;
+        if ((modifiers & InputEvent.CTRL_DOWN_MASK) != 0) {
+            ch = key.getControlChar();
+        } else if ((modifiers & InputEvent.ALT_GRAPH_DOWN_MASK) != 0) {
+            vk = key.getAltGrVirtuelKey();
+            ch = key.getAltGrChar();
+        } else if ((modifiers & InputEvent.SHIFT_DOWN_MASK) != 0) {
+            vk = key.getUpperVirtuelKey();
+            ch = key.getUpperChar();
+        } else {
+            vk = key.getLowerVirtuelKey();
+            ch = key.getLowerChar();
+        }
+        if (vk == KeyEvent.VK_UNDEFINED) {
+            vk = keycode;
+        }
+        return new KeyboardEvent(KeyEvent.KEY_PRESSED, System.currentTimeMillis(),
+            modifiers, vk, ch);
+    }
+
     /**
      * @return Returns the flags.
      */

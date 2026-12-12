@@ -38,12 +38,24 @@ public class FatFileSystem extends AbstractFileSystem<FatRootDirectory> {
     private Fat fat;
     private final CodePage cp;
 
+    /**
+     * True once the FAT12/FAT16 FstClusHi warning has been emitted on this
+     * mount. Guarded by this filesystem's monitor, never by an atomic wrapper
+     * class: java.util.concurrent.atomic cannot be used from a JNode plugin
+     * without a security permission the jfat descriptor does not carry, and a
+     * plain synchronized check-and-set is exactly equivalent for a warn-once
+     * flag. See JfatDescriptorPermissionTest.
+     */
+    private boolean clusterHighIgnoredWarned;
+
     public FatFileSystem(Device device, String codePageName, boolean readOnly, FatFileSystemType type)
         throws FileSystemException {
         super(device, readOnly, type);
 
         try {
             fat = Fat.create(getApi());
+        } catch (FileSystemException ex) {
+            throw ex;
         } catch (IOException ex) {
             throw new FileSystemException(ex);
         } catch (Exception e) {
@@ -63,6 +75,24 @@ public class FatFileSystem extends AbstractFileSystem<FatRootDirectory> {
 
     public Fat getFat() {
         return fat;
+    }
+
+    /**
+     * Returns {@code true} the first time this is called for this mount, {@code false} afterwards,
+     * so the FAT12/FAT16 FstClusHi warning is rate-limited to once per mount.
+     *
+     * <p>Synchronized rather than a {@code compareAndSet} on an
+     * {@code AtomicBoolean}: the whole check-and-set happens under this
+     * filesystem's monitor, which is the same guarantee, and it keeps the
+     * plugin free of a dependency that cannot initialise inside the VM without a
+     * security permission.</p>
+     */
+    synchronized boolean shouldWarnClusterHighIgnored() {
+        if (clusterHighIgnoredWarned) {
+            return false;
+        }
+        clusterHighIgnoredWarned = true;
+        return true;
     }
 
     public BootSector getBootSector() {
@@ -89,7 +119,7 @@ public class FatFileSystem extends AbstractFileSystem<FatRootDirectory> {
         super.flush();
         fat.flush();
         getApi().flush();
-        if (log.isDebugEnabled()) log.debug(getFat().getCacheStat());
+        if (log.isInfoEnabled()) log.info("FAT cache stats: " + getFat().getCacheStat());
     }
 
     @Override
@@ -108,12 +138,7 @@ public class FatFileSystem extends AbstractFileSystem<FatRootDirectory> {
     }
 
     public long getFreeSpace() {
-        try {
-            long freeClusters = fat.freeEntries();
-            return freeClusters * getClusterSize();
-        } catch (IOException e) {
-            return -1;
-        }
+        return (long) fat.getFreeClusterCount() * getClusterSize();
     }
 
     public long getTotalSpace() {

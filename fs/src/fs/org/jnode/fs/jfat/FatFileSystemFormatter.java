@@ -22,7 +22,6 @@ package org.jnode.fs.jfat;
 
 import java.io.IOException;
 
-import org.apache.log4j.Logger;
 import org.jnode.driver.ApiNotFoundException;
 import org.jnode.driver.Device;
 import org.jnode.driver.block.BlockDeviceAPI;
@@ -38,11 +37,19 @@ import javax.naming.NameNotFoundException;
 
 
 /**
+ * Formats a device as FAT32 using {@link FatFormatter}.
+ *
+ * <p>Scope: only {@link IDEConstants#SECTOR_SIZE}-byte sectors are supported.
+ * A device reporting any other sector size fails with a
+ * {@link FileSystemException} before a single write is issued to the device.
+ * The mount path ({@link Fat#create(BlockDeviceAPI)})
+ * enforces the same constraint; see {@code 00-bugs/r02} and ticket #902.
+ * </p>
+ *
  * @author gvt
  * @author Tango
  */
 public class FatFileSystemFormatter extends Formatter<FatFileSystem> {
-    private static final Logger log = Logger.getLogger(FatFileSystemFormatter.class);
 
     private ClusterSize clusterSize;
 
@@ -60,9 +67,15 @@ public class FatFileSystemFormatter extends Formatter<FatFileSystem> {
             FSBlockDeviceAPI api = (FSBlockDeviceAPI) device.getAPI(BlockDeviceAPI.class);
             int sectorSize = api.getSectorSize();
 
+            /*
+             * The supported geometry is enforced, not warned about: the volume
+             * structures the formatter writes used to be laid out at 512-byte
+             * offsets regardless of the reported sector size, silently producing
+             * a corrupt volume. Refuse before any write to the device.
+             */
             if (sectorSize != IDEConstants.SECTOR_SIZE) {
-                log.error("This mkjfat1.0 support only the Hard Disk.Sector Size must " +
-                        IDEConstants.SECTOR_SIZE + " bytes.\n");
+                throw new FileSystemException("Unsupported sector size " + sectorSize
+                        + " - JFAT only supports " + IDEConstants.SECTOR_SIZE + "-byte sectors");
             }
 
             PartitionTableEntry entry = api.getPartitionTableEntry();
@@ -81,22 +94,23 @@ public class FatFileSystemFormatter extends Formatter<FatFileSystem> {
              * Check the Disks Availability. low end limit - 65536 sectors I
              * suspect that most FAT32 implementations would mount this volume
              * just fine, but the spec says that we shouldn't do this, so we won't.
+             * Policy: the 64K-sector floor is enforced; format fails with
+             * FileSystemException before any write to the device.
              */
             if (numberOfSectors < 65536) {
-                log.error("This drive is too small for FAT32 - there must be at least 64K clusters\n");
+                throw new FileSystemException("This drive is too small for FAT32 - there must be at least 64K clusters");
             }
             
             /*
-             * This is a more fundamental limitation on FAT32 - the total sector
-             * count in the root dir 32bit. With a bit of creativity, FAT32
-             * could be extended to handle at least 2^28 clusters There would
-             * need to be an extra field in the FSInfo sector, and the old
-             * sector count could be set to 0xffffffff. This is non standard
-             * though, the Windows FAT driver FASTFAT.SYS won't understand this.
-             * Perhaps a future version of FAT32 and FASTFAT will handle this.
+             * HDDFormatter takes the sector count as an int, so the effective
+             * limit is Integer.MAX_VALUE sectors (about 1 TB at 512 bytes per
+             * sector), not the 2^32-1 sectors the FAT32 BPB field could hold.
+             * Reject larger devices before the cast to int can wrap the count
+             * negative and corrupt the FAT size math.
              */
-            if (numberOfSectors >= (Math.pow(2, 32) - 1)) {
-                log.error("This drive is too big for FAT32 - max 2TB supported :" + numberOfSectors);
+            if (numberOfSectors > Integer.MAX_VALUE) {
+                throw new FileSystemException("This drive is too big for FAT32 - max "
+                        + Integer.MAX_VALUE + " sectors supported : " + numberOfSectors);
             }
 
             // The FAT32 Formatter class constructor
@@ -106,7 +120,7 @@ public class FatFileSystemFormatter extends Formatter<FatFileSystem> {
             FatFileSystemType type = fSS.getFileSystemType(FatFileSystemType.ID);
             return type.create(device, false); // not readOnly !
         } catch (IOException ioe) {
-            throw new FileSystemException("Formating problem", ioe);
+            throw new FileSystemException("Formating problem: " + ioe.getMessage(), ioe);
         } catch (ApiNotFoundException e) {
             throw new FileSystemException("Formating problem", e);
         } catch (NameNotFoundException e) {

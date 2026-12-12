@@ -23,13 +23,14 @@ package org.jnode.fs.jfat;
 import java.io.IOException;
 
 import org.jnode.driver.block.BlockDeviceAPI;
+import org.jnode.util.LittleEndian;
 
 
 /**
  * @author gvt
  */
 public class Fat32 extends Fat {
-    protected Fat32(BootSector bs, BlockDeviceAPI api) {
+    protected Fat32(BootSector bs, BlockDeviceAPI api) throws IOException {
         super(bs, api);
     }
 
@@ -37,7 +38,21 @@ public class Fat32 extends Fat {
         return (long) (4 * index);
     }
 
+    /**
+     * Returns the byte position of a data cluster. FAT32 has no fixed root
+     * directory sector: RootDirSectors == 0 and the root directory is a
+     * cluster chain starting at BPB_RootClus, so cluster 0 has no meaning.
+     * Passing 0 fails with a message naming that invariant; the inherited
+     * index == 0 branch (fixed root directory sector) applies to FAT12/FAT16
+     * only. Valid cluster indexes start at {@link #firstCluster()}.
+     */
     public long getClusterPosition(int index) {
+        if (index == 0) {
+            throw new IllegalArgumentException("illegal cluster # : 0 - FAT32 has no fixed "
+                + "root directory sector (RootDirSectors == 0); the root directory is a cluster "
+                + "chain starting at BPB_RootClus and valid data clusters start at "
+                + firstCluster());
+        }
         return getClusterSector(index) * (long) getBootSector().getBytesPerSector();
     }
 
@@ -45,10 +60,17 @@ public class Fat32 extends Fat {
         return (int) (getUInt32(index) & 0x0FFFFFFF);
     }
 
-    public int set(int index, int element) throws IOException {
+    @Override
+    protected int getFromBuffer(byte[] fat, int index) {
+        return (int) (LittleEndian.getUInt32(fat, (int) offset(index)) & 0x0FFFFFFF);
+    }
+
+    public synchronized int set(int index, int element) throws IOException {
         long old = getUInt32(index);
 
-        setInt32(index, (int) ((element & 0x0FFFFFFF) | (old & 0xF0000000)));
+        int masked = element & 0x0FFFFFFF;
+        setInt32(index, (int) (masked | (old & 0xF0000000)));
+        noteFreeTransition(index, (int) (old & 0x0FFFFFFF), masked);
 
         return (int) (old & 0x0FFFFFFF);
     }
@@ -59,5 +81,13 @@ public class Fat32 extends Fat {
 
     public int eofChain() {
         return 0x0FFFFFFF;
+    }
+
+    public boolean isBadCluster(int entry) {
+        return (entry == 0x0FFFFFF7);
+    }
+
+    public boolean isReservedEntry(int entry) {
+        return (entry >= 0x0FFFFFF0 && entry <= 0x0FFFFFF6);
     }
 }

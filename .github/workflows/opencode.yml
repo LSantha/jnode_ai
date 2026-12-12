@@ -1,5 +1,5 @@
 name: opencode
-run-name: "Issue #${{ github.event.issue.number }} — ${{ github.event.issue.title }}"
+run-name: "(comment ${{ github.event.comment.id }}) Issue #${{ github.event.issue.number }} — ${{ github.event.issue.title }}"
 
 on:
   issue_comment:
@@ -7,18 +7,34 @@ on:
   pull_request_review_comment:
     types: [created]
 
+# One run per trigger comment: a redelivered webhook queues behind the
+# original instead of racing it. The dedupe step below then no-ops the later
+# run, so the queue costs a no-op, never a second agent. Different comments
+# still run in parallel.
+concurrency:
+  group: opencode-${{ github.event_name }}-${{ github.event.comment.id || github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   opencode:
     # The triage and approve exclusions are prefix/contains based and mirror each
     # other. Being slightly broad only under-runs an unknown "approve*"/"triage*"
-    # verb, which is the safe direction for an agent trigger.
+    # verb, which is the safe direction for an agent trigger. An anchored
+    # trigger is exempt from the contains half: a body that starts with
+    # "/oc " but not "/oc approve"/"/oc triage" has already picked its own
+    # verb, so quoting another verb later in the prompt (e.g. a review
+    # discussing "/oc approve") must not skip the run (#862). Mirrored and
+    # pinned by .github/scripts/opencode-trigger.js.
     if: |
       (contains(github.event.comment.body, ' /oc ') ||
       startsWith(github.event.comment.body, '/oc ')) &&
-      !(startsWith(github.event.comment.body, '/oc triage') ||
-      contains(github.event.comment.body, ' /oc triage')) &&
+      ((startsWith(github.event.comment.body, '/oc ') &&
+        !startsWith(github.event.comment.body, '/oc approve') &&
+        !startsWith(github.event.comment.body, '/oc triage')) ||
+      (!(startsWith(github.event.comment.body, '/oc triage') ||
+        contains(github.event.comment.body, ' /oc triage')) &&
       !(startsWith(github.event.comment.body, '/oc approve') ||
-      contains(github.event.comment.body, ' /oc approve')) &&
+        contains(github.event.comment.body, ' /oc approve')))) &&
       !contains(github.event.comment.body, 'opencode.ai/s/') &&
       (github.event.comment.author_association == 'COLLABORATOR' || 
        github.event.comment.author_association == 'MEMBER' || 
@@ -39,12 +55,13 @@ jobs:
       # step below overrides this per role (review vs coding); both the value and
       # the effort variant come from .github/scripts/model-config.js, which is the
       # single place to change either.
-      OPENCODE_MODEL: opencode/deepseek-v4.1-flash-free
+      OPENCODE_MODEL: opencode/mimo-v2.6-flash-free
     permissions:
       id-token: write
       contents: write
       pull-requests: write
       issues: write
+      actions: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -54,12 +71,46 @@ jobs:
           # Java CI run in action_required (waiting for a maintainer to approve)
           # instead of running it. The PAT is installed below instead.
           persist-credentials: false
+      - name: Dedupe guard for this comment
+        # One /oc comment -> at most one agent action. No-ops a redelivered
+        # duplicate (an earlier run already carries this comment id in its
+        # run name) and an agent report that merely quotes /oc. Every later
+        # step is gated on steps.dedupe.outputs.should_run, so a no-op run
+        # runs no agent and applies no agent/* label.
+        id: dedupe
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          script: |
+            const { opencodeDedupe } = require('./.github/scripts/opencode-dedupe.js');
+            await opencodeDedupe({ github, context, core });
+      - name: 'Preflight: action release endpoint'
+        if: steps.dedupe.outputs.should_run == 'true'
+        id: preflight
+        timeout-minutes: 2
+        run: |
+          remaining=$(curl -sS --max-time 60 https://api.github.com/rate_limit | jq -r '.resources.core.remaining')
+          echo "anonymous GitHub API rate limit remaining: $remaining"
+          if [ -z "$remaining" ] || [ "$remaining" = "null" ]; then
+            echo "::error::could not read anonymous rate limit"
+            exit 1
+          fi
+          if [ "$remaining" -le 1 ]; then
+            echo "::error::anonymous GitHub API rate limit exhausted (remaining=$remaining, threshold <= 1)"
+            exit 1
+          fi
+
       - name: Select model and effort for this run
+        if: steps.dedupe.outputs.should_run == 'true'
         # Role -> model + effort variant, from .github/scripts/model-config.js.
         # A review (/oc review) can run a different model from the coding runs
         # (/oc, /oc fix, ...) without a second workflow: the verb is matched
         # anchored at the start of the comment body, exactly like the job's own
         # trigger gate, so a fix prompt quoting "/oc review" still codes.
+        # Selection is pinned to this run's event payload only
+        # (context.payload.comment.body): never a fresh API read of the
+        # latest comment, which could hand a redelivered duplicate a
+        # different body than the comment it was dispatched for.
         uses: actions/github-script@v7
         with:
           script: |
@@ -72,6 +123,7 @@ jobs:
             // an Assisted-by trailer can never name a model that did not make it.
             core.exportVariable('OPENCODE_MODEL', sel.model);
       - name: Configure git identity
+        if: steps.dedupe.outputs.should_run == 'true'
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
         run: |
@@ -92,30 +144,37 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$GH_PAT" | base64 -w0)
           git config --local http.https://github.com/.extraheader "AUTHORIZATION: basic $auth"
       - name: Clone wiki
+        if: steps.dedupe.outputs.should_run == 'true'
         run: gh repo clone LSantha/jnode_ai.wiki .wiki
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
       - name: Set up JDK 8
+        if: steps.dedupe.outputs.should_run == 'true'
         uses: actions/setup-java@v4
         with:
           java-version: '8'
           distribution: 'zulu'
       - name: Install QEMU
+        if: steps.dedupe.outputs.should_run == 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 socat
       - name: Prepare jnode.properties
+        if: steps.dedupe.outputs.should_run == 'true'
         run: cp .github/qemu/jnode.properties .
       - name: Cache ISO build
+        if: steps.dedupe.outputs.should_run == 'true'
         id: cache-iso
         uses: actions/cache@v4
         with:
           path: all/build/cdroms/jnode-x86-lite.iso
           key: jnode-iso-${{ hashFiles('**/*.java', '**/build.xml', 'build.sh') }}
       - name: Build ISO
-        if: steps.cache-iso.outputs.cache-hit != 'true'
+        if: steps.dedupe.outputs.should_run == 'true' && steps.cache-iso.outputs.cache-hit != 'true'
         run: sh build.sh cd-x86-lite
       - name: Run opencode
+        if: steps.dedupe.outputs.should_run == 'true' && steps.preflight.outcome == 'success'
         id: run_agent
-        uses: anomalyco/opencode/github@latest
+        timeout-minutes: 85
+        uses: anomalyco/opencode/github@v1.19.6
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
@@ -126,9 +185,10 @@ jobs:
           use_github_token: true
 
       - name: Apply agent/* label and close if work-product is the comment
-        if: success() || failure() || cancelled()
+        if: (success() || failure() || cancelled()) && steps.dedupe.outputs.should_run == 'true'
         env:
           PREV_CONCLUSION: ${{ steps.run_agent.outcome }}
+          PREFLIGHT_OUTCOME: ${{ steps.preflight.outcome }}
         uses: actions/github-script@v7
         with:
           github-token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}

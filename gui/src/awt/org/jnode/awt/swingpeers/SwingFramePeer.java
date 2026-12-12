@@ -164,4 +164,12 @@ final class SwingFramePeer extends SwingBaseWindowPeer<Frame, SwingFrame>
         //TODO implement it
         return null;  //To change body of implemented methods use File | Settings | File Templates.
     }
+
+    /**
+     * jnode: OpenJDK 7 addition to FramePeer - there is no native activation to
+     * emulate on JNode.
+     */
+    public void emulateActivation(boolean doActivate) {
+        //TODO implement it
+    }
 }

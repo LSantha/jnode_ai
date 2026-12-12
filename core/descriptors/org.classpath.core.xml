@@ -57,13 +57,15 @@
       <export name="sun.net.InetAddressCachePolicy"/>
       <export name="sun.net.idn.Punycode"/>
       <export name="sun.net.idn.StringPrep"/>
-      <export name="sun.net.util.IPAddressUtil"/>
+      <export name="sun.net.util.*"/>
       <export name="sun.net.www.*"/>
+      <export name="sun.net.www.protocol.file.*"/>
       <export name="sun.net.www.protocol.jar.*"/>
       <export name="sun.net.www.protocol.http.InMemoryCookieStore"/>
       <export name="sun.net.spi.nameservice.NameService"/>
       <export name="sun.net.spi.nameservice.NameServiceDescriptor"/>
       <export name="sun.nio.ByteBuffered"/>
+      <export name="sun.nio.ch.DirectBuffer"/>
       <export name="sun.nio.ch.Interruptible"/>
       <export name="sun.security.acl.GroupImpl"/>
       <export name="sun.security.action.*"/>
@@ -86,6 +88,8 @@
       <export name="sun.text.resources.*"/>
 
       <export name="sun.util.calendar.*"/>
+      <export name="sun.util.locale.*"/>
+      <export name="sun.util.logging.*"/>
       <export name="sun.util.*"/>
       <export name="sun.util.resources.*"/>
 
@@ -97,7 +101,6 @@
       <export name="gnu.java.net.*"/>      
       <export name="gnu.java.nio.*"/>
       <export name="gnu.java.nio.channels.*"/>
-      <export name="gnu.java.nio.charset.*"/>
       <export name="gnu.java.lang.*"/>
       <export name="gnu.java.lang.reflect.*"/>
       <export name="org.jnode.java.nio.VmChannel"/>

@@ -22,7 +22,9 @@ package org.jnode.fs.jfat;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Vector;
 import org.apache.log4j.Logger;
 import org.jnode.fs.FSAccessRights;
@@ -79,17 +81,22 @@ public class FatEntry extends FatObject implements FSEntry, FSEntryCreated, FSEn
         setValid(false);
 
         entry.delete();
-        parent.setFatDirEntry(entry);
-        entry.flush();
 
         Vector<FatLongDirEntry> v = record.getLongEntries();
+        List<FatDirEntry> batch = new ArrayList<FatDirEntry>(v.size() + 1);
+        batch.add(entry);
 
         for (int i = 0; i < v.size(); i++) {
             FatLongDirEntry l = v.get(i);
             l.delete();
-            parent.setFatDirEntry(l);
-            l.flush();
+            batch.add(l);
         }
+
+        parent.setFatDirEntries(batch);
+        entry.flush();
+
+        for (int i = 0; i < v.size(); i++)
+            v.get(i).flush();
     }
 
     public void freeAllClusters() throws IOException {
@@ -114,7 +121,91 @@ public class FatEntry extends FatObject implements FSEntry, FSEntryCreated, FSEn
     }
 
     public void setName(String name) throws IOException {
-        this.name = name;
+        FatDirectory dir = getParent();
+
+        if (dir == null)
+            throw new UnsupportedOperationException("rename is not supported on this entry");
+
+        synchronized (dir) {
+            String newLongName = FatUtils.longName(name);
+
+            if (newLongName.length() == 0)
+                throw new IllegalArgumentException("name must not be empty");
+
+            FatName fatName = new FatName(dir, name);
+
+            FatEntry cached = dir.getVisitedChildren().get(newLongName);
+
+            if (cached != null && cached.getIndex() != getIndex())
+                throw new IOException("File [" + newLongName + "] already exists");
+
+            FatEntry existing = dir.getEntryByName(newLongName);
+
+            if (existing != null && existing.getIndex() != getIndex())
+                throw new IOException("File [" + newLongName + "] already exists");
+
+            FatEntry shortExisting = dir.getEntryByShortName(fatName.getName());
+
+            if (shortExisting != null && shortExisting.getIndex() != getIndex())
+                throw new IOException("File [" + newLongName + "] already exists");
+
+            String oldId = getId();
+
+            FatRecord newRecord = new FatRecord(dir, fatName);
+            FatShortDirEntry shortEntry = newRecord.getShortEntry();
+            FatShortDirEntry oldEntry = getEntry();
+
+            shortEntry.setCreated(oldEntry.getCreated());
+            shortEntry.setLastModified(oldEntry.getLastModified());
+            shortEntry.setLastAccessed(oldEntry.getLastAccessed());
+            shortEntry.setStartCluster(oldEntry.getStartCluster());
+            shortEntry.setLength(oldEntry.getLength());
+            shortEntry.setAttr(new FatAttr(oldEntry.getAttr().getAttr()));
+
+            Vector<FatLongDirEntry> newLongEntries = newRecord.getLongEntries();
+            List<FatDirEntry> newBatch = new ArrayList<FatDirEntry>(newLongEntries.size() + 1);
+            for (int i = 0; i < newLongEntries.size(); i++) {
+                FatLongDirEntry l = newLongEntries.get(i);
+                if (l.isDirty())
+                    newBatch.add(l);
+            }
+            newBatch.add(shortEntry);
+            dir.setFatDirEntries(newBatch);
+            shortEntry.flush();
+            for (int i = 0; i < newLongEntries.size(); i++)
+                newLongEntries.get(i).flush();
+
+            oldEntry.delete();
+
+            Vector<FatLongDirEntry> oldLongEntries = record.getLongEntries();
+            List<FatDirEntry> oldBatch = new ArrayList<FatDirEntry>(oldLongEntries.size() + 1);
+            oldBatch.add(oldEntry);
+            for (int i = 0; i < oldLongEntries.size(); i++) {
+                FatLongDirEntry l = oldLongEntries.get(i);
+                l.delete();
+                oldBatch.add(l);
+            }
+            dir.setFatDirEntries(oldBatch);
+            oldEntry.flush();
+
+            for (int i = 0; i < oldLongEntries.size(); i++)
+                oldLongEntries.get(i).flush();
+
+            dir.getVisitedChildren().removeIfPresent(this);
+
+            this.name = newRecord.getLongName();
+            this.record = newRecord;
+            this.entry = shortEntry;
+
+            try {
+                dir.getVisitedChildren().put(this);
+            } catch (IOException ex) {
+                log.debug("entry for " + newLongName + " left out of the visited cache", ex);
+            }
+
+            dir.replaceInIdMap(this, oldId);
+            dir.invalidateIndex();
+        }
     }
 
     public String getShortName() {
@@ -194,13 +285,34 @@ public class FatEntry extends FatObject implements FSEntry, FSEntryCreated, FSEn
                 entry.setStartCluster(chain.getStartCluster());
                 chain.flush();
             }
-            //
-            if (entry.isDirty()) {
-                parent.setFatDirEntry(entry);
-                entry.flush();
-            }
             getFatFileSystem().getFat().flush();
             getFatFileSystem().getApi().flush();
+            Vector<FatLongDirEntry> longs = record != null ? record.getLongEntries() : null;
+            List<FatDirEntry> dirtyLongs = null;
+            if (longs != null) {
+                for (int i = 0; i < longs.size(); i++) {
+                    FatLongDirEntry l = longs.get(i);
+                    if (l.isDirty()) {
+                        if (dirtyLongs == null)
+                            dirtyLongs = new ArrayList<FatDirEntry>();
+                        dirtyLongs.add(l);
+                    }
+                }
+            }
+            if (entry.isDirty() || dirtyLongs != null) {
+                if (dirtyLongs == null) {
+                    parent.setFatDirEntry(entry);
+                } else {
+                    if (entry.isDirty())
+                        dirtyLongs.add(entry);
+                    parent.setFatDirEntries(dirtyLongs);
+                }
+                entry.flush();
+                if (longs != null) {
+                    for (int i = 0; i < longs.size(); i++)
+                        longs.get(i).flush();
+                }
+            }
         }
     }
 
@@ -221,6 +333,11 @@ public class FatEntry extends FatObject implements FSEntry, FSEntryCreated, FSEn
         throw new UnsupportedOperationException("not implemented yet");
     }
 
+    /**
+     * Debug/log helper only; do not call on hot paths. The path is rebuilt with
+     * {@code StringBuilder.insert(0, ...)} per ancestor, making it O(depth^2) in
+     * the tree depth and allocating the intermediate strings each time.
+     */
     public String getPath() {
         StringBuilder path = new StringBuilder(1024);
         FatDirectory parent = (FatDirectory) getParent();

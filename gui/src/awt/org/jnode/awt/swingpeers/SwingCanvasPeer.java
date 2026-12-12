@@ -22,6 +22,7 @@ package org.jnode.awt.swingpeers;
 
 import java.awt.AWTEvent;
 import java.awt.Canvas;
+import java.awt.GraphicsConfiguration;
 import java.awt.peer.CanvasPeer;
 import javax.swing.JComponent;
 
@@ -36,6 +37,16 @@ final class SwingCanvasPeer extends SwingComponentPeer<Canvas, SwingCanvas> impl
         SwingToolkit.add(canvas, peerComponent);
         SwingToolkit.copyAwtProperties(canvas, peerComponent);
     }
+    /**
+     * jnode: OpenJDK 7 addition to CanvasPeer. There is one graphics
+     * configuration to choose from on JNode, so the requested one is returned
+     * unchanged - the interface requires a non-null result.
+     */
+    public GraphicsConfiguration getAppropriateGraphicsConfiguration(
+            GraphicsConfiguration gc) {
+        return gc;
+    }
+
 
 }
 

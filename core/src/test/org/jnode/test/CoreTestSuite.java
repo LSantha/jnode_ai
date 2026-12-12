@@ -20,6 +20,7 @@
 
 package org.jnode.test;
 
+import org.jnode.driver.input.KeyboardInterpreterTest;
 import org.jnode.driver.serial.console.AsyncSerialConsoleWriterTest;
 import org.jnode.driver.serial.console.RawKeyboardReaderTest;
 import org.jnode.plugin.model.PluginDescriptorModelTest;
@@ -32,11 +33,12 @@ import org.jnode.vm.classmgr.VmTypeStateTest;
 import org.jnode.vm.memmgr.VmHeapManagerOomeTest;
 import org.jnode.vm.scheduler.VmThreadSchedulingTest;
 import org.jnode.vm.x86.compiler.l1a.X86Level1ACompilerVisitorTest;
+import org.jnode.vm.x86.compiler.l1a.X86Level1AItemFactoryBalanceTest;
+import org.jnode.vm.x86.compiler.l1a.X86RegisterPoolTest;
 import org.jnode.vm.compiler.ir.L2HostTest;
 import org.jnode.vm.compiler.ir.L2ModeMatrixTest;
 import org.jnode.vm.compiler.ir.L2PipelineTest;
 import org.jnode.vm.x86.CompilerUnionPolicyTest;
-import org.jnode.vm.x86.compiler.l1a.X86RegisterPoolTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 import org.junit.runners.Suite.SuiteClasses;
@@ -63,6 +65,7 @@ import org.junit.runners.Suite.SuiteClasses;
     L2HostTest.class,
     L2ModeMatrixTest.class,
     L2PipelineTest.class,
+    X86Level1AItemFactoryBalanceTest.class,
     X86Level1ACompilerVisitorTest.class,
     X86RegisterPoolTest.class,
     X86StreamTest.class,
@@ -73,6 +76,7 @@ import org.junit.runners.Suite.SuiteClasses;
     PluginDescriptorModelTest.class,
     AsyncSerialConsoleWriterTest.class,
     RawKeyboardReaderTest.class,
+    KeyboardInterpreterTest.class,
     PluginJarTest.class,
     HeapHammerTest.class,
     VmHeapManagerOomeTest.class,

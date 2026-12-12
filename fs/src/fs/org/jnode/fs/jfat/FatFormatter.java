@@ -48,6 +48,7 @@ import java.util.Date;
 
 import org.apache.log4j.Logger;
 import org.jnode.driver.block.BlockDeviceAPI;
+import org.jnode.driver.bus.ide.IDEConstants;
 import org.jnode.util.LittleEndian;
 
 /**
@@ -67,6 +68,22 @@ import org.jnode.util.LittleEndian;
  * <li>Reserved sectors up to the FAT at sector 32</li>
  * </ul>
  *
+ * <p>Scope: only {@link IDEConstants#SECTOR_SIZE}-byte sectors are supported. A
+ * device reporting any other sector size fails fast with an {@link IOException}
+ * from the constructor, before any write is issued. The mount path
+ * ({@link Fat#create(BlockDeviceAPI)}) enforces the same constraint and throws a
+ * {@link org.jnode.fs.FileSystemException} for a non-512 sector size, so a
+ * non-conforming volume is rejected on both sides. The format-side decision is
+ * tracked as {@code 00-bugs/r02}; the mount-side decision is ticket #902. The
+ * two must stay in sync.</p>
+ *
+ * <p>FSInfo policy, ticket #898: JFAT never maintains the on-disk FSInfo
+ * sector after format time. This formatter writes {@code FSI_Free_Count} and
+ * {@code FSI_Nxt_Free} as {@code 0xFFFFFFFF} ("unknown") so a foreign driver
+ * ignores them rather than trusting a stale number; the authoritative
+ * free-cluster count is {@code Fat.getFreeClusterCount()} and a scan of the
+ * FAT. See {@link FatFsInfo} and {@link Fat}.</p>
+ *
  * @author tango
  *
  */
@@ -84,6 +101,9 @@ public class FatFormatter {
 
     /** The Size of Fat. */
     private int FatSize;
+
+    /** The sector size this instance writes; only IDEConstants.SECTOR_SIZE is supported. */
+    private final int sectorSize;
 
     /** The Number of the Fat in system. */
     public final int NumOfFATs = 2;
@@ -125,17 +145,20 @@ public class FatFormatter {
     private final int FSI_StrucSig = 0x61417272;
 
     /**
-     * Contains the last known free cluster count on the volume. If the value is
-     * 0xFFFFFFFF, then the free count is unknown and must be computed.
+     * Written to the FSInfo sector as the free-cluster count. Always
+     * 0xFFFFFFFF ("unknown, must be computed"); JFAT never updates FSInfo
+     * after format, so a computed value here would be stale from the first
+     * second of the volume's life. See the class javadoc for the policy.
      */
-    private int FSI_FreeCount = 0xffffffff;
+    private final int FSI_FreeCount = 0xffffffff;
 
     /**
-     * This is a hint for the FAT driver. It indicates the cluster number at
-     * which the driver should start looking for free clusters.
+     * Written to the FSInfo sector as the next-free hint. Always
+     * 0xFFFFFFFF ("unknown"); like FSI_FreeCount, never updated after format.
+     * See the class javadoc for the policy.
      */
-    private final int FSI_Nxt_Free = 3; // A confusion here but OK now for
-                                        // setting the Info at 3rd sec
+    private final int FSI_Nxt_Free = 0xffffffff;
+
     /**
      * This trail signature is used to validate that this is in fact an FSInfo
      * sector
@@ -177,16 +200,38 @@ public class FatFormatter {
             int sectorsPerTrack, int nbHeads, ClusterSize ClusterSize, int hiddenSectors,
             BlockDeviceAPI api) throws IOException {
 
+        if (sectorSize != IDEConstants.SECTOR_SIZE) {
+            throw new IOException("Unsupported sector size " + sectorSize
+                + " - JFAT only supports " + IDEConstants.SECTOR_SIZE + "-byte sectors");
+        }
+        this.sectorSize = sectorSize;
+        if (nbTotalSectors < 65536) {
+            throw new IOException("This drive is too small for FAT32 - there must be at least 64K clusters");
+        }
         FatFsInfo fsInfo = new FatFsInfo(sectorSize);
         BootSector bs = new BootSector(sectorSize);
         api.flush();
-        int DiskSize = getDiskSize(nbTotalSectors, sectorSize);
+        // long, not int: a device over 4 GiB wraps this in int arithmetic (at
+        // Integer.MAX_VALUE sectors it evaluated to a negative size and the log
+        // reported it). Ticket #878.
+        long DiskSize = getDiskSize(nbTotalSectors, sectorSize);
         int SectorPerCluster = get_spc(ClusterSize, sectorSize);
-        int UserAreaSize =
-                getUserAreaSize(nbTotalSectors, ReservedSectorCount, NumOfFATs, ClusterSize);
         this.FatSize =
                 getFATSizeSectors(nbTotalSectors, ReservedSectorCount, SectorPerCluster, NumOfFATs,
                         sectorSize);
+        // FAT32: BPB_RootEntCnt is 0, so the root directory occupies no fixed
+        // sectors. Kept in the formula so the total stays correct if a fixed
+        // root ever returns.
+        int rootEntCnt = 0;
+        long rootDirSectors = ((long) rootEntCnt * 32 + sectorSize - 1) / sectorSize;
+        long dataSectors = (long) nbTotalSectors
+                - ((long) ReservedSectorCount + (long) NumOfFATs * FatSize + rootDirSectors);
+        long countOfClusters = dataSectors / SectorPerCluster;
+        // >2^28 clusters cannot be represented in a FAT32 entry; refuse before
+        // any write and leave the FSInfo "unknown" sentinel untouched.
+        if (countOfClusters > (1L << 28)) {
+            throw new IOException("This drive has more than 2^28 clusters, try to specify a larger cluster size");
+        }
 
         // fill out the boot sector and fs info
         bs.setBS_JmpBoot(this.BS_jmpBoot);
@@ -195,7 +240,7 @@ public class FatFormatter {
         bs.setBPB_SecPerCluster(SectorPerCluster); // look FATformat source
         bs.setBPB_RsvSecCount(ReservedSectorCount);
         bs.setBPB_NoFATs(NumOfFATs);
-        bs.setBPB_RootEntCnt(0);
+        bs.setBPB_RootEntCnt(rootEntCnt);
         bs.setBPB_TotSec16(0);
         bs.setBPB_MediumDescriptor(mediumDescriptor);
         bs.setBPB_FATSz16(0);
@@ -222,11 +267,12 @@ public class FatFormatter {
         bs.setBS_FilSysType(FAT_LABEL);
         bs.setBS_Identifier(BS_Identifier);
 
-        // Keeping the FSInfos
+        // Keeping the FSInfos. Both count and hint are written as
+        // 0xFFFFFFFF ("unknown"): JFAT never updates FSInfo after format,
+        // so a computed value would be a stale, plausible-looking lie.
         fsInfo.setFsInfo_LeadSig(FSI_LeadSig);
         fsInfo.setFsInfo_Reserved1();
         fsInfo.setFsInfo_StrucSig(FSI_StrucSig);
-        FSI_FreeCount = (UserAreaSize / SectorPerCluster) - 1;
         fsInfo.setFsInfo_FreeCount(FSI_FreeCount);
         fsInfo.setFsInfo_NextFree(FSI_Nxt_Free);
         fsInfo.setReserve2();
@@ -236,16 +282,6 @@ public class FatFormatter {
          * TODO:This portion need modofication for the Disk Size Handlings Not
          * So mandatory now .WIll look into it. Work out the Cluster Count
          */
-        long FatNeeded = UserAreaSize / SectorPerCluster;
-        /**
-         * check for a cluster count of >2^28, since the upper 4 bits of the
-         * cluster values in the FAT are reserved
-         */
-        if (FatNeeded > Math.pow(2, 28)) {
-            log
-                    .error("This drive has more than 2^28 clusters, try to specify a larger cluster size\n");
-        }
-
         /**
          * Once zero_sectors has run, any data on the drive is basically
          * lost.... First zero out ReservedSect + FatSize * NumFats +
@@ -260,20 +296,20 @@ public class FatFormatter {
         try {
             setQuickSectorFree(SystemAreaSize, api);
         } catch (IOException e1) {
-            log.info("Error ocured during Disk Free.");
+            throw new IOException("format failed: zeroing system area", e1);
         }
         /** calling the Format method */
         try {
             log.info("Initialising reserved sectors and FATs....");
             format(api, bs, fsInfo, SectorPerCluster, nbTotalSectors);
         } catch (IOException e) {
-            log.error("Problems in Disk Formatting.");
+            throw new IOException("format failed: writing reserved sectors and FATs", e);
         }
 
         /**
          * The mkjfat informations group
          */
-        int DiskSizeGB = DiskSize / (1000 * 1000 * 1000);
+        long DiskSizeGB = DiskSize / (1000L * 1000 * 1000);
         log.info("Size(Bytes): " + DiskSize + "\tSize(GB): " + DiskSizeGB + "\tSectors :" +
                 nbTotalSectors);
         log.info("Volume ID is :" + toHexString(VolumeID >> 16) + ":" +
@@ -281,8 +317,8 @@ public class FatFormatter {
         log.info(sectorSize + " Bytes Per Sector , Cluster Size  " + ClusterSize + " bytes.");
         log.info(ReservedSectorCount + " Reserved Sectors ," + (FatSize) + " Sectors Per FAT ," +
                 NumOfFATs + " FATs.");
-        log.info("Total Clusters :" + (UserAreaSize / SectorPerCluster));
-        log.info("Free Clusters: " + FSI_FreeCount);
+        log.info("Total Clusters :" + countOfClusters);
+        log.info("Free Clusters: unknown (FSInfo written as 0xFFFFFFFF, not maintained)");
 
         // Flushing the DeviceAPI
         api.flush();
@@ -302,13 +338,15 @@ public class FatFormatter {
          * once at the backup boot sect position
          */
         for (int i = 0; i < 2; i++) {
-            int SectorStart = (i == 0) ? 0 : (BackupBootSector * 512);
+            int SectorStart = (i == 0) ? 0 : (BackupBootSector * sectorSize);
             bs.write(api, (long) SectorStart); // Write the BootSector
-            fsInfo.write(api, (long) SectorStart + 512);
+            fsInfo.write(api, (long) SectorStart + sectorSize);
         }
         /** Write the first fat sector in the right places */
         for (int i = 0; i < NumOfFATs; i++) {
-            int SectorStart = (ReservedSectorCount + (i * FatSize)) * 512;
+            // long: (ReservedSectorCount + (i * FatSize)) * sectorSize would wrap
+            // in int arithmetic on huge devices. Ticket #878.
+            long SectorStart = ((long) (ReservedSectorCount + (i * FatSize))) * sectorSize;
             this.reservedSector = new byte[12];
             LittleEndian.setInt32(this.reservedSector, 0, ReservedSector_0);
             LittleEndian.setInt32(this.reservedSector, 4, ReservedSector_1);
@@ -327,9 +365,10 @@ public class FatFormatter {
      * @throws IOException
      */
     private void setQuickSectorFree(int systemAreaSize, BlockDeviceAPI api) throws IOException {
-        byte[] reserveArray = new byte[512];
+        byte[] reserveArray = new byte[sectorSize];
         for (int i = 0; i < systemAreaSize; i++) {
-            api.write(i * 512, ByteBuffer.wrap(reserveArray));
+            // long offset: i * sectorSize in int arithmetic wraps on huge devices. Ticket #878.
+            api.write(((long) i) * sectorSize, ByteBuffer.wrap(reserveArray));
         }
     }
 
@@ -356,16 +395,40 @@ public class FatFormatter {
 
     /**
      * The method for getting the Serial Number of the Drive.
+     *
+     * FatUtils takes epoch MILLISECONDS, and date.getTime() returns them, so the
+     * raw long is passed through. Passing (int) date.getTime() truncated ~1.76e12
+     * to its low 32 bits and fed Calendar a garbage epoch, which made the volume
+     * serial an arbitrary value rather than the date. Ticket #878.
      */
-    public int getDriveSerialNumber() {
-        Date date = new Date();
-        int year = FatUtils.getYear(date.getTime());
-        int month = FatUtils.getMonth((int) date.getTime());
-        int day = FatUtils.getDay((int) date.getTime());
-        int hour = FatUtils.getHours((int) date.getTime());
-        int minute = FatUtils.getMinutes((int) date.getTime());
-        int second = FatUtils.getSeconds((int) date.getTime());
-        int milliSecond = (int) FatUtils.getMilliSeconds(date.getTime());
+    public static int getDriveSerialNumber() {
+        return getDriveSerialNumber(new Date().getTime());
+    }
+
+    /**
+     * The serial number for a given instant, factored out of
+     * {@link #getDriveSerialNumber()} so it can be tested without racing the
+     * clock: the caller's "now" and the recalculation must not be two different
+     * instants, or a second boundary between them fails an otherwise-correct
+     * serial.
+     *
+     * FatUtils takes epoch MILLISECONDS, and the parameter is exactly that, so
+     * every field is derived from it. All seven fields come from a single
+     * {@link FatUtils#localCivilMillis(long)} decomposition of the instant.
+     * The month stays 0-based to match the historical formula; the day field
+     * is the day of month (the old helper returned the day of week, which was
+     * not a date-of-month at all). Ticket #878.
+     */
+    public static int getDriveSerialNumber(long time) {
+        long[] civil = FatUtils.localCivilMillis(time);
+
+        int year = (int) civil[0] - 1980;
+        int month = (int) civil[1] - 1;
+        int day = (int) civil[2];
+        int hour = (int) civil[3];
+        int minute = (int) civil[4];
+        int second = (int) civil[5];
+        int milliSecond = (int) civil[6];
 
         int low = day + (month << 8);
         int tmp = (milliSecond / 10) + (second << 8);
@@ -398,26 +461,16 @@ public class FatFormatter {
     }
 
     /**
-     * @param TotalSectors
-     * @param ReservedSectorCount
-     * @param NumFATs
-     * @param FATSize
-     * @return
-     */
-    private int getUserAreaSize(int TotalSectors, int ReservedSectorCount, int NumFATs,
-            ClusterSize FATSize) {
-        int UserAreaSize = TotalSectors - ReservedSectorCount - (NumFATs * FATSize.getSize());
-        return (UserAreaSize);
-    }
-
-    /**
-     * The Total Disk Size
+     * The Total Disk Size in bytes. Computed in long: sector counts above 4 GiB
+     * wrap in int arithmetic, which is how this reported a negative size for an
+     * Integer.MAX_VALUE-sector device. Ticket #878.
+     *
      * @param TotalSectors
      * @param sectorSize
-     * @return
+     * @return the size in bytes
      */
-    private int getDiskSize(int TotalSectors, int sectorSize) {
-        return (TotalSectors * sectorSize);
+    public static long getDiskSize(int TotalSectors, int sectorSize) {
+        return ((long) TotalSectors) * sectorSize;
     }
 
 }

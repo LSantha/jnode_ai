@@ -28,9 +28,10 @@ import java.security.CodeSource;
 import java.security.Policy;
 import java.security.cert.Certificate;
 import java.util.Map;
-import java.util.HashMap;
+import java.util.WeakHashMap;
 import org.vmmagic.unboxed.ObjectReference;
 import org.vmmagic.unboxed.Address;
+import org.vmmagic.unboxed.Extent;
 import org.jnode.vm.classmgr.VmStaticField;
 import org.jnode.vm.classmgr.VmInstanceField;
 import org.jnode.vm.classmgr.VmConstString;
@@ -205,88 +206,231 @@ class NativeUnsafe {
     }
 
     public static byte getByte(Unsafe instance, long address) {
-        throw new UnsupportedOperationException();
+        return Address.fromLong(address).loadByte();
     }
 
     public static void putByte(Unsafe instance, long address, byte x) {
-        throw new UnsupportedOperationException();
+        Address.fromLong(address).store(x);
     }
 
     public static short getShort(Unsafe instance, long address) {
-        throw new UnsupportedOperationException();
+        return Address.fromLong(address).loadShort();
     }
 
     public static void putShort(Unsafe instance, long address, short x) {
-        throw new UnsupportedOperationException();
+        Address.fromLong(address).store(x);
     }
 
     public static char getChar(Unsafe instance, long address) {
-        throw new UnsupportedOperationException();
+        return Address.fromLong(address).loadChar();
     }
 
     public static void putChar(Unsafe instance, long address, char x) {
-        throw new UnsupportedOperationException();
+        Address.fromLong(address).store(x);
     }
 
     public static int getInt(Unsafe instance, long address) {
-        throw new UnsupportedOperationException();
+        return Address.fromLong(address).loadInt();
     }
 
     public static void putInt(Unsafe instance, long address, int x) {
-        throw new UnsupportedOperationException();
+        Address.fromLong(address).store(x);
     }
 
     public static long getLong(Unsafe instance, long address) {
-        throw new UnsupportedOperationException();
+        return Address.fromLong(address).loadLong();
     }
 
     public static void putLong(Unsafe instance, long address, long x) {
-        throw new UnsupportedOperationException();
+        Address.fromLong(address).store(x);
     }
 
     public static float getFloat(Unsafe instance, long address) {
-        throw new UnsupportedOperationException();
+        return Address.fromLong(address).loadFloat();
     }
 
     public static void putFloat(Unsafe instance, long address, float x) {
-        throw new UnsupportedOperationException();
+        Address.fromLong(address).store(x);
     }
 
     public static double getDouble(Unsafe instance, long address) {
-        throw new UnsupportedOperationException();
+        return Address.fromLong(address).loadDouble();
     }
 
     public static void putDouble(Unsafe instance, long address, double x) {
-        throw new UnsupportedOperationException();
+        Address.fromLong(address).store(x);
     }
 
     public static long getAddress(Unsafe instance, long address) {
-        throw new UnsupportedOperationException();
+        return Address.fromLong(address).loadAddress().toLong();
     }
 
     public static void putAddress(Unsafe instance, long address, long x) {
-        throw new UnsupportedOperationException();
+        Address.fromLong(address).store(Address.fromLong(x));
+    }
+
+    /**
+     * Size of the private header placed in front of every direct memory block.
+     * It stores the requested block size so that {@code freeMemory} and
+     * {@code reallocateMemory} do not need global bookkeeping. Eight bytes
+     * keep the returned payload aligned for long/double access.
+     */
+    private static final int MEMORY_HEADER_SIZE = 8;
+
+    /**
+     * Early-boot fallback backing store. It is only used while the
+     * memory block manager is not available yet (e.g. when {@code java.nio.Bits}
+     * runs its byte-order probe in its static initializer). At most one
+     * fallback block may be outstanding at a time; the memory is never
+     * relocated during the short window between allocation and release
+     * because no allocation happens between the writes and reads.
+     */
+    private static byte[] fallbackBuffer;
+    private static long fallbackAddress;
+
+    private static long allocateFallback(int size) {
+        if (fallbackAddress != 0) {
+            throw new OutOfMemoryError(
+                "Direct memory is not available during early boot");
+        }
+        if (fallbackBuffer == null || fallbackBuffer.length < size) {
+            fallbackBuffer = new byte[size];
+        }
+        final int dataOffset = VmArray.DATA_OFFSET *
+            VmProcessor.current().getArchitecture().getReferenceSize();
+        fallbackAddress = ObjectReference.fromObject(fallbackBuffer).toAddress()
+            .add(dataOffset).toLong();
+        return fallbackAddress;
     }
 
     public static long allocateMemory(Unsafe instance, long bytes) {
-        throw new UnsupportedOperationException();
+        if (bytes <= 0) {
+            bytes = 1;
+        }
+        if (bytes > Integer.MAX_VALUE - MEMORY_HEADER_SIZE) {
+            throw new OutOfMemoryError("Direct memory block too large: " + bytes);
+        }
+        final int size = (int) bytes;
+        final Extent extent = Extent.fromIntZeroExtend(size + MEMORY_HEADER_SIZE);
+        final Address base = org.jnode.vm.Unsafe.allocateMemoryBlock(extent);
+        if (base == null) {
+            /*
+             * The memory block manager is not available during the very first
+             * phase of the boot image bootstrap (java.nio.Bits probes the byte
+             * order from its <clinit>). Fall back to a short-lived byte array
+             * just for that window.
+             */
+            return allocateFallback(size);
+        }
+        base.store(size);
+        return base.add(MEMORY_HEADER_SIZE).toLong();
     }
 
     public static long reallocateMemory(Unsafe instance, long address, long bytes) {
-        throw new UnsupportedOperationException();
+        if (address == 0) {
+            return allocateMemory(instance, bytes);
+        }
+        final int oldSize = Address.fromLong(address)
+            .sub(MEMORY_HEADER_SIZE).loadInt();
+        final long newAddress = allocateMemory(instance, bytes);
+        final long copySize = Math.min(oldSize, bytes);
+        if (copySize > 0) {
+            copyMemory(instance, null, address, null, newAddress, copySize);
+        }
+        freeMemory(instance, address);
+        return newAddress;
     }
 
-    public static void setMemory(Unsafe instance, long address, long bytes, byte value) {
-        throw new UnsupportedOperationException();
+    /**
+     * @see Unsafe#setMemory(Object, long, long, byte)
+     * <p>
+     * The 7-level Unsafe makes this an object-based native
+     * (setMemory(Object o, long offset, long bytes, byte value)); a null
+     * object means a raw address in {@code offset}, which is how the
+     * address-only convenience wrapper Unsafe#setMemory(long, long, byte)
+     * forwards to it.
+     */
+    public static void setMemory(Unsafe instance, Object o, long offset, long bytes, byte value) {
+        final Address dst = (o == null)
+            ? Address.fromLong(offset)
+            : ObjectReference.fromObject(o).toAddress().add(Extent.fromLong(offset));
+        fillMemory(dst, bytes, value);
     }
 
-    public static void copyMemory(Unsafe instance, long srcAddress, long destAddress,
-                           long bytes) {
-        throw new UnsupportedOperationException();
+    /**
+     * Fill {@code bytes} bytes at {@code dst} with {@code value}.
+     */
+    private static void fillMemory(Address dst, long bytes, byte value) {
+        final int len = (int) bytes;
+        int word = value & 0xFF;
+        word = word | (word << 8);
+        word = word | (word << 16);
+        int i = 0;
+        for (; i + 4 <= len; i += 4) {
+            dst.add(i).store(word);
+        }
+        for (; i < len; i++) {
+            dst.add(i).store(value);
+        }
+    }
+
+    /**
+     * @see Unsafe#copyMemory(Object, long, Object, long, long)
+     * <p>
+     * The 7-level Unsafe makes this an object-based native
+     * (copyMemory(Object srcBase, long srcOffset, Object destBase,
+     * long destOffset, long bytes)); a null base on either side means a raw
+     * address in the matching offset, which is how the address-only wrapper
+     * Unsafe#copyMemory(long, long, long) forwards to it.
+     */
+    public static void copyMemory(Unsafe instance, Object srcBase, long srcOffset,
+                           Object destBase, long destOffset, long bytes) {
+        final Address src = (srcBase == null)
+            ? Address.fromLong(srcOffset)
+            : ObjectReference.fromObject(srcBase).toAddress().add(Extent.fromLong(srcOffset));
+        final Address dst = (destBase == null)
+            ? Address.fromLong(destOffset)
+            : ObjectReference.fromObject(destBase).toAddress().add(Extent.fromLong(destOffset));
+        copyRaw(src, dst, bytes);
+    }
+
+    /**
+     * Copy {@code bytes} bytes from {@code src} to {@code dst}.
+     */
+    private static void copyRaw(Address src, Address dst, long bytes) {
+        final int len = (int) bytes;
+        int i = 0;
+        for (; i + 4 <= len; i += 4) {
+            dst.add(i).store(src.add(i).loadInt());
+        }
+        for (; i < len; i++) {
+            dst.add(i).store(src.add(i).loadByte());
+        }
+    }
+
+    /**
+     * @see Unsafe#defineAnonymousClass(Class, byte[], Object[])
+     * <p>
+     * Not supported on JNode: anonymous classes are defined by patching the
+     * host class's constant pool, which needs VM support that does not exist
+     * here (it is only reachable through java.lang.invoke's
+     * sun.invoke.anon.AnonymousClassLoader, not shipped in the classlib).
+     */
+    public static Class defineAnonymousClass(Unsafe instance, Class hostClass,
+                                             byte[] data, Object[] cpPatches) {
+        throw new UnsupportedOperationException(
+            "Unsafe.defineAnonymousClass is not supported on JNode");
     }
 
     public static void freeMemory(Unsafe instance, long address) {
-        throw new UnsupportedOperationException();
+        if (fallbackAddress != 0 && address == fallbackAddress) {
+            fallbackAddress = 0;
+            return;
+        }
+        final Address base = Address.fromLong(address).sub(MEMORY_HEADER_SIZE);
+        final int size = base.loadInt();
+        org.jnode.vm.Unsafe.freeMemoryBlock(base,
+            Extent.fromIntZeroExtend(size + MEMORY_HEADER_SIZE));
     }
     
     @MagicPermission
@@ -485,7 +629,7 @@ class NativeUnsafe {
     }
 
     public static int pageSize(Unsafe instance) {
-        throw new UnsupportedOperationException();
+        return VmProcessor.current().getArchitecture().getNativePageSize();
     }
 
     public static Class<?> defineClass(Unsafe instance, String name, byte[] b, int off, int len,
@@ -678,68 +822,86 @@ class NativeUnsafe {
         putLong(instance, o, offset, x);
     }
 
-    static final Map<Object, ThreadParker> parking = new HashMap<Object, ThreadParker>();
+    static final Map<Object, ThreadParker> parking = new WeakHashMap<Object, ThreadParker>();
+
     @SharedStatics
     private static class ThreadParker {
-        private synchronized void park(long time){
+        private boolean permit;
+
+        private synchronized void park(long time) {
+            if (permit) {
+                permit = false;
+                return;
+            }
+            // Guarded wait: the permit is re-checked after every wakeup, so a
+            // spurious or timeout wakeup is harmless and an unpark can never be
+            // lost. The permit is consumed exactly once, whether it was already
+            // available on entry or was what made this wait(time) return early
+            // -- that is what makes a second park() block again (HotSpot takes
+            // exactly one permit per wakeup).
             try {
-                wait(time);
-            }catch (InterruptedException x){
-                //ignore
+                if (time <= 0) {
+                    while (!permit) {
+                        wait(0);
+                    }
+                } else {
+                    final long deadline = System.currentTimeMillis() + time;
+                    while (!permit) {
+                        final long remaining = deadline - System.currentTimeMillis();
+                        if (remaining <= 0) {
+                            break;
+                        }
+                        wait(remaining);
+                    }
+                }
+            } catch (InterruptedException x) {
+                // HotSpot leaves the interrupt status set when park() returns
+                // because of an interrupt (LockSupport.park does not clear it),
+                // and java.util.concurrent relies on that: e.g.
+                // AbstractQueuedSynchronizer.parkAndInterrupt() returns
+                // Thread.interrupted(). Swallowing the interrupt here loses
+                // the wakeup, so restore the flag.
+                Thread.currentThread().interrupt();
+            } finally {
+                if (permit) {
+                    permit = false;
+                }
             }
         }
 
         private synchronized void unpark() {
+            permit = true;
             notifyAll();
         }
     }
-    /**
-     * @see Unsafe#unpark(Object)
-     */
+
     public static void unpark(Unsafe instance, Object thread) {
-        synchronized (parking){
-            ThreadParker p =parking.get(thread);
-            if(p != null){
-                p.unpark();
-            } else {
-                parking.put(thread, new ThreadParker());
-            }
+        if (thread == null) return;
+        ThreadParker p;
+        synchronized (parking) {
+            p = parking.get(thread);
+            if (p == null) { p = new ThreadParker(); parking.put(thread, p); }
         }
+        p.unpark();
     }
 
-    /**
-     * @see Unsafe#park(boolean, long)
-     */
     public static void park(Unsafe instance, boolean isAbsolute, long time) {
-        //todo add proper support for nanotime parking
+        final Thread thread = Thread.currentThread();
         ThreadParker p;
-        synchronized (parking){
-            Thread thread = Thread.currentThread();
+        synchronized (parking) {
             p = parking.get(thread);
-            if(p == null){
-                if(isAbsolute){
-                    time = time - System.currentTimeMillis();
-                    if(time < 0) time = 1;
-                } else if(time > 0) {
-                    time = time / 10000000;
-                    if(time == 0)
-                        time = 1;
-                } else if (time < 0){
-                    time = 1;
-                }
-                p = new ThreadParker();
-                parking.put(thread, p);
-            } else {                
-                p = null;
-            }
+            if (p == null) { p = new ThreadParker(); parking.put(thread, p); }
         }
-
-        if(p != null){
-            p.park(time);
-            synchronized (parking){
-                parking.remove(Thread.currentThread());
-            }
+        if (isAbsolute) {
+            time = time - System.currentTimeMillis();
+            if (time < 0) time = 1;
+        } else if (time > 0) {
+            time = time / 1000000;
+            if (time == 0) time = 1;
+        } else if (time < 0) {
+            time = 1;
         }
+        p.park(time);
     }
 
     public static int getLoadAverage(Unsafe instance, double[] loadavg, int nelems) {

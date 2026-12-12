@@ -22,6 +22,8 @@ package org.jnode.fs.jfat;
 
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Locale;
+import java.util.TimeZone;
 import org.jnode.util.TimeUtils;
 
 /**
@@ -29,9 +31,17 @@ import org.jnode.util.TimeUtils;
  * @author Tango
  */
 public class FatUtils {
-    private static final SimpleDateFormat time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.S");
+    private static final ThreadLocal<SimpleDateFormat> time = new ThreadLocal<SimpleDateFormat>() {
+        protected SimpleDateFormat initialValue() {
+            return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.S");
+        }
+    };
 
-    private static final SimpleDateFormat date = new SimpleDateFormat("yyyy-MM-dd");
+    private static final ThreadLocal<SimpleDateFormat> date = new ThreadLocal<SimpleDateFormat>() {
+        protected SimpleDateFormat initialValue() {
+            return new SimpleDateFormat("yyyy-MM-dd");
+        }
+    };
 
     public static long decodeDateTime(final int dosDate, final int dosTime, final int dosTenth) {
         if (dosDate < 0 || dosDate > 0xFFFF)
@@ -77,12 +87,44 @@ public class FatUtils {
             return javaDateTime;
     }
 
+    private static long localMillis(final long millis) {
+        return millis + TimeZone.getDefault().getOffset(millis);
+    }
+
+    /*
+     * Local-time civil decomposition of epoch milliseconds:
+     * {year, month 1..12, day-of-month, hour, minute, second, millis}.
+     * Package-visible for FatFormatter.getDriveSerialNumber; allocates one long[7].
+     */
+    static long[] localCivilMillis(final long javaDateTime) {
+        return localCivil(localMillis(javaDateTime));
+    }
+
+    private static long[] localCivil(final long local) {
+        long totalSeconds = local / 1000;
+        long days = totalSeconds / 86400;
+        int secOfDay = (int) (totalSeconds - days * 86400);
+        long z = days + 719468;
+        long era = z / 146097;
+        long doe = z - era * 146097;
+        long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        long y = yoe + era * 400;
+        long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        long mp = (5 * doy + 2) / 153;
+        long d = doy - (153 * mp + 2) / 5 + 1;
+        long m = mp + (mp < 10 ? 3 : -9);
+        long year = y + (m <= 2 ? 1 : 0);
+        return new long[] {
+            year, m, d,
+            secOfDay / 3600, (secOfDay % 3600) / 60, secOfDay % 60,
+            local % 1000
+        };
+    }
+
     public static int encodeTime(long javaDateTime) {
-        Calendar cal = Calendar.getInstance();
+        long[] civil = localCivil(localMillis(checkDateTime(javaDateTime)));
 
-        cal.setTimeInMillis(checkDateTime(javaDateTime));
-
-        return encodeTime(cal);
+        return (int) (2048 * civil[3] + 32 * civil[4] + civil[5] / 2);
     }
 
     public static int encodeTime(Calendar cal) {
@@ -90,11 +132,9 @@ public class FatUtils {
     }
 
     public static int encodeDate(long javaDateTime) {
-        Calendar cal = Calendar.getInstance();
+        long[] civil = localCivil(localMillis(checkDateTime(javaDateTime)));
 
-        cal.setTimeInMillis(checkDateTime(javaDateTime));
-
-        return encodeDate(cal);
+        return (int) (512 * (civil[0] - 1980) + 32 * civil[1] + civil[2]);
     }
 
     public static int encodeDate(Calendar cal) {
@@ -102,37 +142,50 @@ public class FatUtils {
     }
 
     public static int encodeTenth(long javaDateTime) {
-        Calendar cal = Calendar.getInstance();
+        long[] civil = localCivil(localMillis(checkDateTime(javaDateTime)));
 
-        cal.setTimeInMillis(checkDateTime(javaDateTime));
-
-        return 100 * (cal.get(Calendar.SECOND) % 2) + (cal.get(Calendar.MILLISECOND) / 10);
+        return (int) (100 * (civil[5] % 2) + civil[6] / 10);
     }
 
     public static String fTime(long javaDateTime) {
-        return time.format(javaDateTime);
+        return time.get().format(javaDateTime);
     }
 
     public static String fDate(long javaDateTime) {
-        return date.format(javaDateTime);
+        return date.get().format(javaDateTime);
     }
 
     public static final boolean compareIgnoreCase(String s1, String s2) {
         return s1.equalsIgnoreCase(s2);
     }
 
+    /**
+     * Case-insensitive canonicalization kept for exported-API compatibility.
+     *
+     * @deprecated kept for exported-API compatibility; the fold is
+     *   pinned to {@link Locale#ROOT} so it is no longer locale-dependent. New callers
+     *   should use {@link #toUpperCase(String)}.
+     */
+    @Deprecated
     public static final String toIgnoreCase(String s) {
-        //
-        // it may be the right solution for what
-        // the spec (pag 29) ditctate and to
-        // solve the "Georgian Alphabet" problem
-        // (source of Java String)?
-        //
-        return s.toUpperCase().toLowerCase();
+        return s.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
     }
 
+    /**
+     * This is THE case fold for JFAT names. The short-name basis generator
+     * ({@code FatName.computePreTail}) encodes through this fold, the stored 8.3
+     * bytes derive from it, and short-name lookups compare the stored bytes
+     * directly ({@code FatDirectory.ShortNameKey}) - so generation and lookup agree.
+     * The fold is pinned to {@link Locale#ROOT}: the FAT short-name rules are defined
+     * on the OEM codepage, not on the JVM default locale (a Turkish default locale
+     * would otherwise fold 'i' via the dotted-I rule). The earlier "Georgian alphabet"
+     * upper-then-lower double fold is vestigial: the Unicode mappings for Mkhedruli,
+     * Asomtavruli and Nuskhuri are stable and locale-independent, and Georgian
+     * codepoints are unmappable in the FAT codepages so they reach the basis as the
+     * lossy replacement byte anyway.
+     */
     public static final String toUpperCase(String s) {
-        return toIgnoreCase(s).toUpperCase();
+        return s.toUpperCase(Locale.ROOT);
     }
 
     public static final boolean isLowerCase(String s) {
@@ -207,7 +260,8 @@ public class FatUtils {
     public static long getMilliSeconds(long time) {
 
         Calendar cal = Calendar.getInstance();
-        return cal.getTimeInMillis();
+        cal.setTimeInMillis(time);
+        return cal.get(Calendar.MILLISECOND);
     }
 
 }

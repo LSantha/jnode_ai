@@ -246,7 +246,8 @@ public class NTFSStructure {
         getData(offset, bytes, 0, bytes.length);
 
         try {
-            //XXX: For Java 6, should use the version that accepts a Charset.
+            // new String(byte[], Charset) has been available since 1.6 and would drop
+            // this catch; left as-is pending an NTFS boot check.
             return new String(bytes, "UTF-16LE");
         } catch (UnsupportedEncodingException e) {
             throw new IllegalStateException("UTF-16LE charset missing from JRE", e);

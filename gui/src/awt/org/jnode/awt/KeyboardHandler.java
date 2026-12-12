@@ -99,6 +99,13 @@ public class KeyboardHandler implements KeyboardListener {
             return interpreter;
         }
 
+        /**
+         * @return the keyboard device APIs this shim forwards to
+         */
+        Collection<KeyboardAPI> getKeyboardAPIs() {
+            return keyboardList;
+        }
+
         public void setKbInterpreter(KeyboardInterpreter kbInterpreter) {
             this.interpreter = kbInterpreter;
             for (KeyboardAPI api : keyboardList) {
@@ -332,6 +339,49 @@ public class KeyboardHandler implements KeyboardListener {
      */
     final KeyboardAPI getKeyboardAPI() {
         return keyboardAPI;
+    }
+
+    /**
+     * Returns the keyboard layout interpreter that the keyboard devices in
+     * use are configured with, or {@code null} when no keyboard device
+     * provides one.
+     * <p/>
+     * jnode: the layout does not live in this handler's own API shim (see
+     * {@link KeyboardAPIHandler#getKbInterpreter()}, which is only ever set
+     * from outside), it lives in the API of the keyboard device itself.
+     * Anyone that needs to translate a virtual keycode into the character a
+     * real keypress would produce - the robot peer does - has to ask here.
+     *
+     * @return the layout interpreter in use, or null
+     */
+    final KeyboardInterpreter getKbInterpreter() {
+        return findInterpreter((Collection<KeyboardAPI>) ((KeyboardAPIHandler) keyboardAPI)
+            .getKeyboardAPIs());
+    }
+
+    /**
+     * Returns the first layout interpreter that the given keyboard APIs
+     * provide, or {@code null} when none of them has one.
+     * <p/>
+     * jnode: this exists as a separate method so that the selection can be
+     * tested without a running JNode: it is the one step that decides whether
+     * synthesized keypresses (the Robot) reach an application with a character
+     * or without one.
+     *
+     * @param apis the keyboard device APIs to look at
+     * @return the layout interpreter in use, or null
+     */
+    static KeyboardInterpreter findInterpreter(Collection<KeyboardAPI> apis) {
+        for (KeyboardAPI api : apis) {
+            if (api == null) {
+                continue;
+            }
+            final KeyboardInterpreter interpreter = api.getKbInterpreter();
+            if (interpreter != null) {
+                return interpreter;
+            }
+        }
+        return null;
     }
 
     synchronized int getModifiers() {

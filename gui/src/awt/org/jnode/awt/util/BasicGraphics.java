@@ -44,7 +44,13 @@ public abstract class BasicGraphics extends Graphics {
     }
 
     protected BasicGraphics(BasicGraphics g) {
-        this.clip = g.clip.getBounds();
+        /* jnode: a freshly created Graphics has clip == null (no user clip).
+           The old copy constructor dereferenced it unconditionally, so every
+           JComponent.paint() that creates a copy of the Graphics (Swing does
+           that for the UI delegate) died with an NPE and left the component
+           partially painted - visible as smeared/duplicated desktop, menu and
+           game content. */
+        this.clip = (g.clip != null) ? g.clip.getBounds() : null;
         this.origin = g.origin.getLocation();
         this.color = g.color;
         this.font = g.font;
@@ -223,7 +229,10 @@ public abstract class BasicGraphics extends Graphics {
      * @since JDK1.1
      */
     public void setClip(Shape clip) {
-        if (clip instanceof Rectangle) {
+        if (clip == null) {
+            /* jnode: Graphics.setClip(null) must clear the user clip. */
+            this.clip = null;
+        } else if (clip instanceof Rectangle) {
             this.clip = new Rectangle((Rectangle) clip);
             _transform(this.clip);
         } else if (clip instanceof Rectangle2D) {

@@ -320,3 +320,249 @@ test("parkForCI appends to a separate history array for the orchestrator shape",
   assert.strictEqual(history[0].event, "review_pending_ci");
   assert.strictEqual(history[0].pr, 99);
 });
+
+// ---------------------------------------------------------------------------
+// #872: a PR branch cut before a later master merge must not be squash-merged,
+// because applying the branch's whole tree reverts what master gained.
+// ---------------------------------------------------------------------------
+
+function githubWithBase({ tip, mergeBase, lagCommits = [], failOn = null, head = "headsha", total } = {}) {
+  const { github, calls } = createGithub({});
+  github.rest.pulls.get = async () => ({
+    data: { number: 99, head: { ref: "opencode/issue99-x", sha: head }, base: { ref: "master" } }
+  });
+  github.rest.repos = {
+    getBranch: async (args) => {
+      calls.getBranch = args;
+      if (failOn === "getBranch") throw new Error("getBranch unavailable");
+      return { data: { commit: { sha: tip || "tipsha" } } };
+    },
+    compare: async (args) => {
+      calls.compare = args;
+      if (failOn === "compare") throw new Error("compare unavailable");
+      return {
+        data: {
+          merge_base_commit: { sha: mergeBase || "tipsha" },
+          total_commits: typeof total === "number" ? total : lagCommits.length,
+          commits: lagCommits.map((c, i) => ({ sha: c.sha, commit: { message: c.subject } }))
+        }
+      };
+    }
+  };
+  const context = { repo: { owner: "LSantha", repo: "jnode_ai" } };
+  return { h: createHelpers({ github, context, core: createCore() }), calls };
+}
+
+test("checkBaseCurrency: a branch containing the base tip is current", async () => {
+  const { h, calls } = githubWithBase({ tip: "tipsha", mergeBase: "tipsha", lagCommits: [] });
+  const info = await h.checkBaseCurrency(99);
+  assert.strictEqual(info.current, true, "the branch contains the base tip");
+  assert.strictEqual(info.base, "master");
+  assert.strictEqual(info.lag.length, 0, "nothing would be reverted");
+  assert.ok(calls.compare, "the merge-base is read from the compare API");
+});
+
+test("checkBaseCurrency: a lagging branch is not current and names what it reverts", async () => {
+  const { h } = githubWithBase({
+    tip: "tipsha",
+    mergeBase: "oldsha",
+    lagCommits: [
+      { sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", subject: "Add JNodeOceanTheme" },
+      { sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", subject: "Fix FAT32 floor" }
+    ]
+  });
+  const info = await h.checkBaseCurrency(99);
+  assert.strictEqual(info.current, false, "the branch is behind master");
+  assert.strictEqual(info.lag.length, 2, "both commits would be reverted");
+  assert.strictEqual(info.total, 2, "total is the exact commit count");
+  assert.strictEqual(info.lag[0].sha, "aaaaaaaa", "the sha is shortened for the comment");
+  assert.strictEqual(info.lag[0].subject, "Add JNodeOceanTheme", "the subject is the first line");
+  const comment = h.baseCurrencyComment(99, info, "review");
+  assert.ok(comment.includes("Add JNodeOceanTheme"),
+    "the refusal names the commits that would be reverted");
+  assert.ok(comment.includes("Merge master into the branch") && comment.includes("re-request the review"),
+    "the review-entry remedy says to update and re-review");
+  const human = h.baseCurrencyComment(99, info, "human");
+  assert.ok(human.includes("approve again") && !human.includes("re-request the review"),
+    "the human-entry remedy says to approve again, not re-review");
+});
+
+test("checkBaseCurrency: fail-closed on an unreadable base", async () => {
+  const { h } = githubWithBase({ failOn: "getBranch" });
+  const info = await h.checkBaseCurrency(99);
+  assert.strictEqual(info.current, false, "an unreadable base must block the merge");
+  assert.ok(h.baseCurrencyComment(99, info, "review").includes("could not be read"),
+    "the refusal says why rather than naming nothing");
+});
+
+// ---------------------------------------------------------------------------
+// #884 follow-up: the Octokit generation on the runner image spells the compare
+// endpoint either repos.compare or repos.compareCommits, and the original gate
+// only knew the first name - so a perfectly current branch was refused to merge
+// in the runner ("github.rest.repos.compare is not a function") while every
+// unit test passed, because the mock here defined the name the code assumed.
+// These tests pin the resolution against the runtime shapes.
+// ---------------------------------------------------------------------------
+
+function githubWithCompareSpelling(spelling) {
+  // A github mount carrying ONLY one spelling of the compare endpoint.
+  const { github, calls } = createGithub({});
+  github.rest.pulls.get = async () => ({
+    data: { number: 99, head: { ref: "opencode/issue99-x", sha: "headsha" },
+            base: { ref: "master" } }
+  });
+  github.rest.repos = {
+    getBranch: async () => ({ data: { commit: { sha: "tipsha" } } })
+  };
+  if (spelling === "compare") {
+    github.rest.repos.compare = async () => ({
+      data: { merge_base_commit: { sha: "tipsha" }, total_commits: 0, commits: [] }
+    });
+  } else if (spelling === "compareCommits") {
+    github.rest.repos.compareCommits = async () => ({
+      data: { merge_base_commit: { sha: "tipsha" }, total_commits: 0, commits: [] }
+    });
+  }
+  const context = { repo: { owner: "LSantha", repo: "jnode_ai" } };
+  return { h: createHelpers({ github, context, core: createCore() }), calls };
+}
+
+test("checkBaseCurrency: works when the runtime only spells the endpoint repos.compareCommits", async () => {
+  const { h } = githubWithCompareSpelling("compareCommits");
+  const info = await h.checkBaseCurrency(99);
+  assert.strictEqual(info.current, true,
+    "a current branch must read as current on the compareCommits spelling too");
+});
+
+test("checkBaseCurrency: works when the runtime only spells the endpoint repos.compare", async () => {
+  const { h } = githubWithCompareSpelling("compare");
+  const info = await h.checkBaseCurrency(99);
+  assert.strictEqual(info.current, true,
+    "the legacy spelling still works, so a downgrade of the runner image cannot break the gate");
+});
+
+test("checkBaseCurrency: falls back to a plain request when neither spelling exists", async () => {
+  const { github } = createGithub({});
+  github.rest.pulls.get = async () => ({
+    data: { number: 99, head: { sha: "headsha" }, base: { ref: "master" } }
+  });
+  github.rest.repos = { getBranch: async () => ({ data: { commit: { sha: "tipsha" } } }) };
+  let requested = null;
+  github.request = async (req) => {
+    requested = req;
+    return { data: { merge_base_commit: { sha: "tipsha" }, total_commits: 0, commits: [] } };
+  };
+  const context = { repo: { owner: "LSantha", repo: "jnode_ai" } };
+  const h = createHelpers({ github, context, core: createCore() });
+
+  const info = await h.checkBaseCurrency(99);
+  assert.strictEqual(info.current, true, "the URL fallback reads the merge-base");
+  assert.ok(requested && String(requested.url).indexOf("/repos/LSantha/jnode_ai/compare/headsha...master") !== -1,
+    "the fallback builds the documented compare URL, not an SDK-specific call");
+});
+
+test("checkBaseCurrency: fail-closed when the fallback request also fails", async () => {
+  const { github } = createGithub({});
+  github.rest.pulls.get = async () => ({
+    data: { number: 99, head: { sha: "headsha" }, base: { ref: "master" } }
+  });
+  github.rest.repos = { getBranch: async () => ({ data: { commit: { sha: "tipsha" } } }) };
+  github.request = async () => { throw new Error("no request either"); };
+  const context = { repo: { owner: "LSantha", repo: "jnode_ai" } };
+  const h = createHelpers({ github, context, core: createCore() });
+
+  const info = await h.checkBaseCurrency(99);
+  assert.strictEqual(info.current, false, "an unreadable compare still refuses, not passes");
+});
+
+
+test("checkBaseCurrency: fail-closed on an unreadable PR", async () => {
+  const { github } = createGithub({});
+  github.rest.pulls.get = async () => { throw new Error("no PR"); };
+  const context = { repo: { owner: "LSantha", repo: "jnode_ai" } };
+  const h = createHelpers({ github, context, core: createCore() });
+  const info = await h.checkBaseCurrency(99);
+  assert.strictEqual(info.current, false);
+  assert.strictEqual(info.lag.length, 0);
+});
+
+test("mergeSubject normalizes the observed title shapes to '#N - <clean title>'", () => {
+  // Regression table for the squash-subject artifacts that reached master:
+  // "#963 - #963 FAT dirty-set flush; tests green (37 chars)" (bb73b3655a),
+  // "#961 - #961: ..." (d5b0d65845) and "#954 - ... (38 chars)" (b9159e4a58).
+  // Every row pins the full output, including the appended " (#PR)" suffix.
+  const { h } = helpersFor();
+  const subject = (title, overrides) => h.mergeSubject({
+    data: Object.assign({
+      number: 99,
+      title: title,
+      head: { ref: "opencode/issue42-fix" },
+      body: "Closes #42"
+    }, overrides || {})
+  });
+  const shapes = [
+    // [title, expected]
+    ["#42 - Fix FAT root", "#42 - Fix FAT root (#99)"],
+    ["#42: Fix FAT root", "#42 - Fix FAT root (#99)"],
+    ["#42\u2013 Fix FAT root", "#42 - Fix FAT root (#99)"],
+    ["#42 Fix FAT root", "#42 - Fix FAT root (#99)"],
+    ["Fix FAT root (#42)", "#42 - Fix FAT root (#99)"],
+    ["Fix FAT root (#99)", "#42 - Fix FAT root (#99)"],
+    ["Fix FAT root (37 chars)", "#42 - Fix FAT root (#99)"],
+    ["Fix FAT root (1 char)", "#42 - Fix FAT root (#99)"],
+    ["Fix FAT root (37 CHARS)", "#42 - Fix FAT root (#99)"],
+    ["Fix FAT root", "#42 - Fix FAT root (#99)"],
+    ["#42: FAT dirty-set flush; tests green (37 chars)",
+      "#42 - FAT dirty-set flush; tests green (#99)"],
+    ["#42 - Fix FAT root (37 chars) (#42)", "#42 - Fix FAT root (#99)"],
+    // an unrelated trailing reference is not stripped
+    ["Fix FAT root (#999)", "#42 - Fix FAT root (#999) (#99)"]
+  ];
+  for (const [title, expected] of shapes) {
+    assert.strictEqual(subject(title), expected, JSON.stringify(title));
+  }
+});
+
+test("mergeSubject reproduces the #965 acceptance example verbatim", () => {
+  const { h } = helpersFor();
+  const out = h.mergeSubject({
+    data: {
+      number: 964,
+      title: "#963: FAT dirty-set flush; tests green (37 chars)",
+      head: { ref: "opencode/issue963-20261115" },
+      body: "Closes #963"
+    }
+  });
+  assert.strictEqual(out, "#963 - FAT dirty-set flush; tests green (#964)");
+});
+
+test("mergeSubject keeps the closingIssueNumber > issueFromHeadRef > issueFromTitle precedence", () => {
+  const { h } = helpersFor();
+  // body ref wins over a disagreeing title prefix and head ref
+  const out = h.mergeSubject({
+    data: {
+      number: 99,
+      title: "#43 - Fix FAT root",
+      head: { ref: "opencode/issue43-fix" },
+      body: "Closes #42"
+    }
+  });
+  assert.strictEqual(out, "#42 - Fix FAT root (#99)");
+});
+
+test("mergeSubject resolves the issue from a colon-prefixed title when nothing else matches", () => {
+  const { h } = helpersFor();
+  const out = h.mergeSubject({
+    data: { number: 99, title: "#42: FAT root fix", head: { ref: "misc" }, body: "" }
+  });
+  assert.strictEqual(out, "#42 - FAT root fix (#99)");
+});
+
+test("issueFromTitle accepts colon, en-dash, whitespace and hyphen separators", () => {
+  const { h } = helpersFor();
+  assert.strictEqual(h.issueFromTitle("#42 - x"), 42);
+  assert.strictEqual(h.issueFromTitle("#42: x"), 42);
+  assert.strictEqual(h.issueFromTitle("#42\u2013 x"), 42);
+  assert.strictEqual(h.issueFromTitle("#42 x"), 42);
+  assert.strictEqual(h.issueFromTitle("plain title"), 0);
+});
