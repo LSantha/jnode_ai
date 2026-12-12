@@ -1,2 +1,4 @@
 regress-*.status
 regress-*.log
+env.sh
+tools/classes/

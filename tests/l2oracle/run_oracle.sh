@@ -8,13 +8,15 @@
 set -u
 HERE="$(dirname "$0")"
 ROOT="$(cd "$HERE/../.." && pwd)"
+# Per-machine overrides (JDK, VM, instance): gitignored env.sh.
+[ -f "$HERE/env.sh" ] && . "$HERE/env.sh"
 OX="${1:-/jnode/tmp/ox}"
 SC="${SC:-$ROOT/.opencode/skills/jnode-serial/scripts/serial_cmd.py}"
 # INSTANCE: forwarded to serial_cmd as --instance when set; unset lets
 # serial_cmd resolve the instance itself (fits per-instance jnode-qemu).
 INSTANCE="${INSTANCE:-}"
-HOST_JAVA="${HOST_JAVA:-/home/levente/ext/prg/java/bin/java}"
-HOST_JAVAC="${HOST_JAVAC:-/home/levente/ext/prg/java/bin/javac}"
+HOST_JAVA="${HOST_JAVA:-${HJ:-$(command -v java)}}"
+HOST_JAVAC="${HOST_JAVAC:-${JAVAC:-$(command -v javac)}}"
 REFDIR="${REFDIR:-/tmp/l2oracle-ref}"
 
 step() { echo "=== $1"; }
@@ -54,7 +56,7 @@ step "on-VM javac (CD-staged ox/)"
 # The old body piped Probes.java through --write, which is ~950 lines of
 # echo: a push that size reliably OOMs the guest heap (AGENTS.md, ISO
 # hygiene / manual loop) and was why the preferred flow moved to CD-staged
-# sources. local/mk-ox-iso.sh already puts these exact files on the CD, so
+# sources. tests/l2oracle/mk-ox-iso.sh already puts these exact files on the CD, so
 # compile them in place and let a missing ox/ say so instead of OOMing.
 # mkdir+javac+cd in one mux batch; `cd` persists in the agent shell after
 # it (needed by the bare `java OracleDriver` calls below).
@@ -62,7 +64,7 @@ sc --wait 120 --timeout 900 \
   "mkdir $OX" \
   "javac -d $OX /devices/sg0/ox/Probes.java /devices/sg0/ox/OracleDriver.java" \
   "cd $OX" \
-  || fail "guest javac -- ox/ is not staged on the ISO, run local/mk-ox-iso.sh"
+  || fail "guest javac -- ox/ is not staged on the ISO, run tests/l2oracle/mk-ox-iso.sh"
 
 step "L1 baseline + L2 run"
 sc --timeout 1800 "java OracleDriver out-l1.txt noforce" > /dev/null \

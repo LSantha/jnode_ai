@@ -22,7 +22,7 @@
 #              class of failure: JNode has no interpreter, so one CompileError
 #              at plugin startup leaves the shell unstartable while the KDB
 #              pipe stays quiet. Use --boots N to repeat it.
-#   isobuild   oracle ISO (local/mk-ox-iso.sh, boots the tests entry)
+#   isobuild   oracle ISO (tests/l2oracle/mk-ox-iso.sh, boots the tests entry)
 #   oracle     oracle force vs host reference, in its own boot
 #   aotoracle  F4 (ANCHOR-L2-234): pure L2/L2 tests ISO with ox/ staged
 #              (mk-ox-iso OX_* knobs -- never touches the live L1A path),
@@ -50,6 +50,11 @@ set -u
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SELF_DIR/../.." && pwd)
 cd "$ROOT" || exit 1
+
+# Per-machine overrides (JDK, VM, instance) live in the gitignored
+# env.sh next to this script -- see env.sh.example. Tracked defaults
+# below use whatever JDK is on PATH.
+[ -f "$SELF_DIR/env.sh" ] && . "$SELF_DIR/env.sh"
 
 MODE=quick
 LABEL=""
@@ -119,7 +124,7 @@ if [ -n "$VSI" ]; then
 fi
 WORK=${REGRESS_WORK:-/tmp/jnode-regress}
 mkdir -p "$WORK"
-HJ=${HJ:-/home/levente/ext/prg/java/bin/java}
+HJ=${HJ:-$(command -v java)}
 # ANCHOR-L2-251: Java 9+ host support for the VM-bootstrap suites. On 9+
 # the sun.reflect package is owned by the boot-layer module
 # jdk.unsupported, so the classlib shim sun/reflect/ConstantPool.class (the
@@ -204,12 +209,12 @@ fi
 # the JDK major: a v55 (Java-11) probe class cannot run under a JDK-6
 # HJ (UnsupportedClassVersionError), and a JDK-6 HJ cannot load a JDK-6
 # javac target when the corpus builder moved. Measured 2026-11-07: the
-# machine default for /home/levente/ext/prg/java silently moved 6 -> 11
+# machine default JDK on PATH silently moved 6 -> 11
 # and every census run died at "PROBE SHAPE GENERATION FAILED" with the
 # constant-null-field lint unable to see a corpus that HAS the shape
 # (ANCHOR-L2-187's failure mode). Override both together:
 #   HJ=<jdk6>/java JAVAC=<jdk6>/javac regress.sh ...
-JAVAC=${JAVAC:-/home/levente/ext/prg/java/bin/javac}
+JAVAC=${JAVAC:-$(command -v javac)}
 : > "$ST"
 # ANCHOR-L2-206: $ST is per-run but $LOG used to be append-only, so a reused
 # label kept every earlier run's output and policy_union()'s
@@ -440,7 +445,7 @@ if want build; then
   # artifact to the oracle builder alone.
   run build sh build.sh -Djnode.compiler=L2 -Djnode.jit.compiler=L1A \
     -Djnode-x86-lite.iso="$PWD/core/build/l2-compile-gate.iso" \
-    "-Dmy-conf.dir=$PWD/local/l2oracle/conf-x86" cd-x86-lite
+    "-Dmy-conf.dir=$PWD/tests/l2oracle/conf-x86" cd-x86-lite
   # ANCHOR-L2-195: that config names its JIT compiler explicitly, so the union
   # must be the three names and no more, and the AOT list must stay the two --
   # otherwise the fallback has leaked into the boot image compile.
@@ -822,7 +827,7 @@ fi
 
 # ------------------------------- BOOT ----------------------------------
 if want boot; then
-  run bootimage sh -c 'cd '"$ROOT"' && rm -rf all/build/x86/cdrom-lite/ox && touch core/src/core/org/jnode/vm/x86/compiler/l2/*.java core/src/core/org/jnode/vm/x86/compiler/X86CompilerHelper.java core/src/core/org/jnode/vm/compiler/ir/*.java core/src/core/org/jnode/vm/compiler/ir/quad/*.java core/src/core/org/jnode/vm/classmgr/VmType.java core/src/native/x86/vm.asm && sh build.sh -Djnode.compiler=L2 -Djnode.jit.compiler=L1A "-Dmy-conf.dir=$PWD/local/l2oracle/conf-x86" cd-x86-lite 2>&1 | grep -E "Compiling using|Runtime JIT|Compiler union|BUILD"'
+  run bootimage sh -c 'cd '"$ROOT"' && rm -rf all/build/x86/cdrom-lite/ox && touch core/src/core/org/jnode/vm/x86/compiler/l2/*.java core/src/core/org/jnode/vm/x86/compiler/X86CompilerHelper.java core/src/core/org/jnode/vm/compiler/ir/*.java core/src/core/org/jnode/vm/compiler/ir/quad/*.java core/src/core/org/jnode/vm/classmgr/VmType.java core/src/native/x86/vm.asm && sh build.sh -Djnode.compiler=L2 -Djnode.jit.compiler=L1A "-Dmy-conf.dir=$PWD/tests/l2oracle/conf-x86" cd-x86-lite 2>&1 | grep -E "Compiling using|Runtime JIT|Compiler union|BUILD"'
   # ANCHOR-L2-195: same rule as the build phase -- an explicitly named JIT is
   # honoured verbatim in the image that is about to be booted.
   run policy policy_union "X86-Stub X86-L2 X86-L1A" "X86-Stub and X86-L2"
@@ -866,7 +871,7 @@ bootl2_image() {
   rm -f all/build/x86/32bits/bootimage/bootimage.bin || return 1
   sh build.sh -Djnode.compiler=L2 -Djnode.jit.compiler=L2 \
     -Djnode-x86-lite.iso="$ROOT/core/build/l2-l2-gate.iso" \
-    "-Dmy-conf.dir=$ROOT/local/l2oracle/conf-x86" cd-x86-lite \
+    "-Dmy-conf.dir=$ROOT/tests/l2oracle/conf-x86" cd-x86-lite \
     > /tmp/bootl2-build.log 2>&1
   _brc=$?
   grep -aE "Compiling using|Compiler union|BUILD" /tmp/bootl2-build.log
@@ -891,7 +896,7 @@ fi
 
 # ------------------------------- LIVE ----------------------------------
 if want isobuild; then
-  run isobuild bash "${MK_OX_ISO:-$ROOT/local/mk-ox-iso.sh}"
+  run isobuild bash "${MK_OX_ISO:-$ROOT/tests/l2oracle/mk-ox-iso.sh}"
   # ANCHOR-L2-164 (method, not a bug fix): assert the artifact identity
   # before any live leg is believed. A host-phase `build` passes
   # -Djnode.compiler=L2 and overwrites the same ISO path, so a "guest
@@ -923,12 +928,12 @@ if { want oracle || want mauve || want aotoracle; } && { [ ! -f /tmp/l2oracle-re
     printf "package org.jnode.vm.classmgr;\npublic class VmType {\n}\n" > /tmp/mghost/src/org/jnode/vm/classmgr/VmType.java
     '"$JAVAC"' -d /tmp/mghost/classes -sourcepath core/src/vmmagic:core/src/classlib:/tmp/mghost/src /tmp/mghost/src/org/jnode/vm/VmAddress.java /tmp/mghost/src/org/jnode/vm/classmgr/VmType.java core/src/vmmagic/org/vmmagic/unboxed/Word.java core/src/vmmagic/org/vmmagic/unboxed/Address.java core/src/vmmagic/org/vmmagic/unboxed/Offset.java core/src/vmmagic/org/vmmagic/unboxed/Extent.java core/src/vmmagic/org/vmmagic/unboxed/UnboxedObject.java core/src/vmmagic/org/vmmagic/unboxed/ObjectReference.java core/src/classlib/org/jnode/annotation/KernelSpace.java core/src/classlib/org/jnode/annotation/Uninterruptible.java core/src/vmmagic/org/vmmagic/pragma/Uninterruptible.java 2>&1 | tail -n 1
     '"$JAVAC"' -cp /tmp/mghost/classes -d /tmp/l2oracle-ref tests/l2oracle/Probes.java tests/l2oracle/OracleDriver.java 2>&1 | tail -n 1
-    /home/levente/ext/prg/java/bin/java -cp /tmp/mghost/classes:/tmp/l2oracle-ref OracleDriver /tmp/l2oracle-ref/out-host.txt noforce | tail -n 1'
+    '"$HJ"' -cp /tmp/mghost/classes:/tmp/l2oracle-ref OracleDriver /tmp/l2oracle-ref/out-host.txt noforce | tail -n 1'
 fi
 if want oracle || want mauve; then
   if ! assert_live_iso; then
-    say "ARTIFACT rebuilding oracle ISO (local/mk-ox-iso.sh) before any live leg"
-    if run isobuild bash "${MK_OX_ISO:-$ROOT/local/mk-ox-iso.sh}" \
+    say "ARTIFACT rebuilding oracle ISO (tests/l2oracle/mk-ox-iso.sh) before any live leg"
+    if run isobuild bash "${MK_OX_ISO:-$ROOT/tests/l2oracle/mk-ox-iso.sh}" \
        && assert_live_iso; then
       say "ARTIFACT rebuilt and verified"
     else
@@ -998,8 +1003,8 @@ if want aotoracle; then
   # boot, NPE/IAE on ~2/3 of L2 boots) would make this leg's serial-log score
   # flaky for reasons unrelated to AOT values.
   run aotiso env OX_COMPILER_FLAGS="-Djnode.compiler=L2 -Djnode.jit.compiler=L2" \
-    OX_CONF_DIR="$ROOT/local/l2oracle/conf-x86" \
-    OX_ISO_OUT="$AOT_ISO" sh local/mk-ox-iso.sh
+    OX_CONF_DIR="$ROOT/tests/l2oracle/conf-x86" \
+    OX_ISO_OUT="$AOT_ISO" sh tests/l2oracle/mk-ox-iso.sh
   run aotpolicy policy_union "X86-Stub X86-L2" "X86-Stub and X86-L2"
   if [ -f "$AOT_ISO" ] && [ -f "$AOT_ISO.artifact" ]; then
     say "AOTORACLE iso=$(stat -c %s "$AOT_ISO" 2>/dev/null) bytes flags=$(sed -n 's/^compiler_flags=//p' "$AOT_ISO.artifact")"
