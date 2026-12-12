@@ -140,6 +140,55 @@ public class L2ModeMatrixTest {
     }
 
     /**
+     * ANCHOR-L2-254: the spilled-count shift arms
+     * ({@code generateBinaryOP(reg1, reg2, op, disp3)} and
+     * {@code generateBinaryOP(reg1, disp2, op, disp3)}) staged the count
+     * into ECX with an inline push/mov/shift/pop. When the destination was
+     * ECX that overwrote the value and shifted the count instead, then put
+     * the unchanged value back -- `data[i] <<= shift` was a no-op. Both
+     * arms must use the parking path, exactly like the reg3 arms pinned by
+     * {@link #testShiftWithDestinationEcxKeepsTheValue()}.
+     */
+    @Test
+    public void testShiftWithDestinationEcxAndSpilledCountKeepsTheValue() throws Exception {
+        BinaryOperation[] ops = {BinaryOperation.ISHL, BinaryOperation.ISHR,
+            BinaryOperation.IUSHR};
+        String[] mnemonics = {"sal ", "sar ", "shr "};
+        int[] countSlot = {-12, -16};
+        for (int shape = 0; shape < 2; shape++) {
+            for (int i = 0; i < ops.length; i++) {
+                EmitterHarness h = new EmitterHarness();
+                if (shape == 0) {
+                    // lhs in EBX, count spilled at disp3
+                    h.cg.generateBinaryOP(X86Register.ECX, X86Register.EBX,
+                        ops[i], countSlot[0]);
+                } else {
+                    // lhs spilled at disp2, count spilled at disp3
+                    h.cg.generateBinaryOP(X86Register.ECX, -8, ops[i],
+                        countSlot[1]);
+                }
+                String text = h.text();
+                String low = text.toLowerCase();
+                String tag = ops[i] + " shape " + shape;
+                assertTrue(tag + " must park the ECX destination: " + text,
+                    low.contains("push ecx"));
+                assertTrue(tag + " must read the spilled count into ECX: "
+                    + text, low.contains("mov ecx,dword[ebp"
+                        + countSlot[shape] + "]"));
+                assertTrue(tag + " must stage the value in the scratch "
+                    + "register: " + text, low.contains("mov eax,dword[esp"));
+                assertTrue(tag + " must shift the scratch register: " + text,
+                    low.contains(mnemonics[i] + "eax,cl"));
+                assertTrue(tag + " must publish the result to ECX: " + text,
+                    low.contains("mov ecx,eax")
+                        || low.contains("mov ecx,dword eax"));
+                assertFalse(tag + " must not shift the count in ECX: " + text,
+                    low.contains(mnemonics[i] + "ecx,cl"));
+            }
+        }
+    }
+
+    /**
      * ANCHOR-L2-163: arraylength with a STACK lhs and a STACK array
      * reference -- the shape that used to load the frame slot into EBX.
      * Both slots are STACK addressed here (the harness never runs the

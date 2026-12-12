@@ -1411,6 +1411,31 @@ public class PrimitiveTest {
         return a + b;
     }
 
+    /**
+     * ANCHOR-L2-253 corpus: the SCSICDROMDriver.read shape. The local
+     * block length is live across a 64-bit divide (a real CALL to
+     * MathSupport.ldiv) and is then used by the 32-bit divide. While LDIV
+     * was misclassified as trap-only, the allocator kept it in a pooled
+     * register (guest: ESI) and the helper clobbered it; the following
+     * idiv then divided by ldiv's leftover (zero).
+     */
+    public static int localAcrossLongDiv(long offset, int block) {
+        int blockLength = twice(block);
+        int lba = (int) (offset / blockLength);
+        int nrBlocks = 2048 / blockLength;
+        return lba * 1000 + nrBlocks;
+    }
+
+    /**
+     * ANCHOR-L2-253 corpus: the LREM sibling of localAcrossLongDiv.
+     */
+    public static int localAcrossLongRem(long offset, int block) {
+        int blockLength = twice(block);
+        long rest = offset % blockLength;
+        int nrBlocks = 2048 / blockLength;
+        return (int) rest + nrBlocks;
+    }
+
     static int bzSeed = 5;
 
     /**
@@ -1589,5 +1614,44 @@ public class PrimitiveTest {
             // does NOT touch x: the join-edge copy is x's only handler-edge read
         }
         return x + 1;    // read AFTER the join, over the handler edge
+    }
+
+    /**
+     * OPT-14 (ANCHOR-L2-252) emitter-cell fixture: a 4-byte array store
+     * whose three operands are all method arguments. Under rule (d) they
+     * take stack homes, so the L2PipelineTest guard overrides the REF
+     * range's home to EBX post-allocation to force the exact
+     * (ref REGISTER, ind STACK, rhs STACK) store cell. That cell picked
+     * its value staging temp as EBX WITHOUT excluding the base register,
+     * so with the ref EBX-homed it emitted
+     * `push ebx; mov ebx,[value]; mov [ebx+eax*4+4],ebx; pop ebx` -- the
+     * store went through the VALUE as the base pointer. This is the
+     * long-unidentified mechanism behind the array-span relaxation's
+     * "no strict subset is boot-green" bisection (ANCHOR-L2-249), and it
+     * is unreachable under the shipped rule (d): every array-quad ref is
+     * stack-homed there (forced, or an argument, which the allocator
+     * never register-allocates).
+     */
+    public static void opt14ArrStoreRegBase(int[] a, int i, int v) {
+        a[i] = v;
+    }
+
+    /**
+     * OPT-14 (ANCHOR-L2-252) natural-shape fixture. The ref comes from a
+     * static field (getstatic, NOT a method argument), so under the relaxed
+     * leg (jnode.l2.arrayforce=false) the allocator may keep its home in a
+     * register while the index and the store value are arguments and hence
+     * inherently stack-homed -- the (ref REGISTER, ind STACK, rhs STACK)
+     * 4-byte store cell is then reached WITHOUT any post-allocation
+     * override. This is the shape that made every array-span relaxation
+     * bisection leg non-boot-green before ANCHOR-L2-252 fixed the value
+     * staging temp. Under the shipped rule (d) the ref is forced to a
+     * stack home, so this shape compiles through the (ref STACK, ...)
+     * cells and never reaches the bug.
+     */
+    private static final int[] opt14StaticArr = new int[8];
+
+    public static void opt14RegRefStore(int i, int v) {
+        opt14StaticArr[i] = v;
     }
 }

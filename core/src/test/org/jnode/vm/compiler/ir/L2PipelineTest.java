@@ -57,10 +57,13 @@ import org.jnode.vm.x86.compiler.l2.X86Level2Compiler;
 import org.jnode.vm.x86.compiler.l2.X86StackFrame;
 import org.jnode.vm.compiler.ir.IRRangeAnalysis;
 import org.jnode.vm.compiler.ir.quad.ArrayAssignQuad;
+import org.jnode.vm.compiler.ir.RegisterLocation;
+import org.jnode.assembler.x86.X86Register;
+import org.jnode.vm.compiler.ir.RegisterLocation;
 import org.jnode.vm.compiler.ir.StackVariable;
+import org.jnode.vm.compiler.ir.quad.ArrayStoreQuad;
 import org.jnode.vm.compiler.ir.quad.InstanceCallQuad;
 import org.jnode.vm.compiler.ir.quad.VirtualCallAssignQuad;
-import org.jnode.vm.compiler.ir.quad.ArrayStoreQuad;
 import org.jnode.vm.compiler.ir.quad.AssignQuad;
 import org.jnode.vm.compiler.ir.quad.BinaryOperation;
 import org.jnode.vm.compiler.ir.quad.BinaryQuad;
@@ -811,6 +814,397 @@ public class L2PipelineTest {
     }
 
     /**
+     * OPT-14 (ANCHOR-L2-252) guard for the array-store base/value temp
+     * collision. Fixture opt14ArrStoreRegBase has all three operands
+     * stack-homed under rule (d); this test re-runs the pipeline and
+     * overrides the store's REF range home to EBX post-allocation, which
+     * selects the (ref REGISTER, ind STACK, rhs STACK) 4-byte store cell.
+     * In that cell the value staging temp used to be picked as EBX
+     * unconditionally: with the ref EBX-homed the emitter produced
+     * `push ebx; mov ebx,[ebp+val]; mov [ebx+eax*4+4],ebx; pop ebx`, i.e.
+     * the store went through the VALUE as the base pointer (the guest
+     * signature of the relaxation bisection: `mov [ebx+eax*4+4],ebx`,
+     * CR2 0x1E8, null base). The guard asserts the emitted value temp
+     * differs from the store's base register.
+     * <p/>
+     * Red proof (measured): revert the ANCHOR-L2-252 temp pick in
+     * GenericX86CodeGenerator's 4-byte store cube back to the
+     * unconditional EBX -- the emitter then produced
+     * `mov dword[ebx+4+eax*4],ebx` (base and value both EBX, CR2 0x1E8
+     * guest signature) and this test failed on the same mismatch.
+     */
+    @Test
+    public void testOpt14ArrayStoreRegBaseValueTempDisjoint() throws Exception {
+        final VmMethod m = findMethod("opt14ArrStoreRegBase");
+        final StringWriter sw = new StringWriter();
+        final X86TextAssembler os = new X86TextAssembler(sw, cpuId, Mode.CODE32);
+        final EntryPoints context = new EntryPoints(loader,
+            VmUtils.getVm().getHeapManager(), 1);
+        final X86CompilerHelper helper = new X86CompilerHelper(os, null, context, true);
+        helper.setMethod(m);
+        final CompiledMethod cm = new CompiledMethod(1);
+        final TypeSizeInfo typeSizeInfo = loader.getArchitecture().getTypeSizeInfo();
+        final X86StackFrame stackFrame = new X86StackFrame(os, helper, m, context, cm);
+
+        final IRControlFlowGraph cfg = new IRControlFlowGraph(m.getBytecode());
+        final IRGenerator irg = new IRGenerator(cfg, typeSizeInfo,
+            m.getDeclaringClass().getLoader());
+        BytecodeParser.parse(m.getBytecode(), irg);
+        X86Level2Compiler.initMethodArguments(m, stackFrame, typeSizeInfo, irg);
+        final CodeGenerator prevCg = CodeGenerator.getInstance();
+        String text;
+        try {
+            final X86CodeGenerator x86cg = new X86CodeGenerator(m, os,
+                m.getBytecode().getLength(), typeSizeInfo, stackFrame);
+            X86Level2Compiler.constructAndOptimize(cfg);
+            X86Level2Compiler.optimizeOnce(cfg);
+            X86Level2Compiler.deSSAAndFixup(cfg);
+            final List liveVariables = cfg.computeLiveVariables();
+            final LiveRange[] liveRanges = X86Level2Compiler.getLiveRanges(liveVariables);
+            final LinearScanAllocator lsa = X86Level2Compiler.allocate(liveRanges,
+                X86Level2Compiler.forcedSpills(cfg, liveRanges));
+
+            // The override: locate the ArrayStoreQuad's ref variable and
+            // re-home EVERY range of it in EBX. The shipped pipeline gives
+            // the ref a stack home (rule (d) / argument pinning), so the
+            // cell below would otherwise be unreachable and the guard
+            // vacuous.
+            ArrayStoreQuad store = null;
+            for (Object b0 : (Iterable<?>) cfg) {
+                final IRBasicBlock b = (IRBasicBlock) b0;
+                for (Object q0 : (List<?>) b.getQuads()) {
+                    if (q0 instanceof ArrayStoreQuad) {
+                        store = (ArrayStoreQuad) q0;
+                        break;
+                    }
+                }
+            }
+            assertNotNull("fixture must contain an ArrayStoreQuad", store);
+            final Object refVar = store.getRef();
+            int overridden = 0;
+            for (int i = 0; i < liveRanges.length; i++) {
+                final LiveRange lr = liveRanges[i];
+                if (lr.getVariable() == refVar) {
+                    lr.setLocation(new RegisterLocation(X86Register.EBX));
+                    overridden++;
+                }
+            }
+            assertTrue("the store's ref variable must own at least one "
+                + "live range", overridden > 0);
+
+            X86Level2Compiler.generateCode(x86cg, cfg, irg, lsa);
+            os.flush();
+            text = sw.toString();
+        } finally {
+            CodeGenerator.setCodeGenerator(prevCg);
+        }
+        assertNotNull("no code emitted for opt14ArrStoreRegBase", text);
+        // The 4-byte store cube's SIB store in this cell has the shape
+        // `mov dword[BASE+4+eax*4],SRC` (DATA_OFFSET*slotSize == 4, the
+        // index staged in EAX, X86TextAssembler prints the size prefix and
+        // the constant offset BEFORE the scaled index). The value temp
+        // (SRC) must differ from the base register (BASE); with both EBX
+        // the store dereferenced the value.
+        final java.util.regex.Matcher sm = Pattern
+            .compile("mov dword\\[e([a-z])x\\+4\\+eax\\*4\\],e([a-z])x")
+            .matcher(text);
+        assertTrue("the fixture's (ref REGISTER, ind STACK, rhs STACK) "
+            + "store cell must emit exactly one SIB store of the form "
+            + "`mov dword[eXX+4+eax*4],eYY` with the index staged in EAX. "
+            + "Emission:\n" + text, sm.find());
+        assertFalse(
+            "the store cube's value temp must differ from its base "
+            + "register (base e" + sm.group(1) + "x, value temp e"
+            + sm.group(2) + "x): when both are the same register the "
+            + "staging overwrites the base before the SIB store "
+            + "dereferences it. Emission:\n" + text,
+            sm.group(1).equals(sm.group(2)));
+    }
+
+    /**
+     * OPT-14 (ANCHOR-L2-252) relaxed-leg guard, natural shape (no
+     * post-allocation override). Fixture opt14RegRefStore gets its array
+     * ref from a static field (getstatic, not an argument), so with
+     * jnode.l2.arrayforce=false the allocator may keep the ref in a
+     * register while the index and value stay stack-homed arguments, and
+     * the (ref REGISTER, ind STACK, rhs STACK) store cell is reached by the
+     * shipped pipeline. The cell's value temp must differ from the base
+     * register there too: that is the shape that made every relaxed-leg
+     * bisection boot panic before ANCHOR-L2-252.
+     * <p/>
+     * Note: this shape is an INVARIANT guard, not the red proof -- the
+     * natural allocation gave the ref ESI, so the pre-fix collision
+     * (dstReg == EBX) did not fire here; the measured red proof is
+     * testOpt14ArrayStoreRegBaseValueTempDisjoint's EBX override.
+     */
+    @Test
+    public void testOpt14RegRefStoreRelaxedValueTempDisjoint() throws Exception {
+        final String prev = org.jnode.vm.compiler.CompilerFlags.L2_ARRAYFORCE;
+        org.jnode.vm.compiler.CompilerFlags.L2_ARRAYFORCE = "false";
+        try {
+            final VmMethod m = findMethod("opt14RegRefStore");
+            final StringWriter sw = new StringWriter();
+            final X86TextAssembler os = new X86TextAssembler(sw, cpuId, Mode.CODE32);
+            final EntryPoints context = new EntryPoints(loader,
+                VmUtils.getVm().getHeapManager(), 1);
+            final X86CompilerHelper helper = new X86CompilerHelper(os, null, context, true);
+            helper.setMethod(m);
+            final CompiledMethod cm = new CompiledMethod(1);
+            final TypeSizeInfo typeSizeInfo = loader.getArchitecture().getTypeSizeInfo();
+            final X86StackFrame stackFrame = new X86StackFrame(os, helper, m, context, cm);
+            final IRControlFlowGraph cfg = new IRControlFlowGraph(m.getBytecode());
+            final IRGenerator irg = new IRGenerator(cfg, typeSizeInfo,
+                m.getDeclaringClass().getLoader());
+            BytecodeParser.parse(m.getBytecode(), irg);
+            X86Level2Compiler.initMethodArguments(m, stackFrame, typeSizeInfo, irg);
+            final CodeGenerator prevCg = CodeGenerator.getInstance();
+            String text;
+            try {
+                final X86CodeGenerator x86cg = new X86CodeGenerator(m, os,
+                    m.getBytecode().getLength(), typeSizeInfo, stackFrame);
+                X86Level2Compiler.constructAndOptimize(cfg);
+                X86Level2Compiler.optimizeOnce(cfg);
+                X86Level2Compiler.deSSAAndFixup(cfg);
+                final List liveVariables = cfg.computeLiveVariables();
+                final LiveRange[] liveRanges = X86Level2Compiler.getLiveRanges(liveVariables);
+                final LinearScanAllocator lsa = X86Level2Compiler.allocate(liveRanges,
+                    X86Level2Compiler.forcedSpills(cfg, liveRanges));
+                X86Level2Compiler.generateCode(x86cg, cfg, irg, lsa);
+                os.flush();
+                text = sw.toString();
+            } finally {
+                CodeGenerator.setCodeGenerator(prevCg);
+            }
+            final java.util.regex.Matcher sm = Pattern
+                .compile("mov dword\\[e([a-z][a-z])\\+4\\+e([a-z][a-z])\\*4\\],e([a-z][a-z])")
+                .matcher(text);
+            assertTrue("the relaxed (ref REGISTER, ind STACK, rhs STACK) store "
+                + "cell must emit exactly one SIB store of the form "
+                + "`mov dword[BASE+4+IDX*4],VAL`. Emission:\n" + text, sm.find());
+            assertFalse(
+                "the relaxed store cube's value temp must differ from its "
+                + "base register (base " + sm.group(1) + ", value temp "
+                + sm.group(3) + "): the ANCHOR-L2-252 collision clobbered "
+                + "the base before the SIB store dereferenced it. "
+                + "Emission:\n" + text,
+                sm.group(1).equals(sm.group(3)));
+        } finally {
+            org.jnode.vm.compiler.CompilerFlags.L2_ARRAYFORCE = prev;
+        }
+    }
+
+    /**
+     * OPT-14 (ANCHOR-L2-252c) guard for the (ref STACK, ind STACK, rhs
+     * REGISTER) 4-byte store cell. Fixture opt14ArrStoreRegBase has all
+     * three operands stack-homed under rule (d); this test re-runs the
+     * pipeline and overrides the store's RHS (value) range home to EBX
+     * post-allocation, which selects the cell. In that cell the index
+     * staging temp used to be picked as EBX unconditionally (SR1 is the
+     * constant EAX, so `SR1 == EAX ? EBX : EAX` always yielded EBX): with
+     * the value EBX-homed the emitter staged the index INTO the value
+     * register and stored the index as the value -- `push ebx;
+     * mov ebx,[ebp+i]; mov [eax+4+ebx*4],ebx; pop ebx`, i.e. a[i] = i.
+     * Guest signature (measured 2026-11-11 relaxed-leg boot):
+     * IRGenerator.descriptorArgumentJvmTypes emitted types[n] = n,
+     * IRGenerator.startMethod's args walk misfired isCategory2 on index
+     * values equal to the LONG/DOUBLE JvmType codes, the 13th
+     * stack-variable store hit index 24 of its 24-slot array and the boot
+     * died on ArrayIndexOutOfBoundsException: 24 inside
+     * IRGenerator.startMethod (masked until ANCHOR-L2-252b by the null
+     * System.err page fault in doCompile's catch).
+     * <p/>
+     * Red proof (measured): revert the ANCHOR-L2-252c sr2 pick to the
+     * unconditional EBX -- the emitter then produced
+     * `mov dword[eax+4+ebx*4],ebx` (index and value both EBX; captured in
+     * /tmp/opencode/daj-off.txt before the fix) and this test fails on
+     * the same equality.
+     */
+    @Test
+    public void testOpt14ArrayStoreStackIdxValueTempDisjoint() throws Exception {
+        final VmMethod m = findMethod("opt14ArrStoreRegBase");
+        final StringWriter sw = new StringWriter();
+        final X86TextAssembler os = new X86TextAssembler(sw, cpuId, Mode.CODE32);
+        final EntryPoints context = new EntryPoints(loader,
+            VmUtils.getVm().getHeapManager(), 1);
+        final X86CompilerHelper helper = new X86CompilerHelper(os, null, context, true);
+        helper.setMethod(m);
+        final CompiledMethod cm = new CompiledMethod(1);
+        final TypeSizeInfo typeSizeInfo = loader.getArchitecture().getTypeSizeInfo();
+        final X86StackFrame stackFrame = new X86StackFrame(os, helper, m, context, cm);
+
+        final IRControlFlowGraph cfg = new IRControlFlowGraph(m.getBytecode());
+        final IRGenerator irg = new IRGenerator(cfg, typeSizeInfo,
+            m.getDeclaringClass().getLoader());
+        BytecodeParser.parse(m.getBytecode(), irg);
+        X86Level2Compiler.initMethodArguments(m, stackFrame, typeSizeInfo, irg);
+        final CodeGenerator prevCg = CodeGenerator.getInstance();
+        String text;
+        try {
+            final X86CodeGenerator x86cg = new X86CodeGenerator(m, os,
+                m.getBytecode().getLength(), typeSizeInfo, stackFrame);
+            X86Level2Compiler.constructAndOptimize(cfg);
+            X86Level2Compiler.optimizeOnce(cfg);
+            X86Level2Compiler.deSSAAndFixup(cfg);
+            final List liveVariables = cfg.computeLiveVariables();
+            final LiveRange[] liveRanges = X86Level2Compiler.getLiveRanges(liveVariables);
+            final LinearScanAllocator lsa = X86Level2Compiler.allocate(liveRanges,
+                X86Level2Compiler.forcedSpills(cfg, liveRanges));
+
+            // The override: re-home EVERY range of the store's RHS (value)
+            // variable in EBX. Under rule (d) the value is stack-homed, so
+            // the (rhs REGISTER) cell would otherwise be unreachable and
+            // the guard vacuous.
+            ArrayStoreQuad store = null;
+            for (Object b0 : (Iterable<?>) cfg) {
+                final IRBasicBlock b = (IRBasicBlock) b0;
+                for (Object q0 : (List<?>) b.getQuads()) {
+                    if (q0 instanceof ArrayStoreQuad) {
+                        store = (ArrayStoreQuad) q0;
+                        break;
+                    }
+                }
+            }
+            assertNotNull("fixture must contain an ArrayStoreQuad", store);
+            final Object rhsVar = store.getRHS();
+            int overridden = 0;
+            for (int i = 0; i < liveRanges.length; i++) {
+                final LiveRange lr = liveRanges[i];
+                if (lr.getVariable() == rhsVar) {
+                    lr.setLocation(new RegisterLocation(X86Register.EBX));
+                    overridden++;
+                }
+            }
+            assertTrue("the store's value variable must own at least one "
+                + "live range", overridden > 0);
+
+            X86Level2Compiler.generateCode(x86cg, cfg, irg, lsa);
+            os.flush();
+            text = sw.toString();
+        } finally {
+            CodeGenerator.setCodeGenerator(prevCg);
+        }
+        assertNotNull("no code emitted for opt14ArrStoreRegBase", text);
+        // This cell's SIB store has the shape `mov dword[eax+4+IDX*4],VAL`
+        // (the base is staged in EAX == SR1; X86TextAssembler prints the
+        // size prefix and the constant offset before the scaled index).
+        // The SIB index register (IDX) must differ from the value register
+        // (VAL): with the old always-EBX index staging and the value in
+        // EBX, the store wrote the index as the value.
+        final java.util.regex.Matcher sm = Pattern
+            .compile("mov dword\\[eax\\+4\\+e([a-z])x\\*4\\],e([a-z])x")
+            .matcher(text);
+        assertTrue("the fixture's (ref STACK, ind STACK, rhs REGISTER) "
+            + "store cell must emit exactly one SIB store of the form "
+            + "`mov dword[eax+4+eXX*4],eYY`. Emission:\n" + text, sm.find());
+        assertFalse(
+            "the store cube's SIB index register must differ from its "
+            + "value register (index e" + sm.group(1) + "x, value e"
+            + sm.group(2) + "x): the ANCHOR-L2-252c collision staged the "
+            + "index into the value register and stored the index as the "
+            + "value. Emission:\n" + text,
+            sm.group(1).equals(sm.group(2)));
+    }
+
+    /**
+     * OPT-14 (ANCHOR-L2-252c) guard for the sibling (ref STACK, ind
+     * REGISTER, rhs STACK) 4-byte store cell. Same fixture; this test
+     * re-homes the store's INDEX variable to EBX post-allocation instead
+     * (the value stays stack-homed). In that cell the value staging temp
+     * used to be picked as EBX unconditionally: with the index EBX-homed
+     * the value staging clobbered the index and the store used the value
+     * as its own index -- `push ebx; mov ebx,[ebp+v];
+     * mov [eax+4+ebx*4],ebx; pop ebx`, a wrong-address store.
+     * <p/>
+     * Red proof (measured): revert the ANCHOR-L2-252c value-temp pick to
+     * the unconditional EBX -- the emitter then produced
+     * `mov dword[eax+4+ebx*4],ebx` (value over index, both EBX) and this
+     * test fails on the same equality.
+     */
+    @Test
+    public void testOpt14ArrayStoreRegIdxValueTempDisjoint() throws Exception {
+        final VmMethod m = findMethod("opt14ArrStoreRegBase");
+        final StringWriter sw = new StringWriter();
+        final X86TextAssembler os = new X86TextAssembler(sw, cpuId, Mode.CODE32);
+        final EntryPoints context = new EntryPoints(loader,
+            VmUtils.getVm().getHeapManager(), 1);
+        final X86CompilerHelper helper = new X86CompilerHelper(os, null, context, true);
+        helper.setMethod(m);
+        final CompiledMethod cm = new CompiledMethod(1);
+        final TypeSizeInfo typeSizeInfo = loader.getArchitecture().getTypeSizeInfo();
+        final X86StackFrame stackFrame = new X86StackFrame(os, helper, m, context, cm);
+
+        final IRControlFlowGraph cfg = new IRControlFlowGraph(m.getBytecode());
+        final IRGenerator irg = new IRGenerator(cfg, typeSizeInfo,
+            m.getDeclaringClass().getLoader());
+        BytecodeParser.parse(m.getBytecode(), irg);
+        X86Level2Compiler.initMethodArguments(m, stackFrame, typeSizeInfo, irg);
+        final CodeGenerator prevCg = CodeGenerator.getInstance();
+        String text;
+        try {
+            final X86CodeGenerator x86cg = new X86CodeGenerator(m, os,
+                m.getBytecode().getLength(), typeSizeInfo, stackFrame);
+            X86Level2Compiler.constructAndOptimize(cfg);
+            X86Level2Compiler.optimizeOnce(cfg);
+            X86Level2Compiler.deSSAAndFixup(cfg);
+            final List liveVariables = cfg.computeLiveVariables();
+            final LiveRange[] liveRanges = X86Level2Compiler.getLiveRanges(liveVariables);
+            final LinearScanAllocator lsa = X86Level2Compiler.allocate(liveRanges,
+                X86Level2Compiler.forcedSpills(cfg, liveRanges));
+
+            // The override: re-home EVERY range of the store's INDEX
+            // variable in EBX. Under rule (d) the index is stack-homed, so
+            // the (ind REGISTER) cell would otherwise be unreachable and
+            // the guard vacuous.
+            ArrayStoreQuad store = null;
+            for (Object b0 : (Iterable<?>) cfg) {
+                final IRBasicBlock b = (IRBasicBlock) b0;
+                for (Object q0 : (List<?>) b.getQuads()) {
+                    if (q0 instanceof ArrayStoreQuad) {
+                        store = (ArrayStoreQuad) q0;
+                        break;
+                    }
+                }
+            }
+            assertNotNull("fixture must contain an ArrayStoreQuad", store);
+            final Object indVar = store.getInd();
+            int overridden = 0;
+            for (int i = 0; i < liveRanges.length; i++) {
+                final LiveRange lr = liveRanges[i];
+                if (lr.getVariable() == indVar) {
+                    lr.setLocation(new RegisterLocation(X86Register.EBX));
+                    overridden++;
+                }
+            }
+            assertTrue("the store's index variable must own at least one "
+                + "live range", overridden > 0);
+
+            X86Level2Compiler.generateCode(x86cg, cfg, irg, lsa);
+            os.flush();
+            text = sw.toString();
+        } finally {
+            CodeGenerator.setCodeGenerator(prevCg);
+        }
+        assertNotNull("no code emitted for opt14ArrStoreRegBase", text);
+        // The SIB store's index register is EBX by construction (the
+        // override); the staged value temp must differ from it. With the
+        // old always-EBX value staging the store used the value as its
+        // own index (wrong-address store).
+        final java.util.regex.Matcher sm = Pattern
+            .compile("mov dword\\[eax\\+4\\+ebx\\*4\\],e([a-z])x")
+            .matcher(text);
+        assertTrue("the fixture's (ref STACK, ind REGISTER, rhs STACK) "
+            + "store cell must emit exactly one SIB store of the form "
+            + "`mov dword[eax+4+ebx*4],eYY`. Emission:\n" + text, sm.find());
+        assertFalse(
+            "the store cube's value staging temp must differ from the "
+            + "index register ebx (value temp e" + sm.group(1)
+            + "x): the ANCHOR-L2-252c collision staged the value over "
+            + "the index and the store used the value as its own index. "
+            + "Emission:\n" + text,
+            sm.group(1).equals("b"));
+    }
+
+    /**
      * CG-4c (ANCHOR-L2-074): type ops through the real pipeline (class /
      * interface / array instanceof paths, checkcasts, ldc, multianewarray).
      * Object `new` needs invokespecial (CG-4e) for the ctor call.
@@ -1277,6 +1671,61 @@ public class L2PipelineTest {
         assertNoRegisterSpansCall("arrayCatch", false);
         assertNoRegisterSpansCall("tryCatch", false);
     }
+
+    /**
+     * ANCHOR-L2-253: LDIV/LREM are emitted as CALLs to MathSupport.ldiv/
+     * lrem, which clobber the pooled caller-saved registers (no x86 frame
+     * preserves EBX/ESI/ECX). They must therefore be real calls for
+     * forcedSpills, unlike IDIV/IREM which are hardware traps. Reverting
+     * the long-divide exception in isTrapOnly leaves the divisor live in
+     * a register across the helper call; guest SCSICDROMDriver.read then
+     * divided by zero at the next idiv.
+     */
+    @Test
+    public void testAnchorL2_253_longDivideIsRealCall() throws Exception {
+        assertLongDivideIsRealCall("localAcrossLongDiv", BinaryOperation.LDIV);
+        assertLongDivideIsRealCall("localAcrossLongRem", BinaryOperation.LREM);
+    }
+
+    private static void assertLongDivideIsRealCall(String name, BinaryOperation op)
+        throws Exception {
+        CompileResult r = compileMethod(findMethod(name));
+        BinaryQuad div = null;
+        for (Object b0 : (Iterable<?>) r.cfg) {
+            for (Object q0 : (List<?>) ((IRBasicBlock) b0).getQuads()) {
+                final Quad q = (Quad) q0;
+                if (q instanceof BinaryQuad && !q.isDeadCode()
+                    && ((BinaryQuad) q).getOperation() == op) {
+                    div = (BinaryQuad) q;
+                    break;
+                }
+            }
+            if (div != null) {
+                break;
+            }
+        }
+        assertNotNull(name + " fixture has no " + op + " quad", div);
+        assertTrue(name + ": " + op + " emission calls MathSupport, but "
+            + "isRealCall classified it trap-only",
+            IRControlFlowGraph.isRealCall(div));
+        final int at = div.getAddress();
+        boolean sawSpanningValue = false;
+        for (int i = 0; i < r.liveRanges.length; i++) {
+            final LiveRange lr = r.liveRanges[i];
+            if (lr.getVariable() instanceof MethodArgument) {
+                continue;
+            }
+            if (lr.getAssignAddress() <= at && at <= lr.getLastUseAddress()) {
+                sawSpanningValue = true;
+                assertFalse(name + ": " + lr + " spans the " + op
+                    + " call @" + at + " but stays in a register",
+                    lr.getLocation() instanceof RegisterLocation);
+            }
+        }
+        assertTrue(name + ": fixture produced no value spanning the divide",
+            sawSpanningValue);
+    }
+
     private static void assertNoRegisterSpansCall(String name, boolean mustFire) throws Exception {
         CompileResult r = compileMethod(findMethod(name));
         Set<LiveRange> forced = X86Level2Compiler.forcedSpills(r.cfg, r.liveRanges);

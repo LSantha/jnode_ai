@@ -84,7 +84,7 @@ REPLUG_AFTER_FINS = 3
 # a healthy guest; the in-flight command is resent afterwards, bounded by
 # the resend budget, rate limit, and client-liveness checks
 # (MAX_RESENDS_PER_CMD et al).
-WEDGE_SILENCE = 180.0
+WEDGE_SILENCE = float(os.environ.get("JNODE_SERIAL_WEDGE_SILENCE", "180.0"))
 # Replug at most this often (seconds) to avoid hammering the hypervisor.
 REPLUG_MIN_INTERVAL = 15.0
 DEFAULT_REQ_TIMEOUT = 1200.0

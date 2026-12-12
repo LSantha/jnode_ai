@@ -349,10 +349,32 @@ public class X86Level2Compiler extends AbstractX86Compiler {
 //                Unsafe.debug("L2 compiled method: " + method.getFullName() + "\n");
             }
         } catch (RuntimeException x) {
-            System.err.println("ERROR in compilation of " + method.getFullName());
+            // ANCHOR-L2-252b: report on the kernel debug device BEFORE
+            // touching System.err. System.err is NULL during the boot's own
+            // on-demand compiles: classpath's System.<clinit> fills both out
+            // and err from nullPrintStream(), which returns null whenever
+            // currentTimeMillis() > 0, and only the console plugin's setErr
+            // replaces it. The old unconditional println then page-faulted
+            // on the null receiver stream BEFORE the rethrow -- the real
+            // compile exception was masked and the kernel panicked in the
+            // compiler's own error path (measured 2026-11-11: relaxed-leg
+            // boot died at EIP 0x51C419 inside this println dispatch, CR2
+            // FFFFFFFC, EAX=0). Unsafe.debug has native backing only inside
+            // the booted VM; on the host harness it fails and the guarded
+            // print below takes over (same idiom as IRRangeAnalysis's
+            // BCE-ABORT path).
+            compileErrorDebug(x, method);
+            if (System.err != null) {
+                System.err.println("ERROR in compilation of "
+                    + method.getFullName());
+            }
             throw x;
         } catch (Error x) {
-            System.err.println("ERROR in compilation of " + method.getFullName());
+            compileErrorDebug(x, method);
+            if (System.err != null) {
+                System.err.println("ERROR in compilation of "
+                    + method.getFullName());
+            }
             throw x;
         } finally {
             // ANCHOR-L2-118: drop the codegen pin. The ctor publishes it for
@@ -374,6 +396,30 @@ public class X86Level2Compiler extends AbstractX86Compiler {
         }
 
         return cm;
+    }
+
+    /**
+     * ANCHOR-L2-252b: report a compile failure on the kernel debug device,
+     * with the method name, the exception and a bounded stack. This is the
+     * only sink that is safe on the compile path inside the booted VM:
+     * System.err is null until the console plugin calls setErr, so during
+     * the boot's own on-demand compiles the old println in doCompile's
+     * catch page-faulted on the null receiver and masked the real
+     * exception. On the host (no native debug backing) the calls fail and
+     * the caller's guarded System.err print takes over -- never swallowed
+     * here, so the host census failure signatures stay byte-comparable.
+     */
+    private static void compileErrorDebug(Throwable x, VmMethod method) {
+        try {
+            org.jnode.vm.Unsafe.debug("ERROR in compilation of "
+                + method.getFullName() + ": " + x + '\n');
+            final StackTraceElement[] st = x.getStackTrace();
+            for (int i = 0; i < st.length && i < 16; i++) {
+                org.jnode.vm.Unsafe.debug("\tat " + st[i] + '\n');
+            }
+        } catch (Throwable t2) {
+            // no native debug on this host
+        }
     }
 
     /**
@@ -607,8 +653,8 @@ public class X86Level2Compiler extends AbstractX86Compiler {
      * or after it ({@code lastUse >= entryStart}).
      * <p/>
      * Rule (c) exists because a trapping-only quad (array ops, field
-     * loads, divides: {@code isTrapOnly} stops being call-like for the
-     * span rule) still destroys the pooled registers on its exceptional
+     * loads, integer divides: {@code isTrapOnly} stops being call-like for
+     * the span rule) still destroys the pooled registers on its exceptional
      * edge: the dispatcher leaves garbage (observed: zeros) in EBX/ESI/ECX
      * on the way into a same-frame handler. Every value the exceptional
      * path carries onward -- post-join reads bind pre-try versions (the
@@ -631,8 +677,10 @@ public class X86Level2Compiler extends AbstractX86Compiler {
      * boots: the legacy blanket span covered the hole by accident.
      * <p/>
      * ANCHOR-L2-249 soundness chain for the span relaxation: getfield
-     * faults like L1A with no helper call (ANCHOR-L2-075), array and
-     * divide traps are instruction-level. getstatic is DELIBERATELY kept
+     * faults like L1A with no helper call (ANCHOR-L2-075), array ops and
+     * INTEGER divides (IDIV/IREM) trap at instruction level. LONG divides
+     * (LDIV/LREM) are real calls and stay span-forcing (ANCHOR-L2-253).
+     * getstatic is DELIBERATELY kept
      * a real call: its first-access cinit stub is pusha/popa-bracketed on
      * the host probes, but at boot scale every getstatic is a first
      * access through the compile-request entry point, and the measured
@@ -650,6 +698,11 @@ public class X86Level2Compiler extends AbstractX86Compiler {
      */
     public static Set<LiveRange> forcedSpills(IRControlFlowGraph cfg, LiveRange[] liveRanges) {
         final boolean trapPrecise = !"false".equals(CompilerFlags.L2_TRAPREG);
+        // Kill switch: jnode.l2.arrayforce (CompilerFlags.L2_ARRAYFORCE);
+        // "false" drops rule (d). See the flag javadoc for the measurement
+        // and the ANCHOR-L2-252 mechanism that made the relaxation
+        // non-boot-green.
+        final boolean arrayForce = !"false".equals(CompilerFlags.L2_ARRAYFORCE);
         final HashSet<Integer> callAddrs = new HashSet<Integer>();
         final ArrayList<int[]> handlerRanges = new ArrayList<int[]>();
         for (Object b0 : (Iterable<?>) cfg) {
@@ -689,6 +742,7 @@ public class X86Level2Compiler extends AbstractX86Compiler {
         // getRef() accessor).
         final java.util.IdentityHashMap<Variable<?>, Boolean> arrayOperands =
             new java.util.IdentityHashMap<Variable<?>, Boolean>();
+        if (arrayForce) {
         for (Object b0 : (Iterable<?>) cfg) {
             final IRBasicBlock b = (IRBasicBlock) b0;
             for (Object q0 : (List<?>) b.getQuads()) {
@@ -707,6 +761,7 @@ public class X86Level2Compiler extends AbstractX86Compiler {
                     }
                 }
             }
+        }
         }
         for (int i = 0; i < liveRanges.length; i++) {
             final LiveRange lr = liveRanges[i];

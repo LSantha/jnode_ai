@@ -543,9 +543,10 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
     }
 
     /**
-     * ANCHOR-L2-146 (shared with P6): integer divide/remainder traps
-     * {@code ArithmeticException} on a zero divisor. Used by the DCE
-     * keep-list above; P6 reuses it for {@code isCallLike}.
+     * ANCHOR-L2-146 (shared with P6): divide/remainder throws
+     * {@code ArithmeticException} on a zero divisor (IDIV/IREM as a
+     * hardware trap, LDIV/LREM inside the MathSupport helpers). Used by
+     * the DCE keep-list above; P6 reuses it for {@code isCallLike}.
      */
     static boolean isThrowingBinary(Quad<?> q) {
         if (q instanceof BinaryQuad) {
@@ -3527,7 +3528,10 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
      * <ul>
      * <li>{@code RefAssignQuad} -- a direct load that faults like L1A
      * (ANCHOR-L2-075, no explicit null check and no helper call),</li>
-     * <li>dividing operations -- instruction-level trap, no call.</li>
+     * <li>{@code IDIV}/{@code IREM} -- instruction-level trap, no call.
+     * {@code LDIV}/{@code LREM} are NOT members: their emission calls
+     * {@code MathSupport.ldiv}/{@code lrem}, which clobbers every pooled
+     * caller-saved register (ANCHOR-L2-253).</li>
      * </ul>
      * DELIBERATELY NOT members, with the measured boot evidence:
      * <ul>
@@ -3573,7 +3577,21 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
         if (q instanceof RefAssignQuad) {
             return true;
         }
-        return isThrowingBinary(q);
+        if (q instanceof BinaryQuad) {
+            final BinaryOperation op = ((BinaryQuad) q).getOperation();
+            // ANCHOR-L2-253: only the INTEGER divides are hardware traps.
+            // LDIV/LREM emit a real CALL to the shared Java helpers
+            // (GenericX86CodeGenerator generateBinaryOP: MathSupport.ldiv/
+            // lrem), so their normal edge clobbers EBX/ESI/ECX just like a
+            // call quad. Classifying them as trap-only let forcedSpills
+            // leave spanning values in pooled registers: guest
+            // SCSICDROMDriver.read kept `blockLength` in ESI across the
+            // LDIV call (`call [edi+1560]`), ldiv clobbered it, and the
+            // following `idiv esi` (nrBlocks = length / blockLength) threw
+            // "ArithmeticException: Division by zero at address ...".
+            return op == BinaryOperation.IDIV || op == BinaryOperation.IREM;
+        }
+        return false;
     }
 
     /**

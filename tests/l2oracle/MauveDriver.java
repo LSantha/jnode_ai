@@ -8,7 +8,9 @@ import java.io.FileInputStream;
 import java.io.FileReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.PrintWriter;
 import java.io.Reader;
+import java.io.StringWriter;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 
@@ -59,18 +61,35 @@ public class MauveDriver {
         }
 
         public void verbose(String s) {
+            // ANCHOR-MAUVE-VERBOSE: verbose() carries the pinpoint payloads
+            // (e.g. TestOfToByteArray's "*** x = 0x..." hex dump). Print with
+            // the current check number + point so the line can be matched to
+            // the FAIL row that follows it.
+            System.out.println("VER " + cls + " #" + count
+                + (point == null ? "" : " [" + point + "]") + " : " + s);
         }
 
         public void debug(String s) {
+            System.out.println("DBG " + cls + " #" + count
+                + (point == null ? "" : " [" + point + "]") + " : " + s);
         }
 
         public void debug(String s, boolean b) {
+            debug(s);
         }
 
         public void debug(Throwable t) {
+            // TestOfToByteArray and friends report through here before
+            // harness.fail(); the stack trace is the evidence for the J-family
+            // pinpoints.
+            System.out.println("DBG-EX " + cls + " #" + count
+                + (point == null ? "" : " [" + point + "]") + " : "
+                + t);
+            stackDump(t, 60);
         }
 
         public void debug(Object[] o, String s) {
+            debug(s);
         }
 
         public Reader getResourceReader(String name)
@@ -137,6 +156,43 @@ public class MauveDriver {
             s += ":" + m;
         }
         return s.replace('|', '/');
+    }
+
+    /**
+     * Print a bounded stack trace (wrapper chain + root cause, at most
+     * maxLines lines) to the serial console. Used on runEX and harness
+     * debug(Throwable) so guest pinpoints carry frames, not just classes.
+     */
+    static void stackDump(Throwable t, int maxLines) {
+        try {
+            StringWriter sw = new StringWriter();
+            PrintWriter pw = new PrintWriter(sw);
+            // The wrapper chain first (usually shallow), then the root cause.
+            Throwable w = t;
+            while (w != null) {
+                w.printStackTrace(pw);
+                w = w.getCause();
+                if (w != null) {
+                    pw.println("Caused by:");
+                }
+            }
+            pw.flush();
+            String[] lines = sw.toString().split("\n");
+            int n = Math.min(lines.length, maxLines);
+            for (int i = 0; i < n; i++) {
+                String ln = lines[i];
+                if (ln.endsWith("\r")) {
+                    ln = ln.substring(0, ln.length() - 1);
+                }
+                System.out.println(ln);
+            }
+            if (lines.length > maxLines) {
+                System.out.println("... (" + (lines.length - maxLines)
+                    + " more lines)");
+            }
+        } catch (Throwable dumpEx) {
+            System.out.println("(stackDump failed: " + dumpEx + ")");
+        }
     }
 
     static void emit(java.io.PrintStream dest, java.io.PrintStream out,
@@ -217,6 +273,10 @@ public class MauveDriver {
                 if (dest != out) {
                     out.println(sum);
                 }
+                // ANCHOR-MAUVE-RUNEX-STACK: the summary alone names class+msg;
+                // the frames are what the J-family pinpoints need.
+                System.out.println("runEX-STACK " + cn + " : " + e);
+                stackDump(e, 60);
             }
             dest.flush();
             out.flush();

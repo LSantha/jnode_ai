@@ -2032,24 +2032,25 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
                 }
                 break;
 
+            // ANCHOR-L2-254: the count is in its frame slot here, so this
+            // must go through writeShiftCountInCL just like the reg3 arm.
+            // The old inline push/load/sal/pop overwrote the destination
+            // when it was ECX: `sal ecx,cl` shifted the count in place and
+            // the POP then put the unshifted value back (guest:
+            // FDBigInt.lshiftMe's `data[i] <<= shift` was a no-op, breaking
+            // big5pow/FDBigInt.mult and hanging Double.parseDouble).
             case ISHL: // needs CL
                 if (reg1 != reg2) {
                     os.writeMOV(X86Constants.BITS32, (GPR) reg1, (GPR) reg2);
                 }
-                os.writePUSH(X86Register.ECX);
-                os.writeMOV(X86Constants.BITS32, X86Register.ECX, X86Register.EBP, disp3);
-                os.writeSAL_CL((GPR) reg1);
-                os.writePOP(X86Register.ECX);
+                writeShiftCountInCL((GPR) reg1, X86Register.EBP, disp3, 0);
                 break;
 
             case ISHR: // needs CL
                 if (reg1 != reg2) {
                     os.writeMOV(X86Constants.BITS32, (GPR) reg1, (GPR) reg2);
                 }
-                os.writePUSH(X86Register.ECX);
-                os.writeMOV(X86Constants.BITS32, X86Register.ECX, X86Register.EBP, disp3);
-                os.writeSAR_CL((GPR) reg1);
-                os.writePOP(X86Register.ECX);
+                writeShiftCountInCL((GPR) reg1, X86Register.EBP, disp3, 1);
                 break;
 
             case ISUB:
@@ -2063,10 +2064,7 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
                 if (reg1 != reg2) {
                     os.writeMOV(X86Constants.BITS32, (GPR) reg1, (GPR) reg2);
                 }
-                os.writePUSH(X86Register.ECX);
-                os.writeMOV(X86Constants.BITS32, X86Register.ECX, X86Register.EBP, disp3);
-                os.writeSHR_CL((GPR) reg1);
-                os.writePOP(X86Register.ECX);
+                writeShiftCountInCL((GPR) reg1, X86Register.EBP, disp3, 2);
                 break;
 
             case IXOR:
@@ -2566,20 +2564,18 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
                 }
                 break;
 
+            // ANCHOR-L2-254: spilled lhs, count in its frame slot. Same
+            // dst==ECX hazard as the reg1/reg2/disp3 arm above; route both
+            // through the parking helper instead of staging the count into
+            // the destination register.
             case ISHL: // needs CL
                 os.writeMOV(X86Constants.BITS32, (GPR) reg1, X86Register.EBP, disp2);
-                os.writePUSH(X86Register.ECX);
-                os.writeMOV(X86Constants.BITS32, X86Register.ECX, X86Register.EBP, disp3);
-                os.writeSAL_CL((GPR) reg1);
-                os.writePOP(X86Register.ECX);
+                writeShiftCountInCL((GPR) reg1, X86Register.EBP, disp3, 0);
                 break;
 
             case ISHR: // needs CL
                 os.writeMOV(X86Constants.BITS32, (GPR) reg1, X86Register.EBP, disp2);
-                os.writePUSH(X86Register.ECX);
-                os.writeMOV(X86Constants.BITS32, X86Register.ECX, X86Register.EBP, disp3);
-                os.writeSAR_CL((GPR) reg1);
-                os.writePOP(X86Register.ECX);
+                writeShiftCountInCL((GPR) reg1, X86Register.EBP, disp3, 1);
                 break;
 
             case ISUB:
@@ -2589,10 +2585,7 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
 
             case IUSHR: // needs CL
                 os.writeMOV(X86Constants.BITS32, (GPR) reg1, X86Register.EBP, disp2);
-                os.writePUSH(X86Register.ECX);
-                os.writeMOV(X86Constants.BITS32, X86Register.ECX, X86Register.EBP, disp3);
-                os.writeSHR_CL((GPR) reg1);
-                os.writePOP(X86Register.ECX);
+                writeShiftCountInCL((GPR) reg1, X86Register.EBP, disp3, 2);
                 break;
 
             case IXOR:
@@ -6145,7 +6138,19 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
                     os.writeMOV(BITS32, dstReg, SR1, scale, arrayDataOffset,
                         (GPR) ((RegisterLocation) ((Variable) rhs).getLocation()).getRegister());
                 } else if (rhs.getAddressingMode() == STACK) {
-                    GPR sr2 = SR1 == X86Register.EAX ? X86Register.EBX : X86Register.EAX;
+                    // ANCHOR-L2-252: the value staging temp sr2 must never
+                    // equal the array ref (base pointer) dstReg. The original
+                    // pick `sr2 = SR1 == EAX ? EBX : EAX` collides with
+                    // dstReg == EBX (SR1 == EAX): the emitter produced
+                    // `push ebx; mov ebx,[value]; mov [ebx+eax*4+4],ebx; pop
+                    // ebx` -- the STORE dereferenced the VALUE as its base
+                    // pointer (guest bisection signature `mov [ebx+eax*4+4],
+                    // ebx`, CR2 0x1E8 null-base fault). EDX is unpooled in
+                    // X86RegisterPool, hence always free: pick EDX when the
+                    // base is EBX, else EBX.
+                    GPR sr2 = dstReg == X86Register.EBX
+                        ? X86Register.EDX
+                        : X86Register.EBX;
                     os.writePUSH(sr2);
                     os.writeMOV(BITS32, sr2, X86Register.EBP,
                         ((StackLocation) ((Variable) rhs).getLocation()).getDisplacement());
@@ -6186,7 +6191,16 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
                     os.writeMOV(BITS32, SR1, idxReg, scale, arrayDataOffset,
                         (GPR) ((RegisterLocation) ((Variable) rhs).getLocation()).getRegister());
                 } else if (rhs.getAddressingMode() == STACK) {
-                    GPR sr2 = SR1 == X86Register.EAX ? X86Register.EBX : X86Register.EAX;
+                    // ANCHOR-L2-252c (sibling of the ind-STACK cell below):
+                    // the value staging temp sr2 must never equal the index
+                    // register idxReg. The old pick is constant EBX, so with
+                    // the index homed in EBX the value staging clobbered the
+                    // index and the store used the value as its own index:
+                    // `push ebx; mov ebx,[value]; mov [eax+4+ebx*4],ebx;
+                    // pop ebx` -- a wrong-address store. Same EDX escape.
+                    GPR sr2 = idxReg == X86Register.EBX
+                        ? X86Register.EDX
+                        : X86Register.EBX;
                     os.writePUSH(sr2);
                     os.writeMOV(BITS32, sr2, X86Register.EBP,
                         ((StackLocation) ((Variable) rhs).getLocation()).getDisplacement());
@@ -6196,7 +6210,31 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
                     throw new IllegalArgumentException();
                 }
             } else if (ind.getAddressingMode() == STACK) {
-                GPR sr2 = SR1 == X86Register.EAX ? X86Register.EBX : X86Register.EAX;
+                // ANCHOR-L2-252c: the index staging temp sr2 must never
+                // equal a REGISTER-resident store value. The old pick
+                // `sr2 = SR1 == EAX ? EBX : EAX` is constant EBX (SR1 is
+                // the constant EAX, see line 133), so with the value homed
+                // in EBX the emitter staged the index INTO the value
+                // register and stored the index as the value:
+                // `push ebx; mov ebx,[ebp+n]; mov [eax+4+ebx*4],ebx;
+                // pop ebx` -- measured 2026-11-11 in the relaxed-leg boot:
+                // IRGenerator.descriptorArgumentJvmTypes emitted types[n]=n,
+                // startMethod's args walk misfired isCategory2 on index
+                // values equal to the LONG/DOUBLE JvmType codes, the 13th
+                // stack-variable store hit index 24 of a 24-slot array and
+                // the boot died on AIOOBE(24) inside IRGenerator.startMethod
+                // (X86Level2Compiler.doCompile's catch). Unreachable under
+                // rule (d) (array-quad rhs forced to stack); live under
+                // relaxation. EDX is unpooled in X86RegisterPool, hence
+                // always free: pick EDX when the value sits in EBX, else
+                // EBX.
+                GPR sr2 = X86Register.EBX;
+                if (rhs.getAddressingMode() == REGISTER) {
+                    final GPR rhsReg = (GPR) ((RegisterLocation) ((Variable) rhs).getLocation()).getRegister();
+                    if (rhsReg == X86Register.EBX) {
+                        sr2 = X86Register.EDX;
+                    }
+                }
                 os.writePUSH(sr2);
                 os.writeMOV(BITS32, sr2, X86Register.EBP,
                     ((StackLocation) ((Variable) ind).getLocation()).getDisplacement());

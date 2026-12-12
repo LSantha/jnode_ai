@@ -90,6 +90,18 @@ public final class CompilerFlags {
      * the precise rule on. */
     public static String L2_TRAPREG = "@jnode.l2.trapreg@";
 
+    /** jnode.l2.arrayforce: "false" drops the OPT-14 (ANCHOR-L2-249) rule
+     * (d) in forcedSpills -- array-quad operands (ref, index, store value)
+     * stop taking forced stack homes and keep their register allocation,
+     * which removes the per-access spill around every array quad in a loop
+     * (measured on MiniSieve#storeLoop: one loop RMW recovered). The rule
+     * exists because rule-(d)-off boots (2026-11-07 bisection) corrupted
+     * the IR machinery; the clobber mechanism is the ANCHOR-L2-252
+     * base/value temp collision in the 4-byte array-store cube, fixed in
+     * GenericX86CodeGenerator, so "false" is expected to be boot-green with
+     * that fix in. "true" (default) keeps the operands forced. */
+    public static String L2_ARRAYFORCE = "@jnode.l2.arrayforce@";
+
     /** jnode.dump.methodmap: "true" logs the bootstrap method map. */
     public static String L2_DUMP_METHODMAP = "@jnode.dump.methodmap@";
 }

@@ -67,6 +67,15 @@ Every one of these was learned from a wrong result, not from a hard problem:
    opt-in) and no fixed sleeps: probe, then act.
 8. **Revert rather than leave the tree red**; after two failed attempts on
    a blocker, write down the evidence and move to the next item.
+9. **A mauve check the host JDK fails is not a conformance target.** The
+   Acunia ArrayList suite encodes pre-JDK semantics: its check #153 expects
+   `trimToSize()`/`ensureCapacity()` not to bump `modCount`, but JDK 8's
+   `ArrayList` does and throws `ConcurrentModificationException` in that
+   exact scenario (measured 2026-12-11, JDK 1.8.0_271). Record such checks
+   as library-behavior divergences; `mauve_diff.sh` cancels them because
+   they fail in both the noforce and force runs. Never make them pass by
+   patching `java.*` -- that would make JNode diverge from the JDK to
+   satisfy an obsolete test.
 
 ## Regression methodology (the short version; the two sections above are normative)
 

@@ -63,7 +63,15 @@ if [ -n "$INST" ]; then
   fi
   SOC=$JNODE_AGENT_SOCK
   LOG=${BOOTL2_LOG:-$JNODE_BOOT_LOG}
-  QEMU_ERR=${JNODE_BOOT_LOG}.stderr
+  # The KVM-failure scan below reads QEMU's own stderr, and start_qemu.sh
+  # redirects it to the instance's stderr_log (STATE/<id>/qemu.log), NOT to
+  # $JNODE_BOOT_LOG.stderr. Hardcoding that name made the instance path
+  # grep a file QEMU never writes, so a host-KVM failure (measured
+  # 2026-11-10: "KVM: entry failed, hardware error 0x0" with the boot log
+  # frozen at DefaultIDEIO) was scored as a 180s guest stall instead of
+  # triggering the TCG restart. Resolve it from the same paths helper.
+  QEMU_ERR=$(python3 "$SERIAL/jnode_paths.py" --field stderr_log --instance "$INST")
+  [ -n "$QEMU_ERR" ] || QEMU_ERR=${JNODE_BOOT_LOG}.stderr
 fi
 
 # The failure this gate exists for is not "the VM died" -- it is a method that
