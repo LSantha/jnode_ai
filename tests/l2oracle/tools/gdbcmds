@@ -1,0 +1,27 @@
+set pagination off
+set confirm off
+set logging file /tmp/gdbtrace.log
+set logging overwrite on
+set logging enabled on
+target remote :1234
+break *0x3082C3
+commands
+silent
+printf "CAS edx=%x eax=%x mem=%x\n", $edx, $eax, *(int*)$edx
+continue
+end
+break *0x307DAF
+commands
+silent
+printf "EXPREP sp=%x\n", $ebx
+continue
+end
+break *0x307DB3
+commands
+silent
+printf "EXPREP2 old=%x\n", $eax
+continue
+end
+interrupt
+info program
+continue
