@@ -146,6 +146,19 @@ public class DefaultTextPipe implements TextPipe {
                     return new int[0];
                 }
 
+                public void setRGBPixels(int[] pixels, Rectangle region) {
+                    int k = 0;
+                    for (int y = region.y; y < region.y + region.height; y++) {
+                        for (int x = region.x; x < region.x + region.width; x++) {
+                            setRGBPixel(x, y, pixels[k++]);
+                        }
+                    }
+                }
+
+                public boolean supportsBulkPixels() {
+                    return false;
+                }
+
                 public void close() {
                     org.jnode.vm.Unsafe.debug("DTP close\n");
                 }

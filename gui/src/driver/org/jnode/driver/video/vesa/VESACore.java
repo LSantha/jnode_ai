@@ -611,4 +611,14 @@ public class VESACore extends AbstractSurface implements HardwareCursorAPI {
     public synchronized int[] getRGBPixels(Rectangle region) {
         return bitmapGraphics.doGetPixels(region);
     }
+
+    @Override
+    public synchronized void setRGBPixels(int[] pixels, Rectangle region) {
+        bitmapGraphics.doSetPixels(pixels, region);
+    }
+
+    @Override
+    public boolean supportsBulkPixels() {
+        return true;
+    }
 }

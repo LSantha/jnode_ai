@@ -38,6 +38,7 @@ import java.awt.peer.WindowPeer;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JRootPane;
+import javax.swing.RepaintManager;
 import javax.swing.RootPaneContainer;
 
 /**
@@ -154,7 +155,23 @@ abstract class SwingJBaseWindow<awtT extends Window, swingPeerT extends SwingJBa
     public void paint(Graphics g) {
         //super.paint(g);
         if (target instanceof RootPaneContainer && isVisible()) {
-            target.paint(g);
+            // See SwingBaseWindow.paintTargetDirect: keep the target
+            // tree from opening a nested RepaintManager tile in the
+            // shared volatile image while painting into an outer tile.
+            final JRootPane rootPane = ((RootPaneContainer) target).getRootPane();
+            final RepaintManager rm = (rootPane != null)
+                ? RepaintManager.currentManager(rootPane) : null;
+            final boolean wasEnabled = (rm != null) && rm.isDoubleBufferingEnabled();
+            if (wasEnabled) {
+                rm.setDoubleBufferingEnabled(false);
+            }
+            try {
+                target.paint(g);
+            } finally {
+                if (wasEnabled) {
+                    rm.setDoubleBufferingEnabled(true);
+                }
+            }
         }
     }
 
@@ -284,10 +301,12 @@ abstract class SwingJBaseWindowPeer<awtT extends Window, swingPeerT extends Swin
                 insets.top += c.getY();
                 c = c.getParent();
             }
-            final int dw = peerComponent.getWidth() - contentPane.getWidth();
-            final int dh = peerComponent.getHeight() - contentPane.getHeight();
-            insets.right = dw - insets.left;
-            insets.bottom = dh - insets.top;
+            // Right/bottom from the frame border insets, not from
+            // current sizes (garbage while the peer is still 0-sized
+            // at pack time; see SwingBaseWindowPeer.getInsets).
+            final Insets borderInsets = peerComponent.getInsets();
+            insets.right = borderInsets.right;
+            insets.bottom = borderInsets.bottom;
         } else {
             insets = peerComponent.getInsets();
         }

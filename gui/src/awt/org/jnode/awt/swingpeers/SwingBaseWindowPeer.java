@@ -139,10 +139,14 @@ abstract class SwingBaseWindowPeer<awtT extends Window, swingPeerT extends Swing
                 insets.top += c.getY();
                 c = c.getParent();
             }
-            final int dw = peerComponent.getWidth() - contentPane.getWidth();
-            final int dh = peerComponent.getHeight() - contentPane.getHeight();
-            insets.right = dw - insets.left;
-            insets.bottom = dh - insets.top;
+            // Right/bottom must come from the frame border insets, not
+            // from current peer/content sizes: at addNotify/pack time
+            // the peer frame is still 0-sized (or min-sized), which
+            // made dw/dh garbage (measured right=144) and inflated
+            // Window.pack() widths by ~150px (file dialog 692 vs 554).
+            final Insets borderInsets = peerComponent.getInsets();
+            insets.right = borderInsets.right;
+            insets.bottom = borderInsets.bottom;
             return insets;
         }
     }

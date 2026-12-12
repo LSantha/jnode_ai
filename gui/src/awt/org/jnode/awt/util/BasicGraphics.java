@@ -263,6 +263,26 @@ public abstract class BasicGraphics extends Graphics {
     }
 
     /**
+     * Stores the clip directly in device coordinates (the stored
+     * rectangle is not offset by the current origin). Used by
+     * SurfaceGraphics2D, which transforms user-space clips to device
+     * space itself (origin and transform field) at set time, so the
+     * stored clip stays correct across later origin/transform changes
+     * (e.g. Synth rotated painters painting under a transpose).
+     */
+    public void setClipDeviceRect(Rectangle r) {
+        this.clip = (r == null) ? null : r.getBounds();
+    }
+
+    /**
+     * Returns the stored clip rectangle as-is (device coordinates),
+     * or null if no clip is set.
+     */
+    public Rectangle getClipDeviceRect() {
+        return (clip == null) ? null : clip.getBounds();
+    }
+
+    /**
      * Sets this graphics context's current color to the specified
      * color. All subsequent graphics operations using this graphics
      * context use this specified color.

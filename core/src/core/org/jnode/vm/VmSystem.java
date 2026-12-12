@@ -335,6 +335,13 @@ public final class VmSystem {
         res.put("gnu.classpath.home.url", "system://");
         res.put("gnu.classpath.vm.shortname", "jnode");
         res.put("gnu.javax.swing.noGraphics2D", "true");
+        // BufferedImage offscreen tiles instead of volatile-image
+        // tiles: the volatile blit goes through the translucent
+        // per-pixel blend path, while a compatible opaque
+        // BufferedImage blits through the fast raster path
+        // (matching the Java6-era behaviour before
+        // createCompatibleVolatileImage was implemented).
+        res.put("swing.volatileImageBufferEnabled", "false");
 
         //----------JNode related
         // Log4j properties

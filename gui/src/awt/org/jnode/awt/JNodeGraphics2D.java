@@ -22,6 +22,9 @@ package org.jnode.awt;
 
 import java.awt.Component;
 import java.awt.Font;
+import java.awt.IllegalComponentStateException;
+import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.FontMetrics;
 import java.awt.GraphicsConfiguration;
 import java.awt.image.BufferedImage;
@@ -143,7 +146,21 @@ public class JNodeGraphics2D extends AbstractSurfaceGraphics2D {
      */
     @Override
     protected void updateRaster(Raster raster, int x, int y, int w, int h) {
-        //rawDrawImage(image, 0, 0, null);
-        rawUpdateRaster(raster, x, y, w, h);
+        // The destination raster is a component-sized temp image; the
+        // dirty region (x, y, w, h) is in device coordinates. Blit the
+        // matching sub-rectangle to the surface at the device position
+        // (previously it was blitted to the surface origin with swapped
+        // source/destination offsets, corrupting generic-path painting).
+        try {
+            final Point loc = ((Component) component.getTargetComponent()).getLocationOnScreen();
+            final Rectangle srcRect = new Rectangle(x - loc.x, y - loc.y, w, h)
+                    .intersection(new Rectangle(0, 0, raster.getWidth(), raster.getHeight()));
+            if (!srcRect.isEmpty()) {
+                getSurface().drawCompatibleRaster(raster, srcRect.x, srcRect.y,
+                        srcRect.x + loc.x, srcRect.y + loc.y, srcRect.width, srcRect.height, null);
+            }
+        } catch (IllegalComponentStateException ex) {
+            // Component not showing; nothing to update.
+        }
     }
 }

@@ -26,6 +26,7 @@ import java.awt.Graphics;
 import java.awt.Image;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
+import java.awt.Transparency;
 import java.util.ArrayList;
 import java.util.List;
 import java.awt.image.AreaAveragingScaleFilter;
@@ -34,12 +35,14 @@ import java.awt.image.ColorModel;
 import java.awt.image.ComponentColorModel;
 import java.awt.image.CropImageFilter;
 import java.awt.image.DataBuffer;
+import java.awt.image.DataBufferInt;
 import java.awt.image.DirectColorModel;
 import java.awt.image.FilteredImageSource;
 import java.awt.image.ImageObserver;
 import java.awt.image.IndexColorModel;
 import java.awt.image.PixelGrabber;
 import java.awt.image.Raster;
+import java.awt.image.SinglePixelPackedSampleModel;
 import java.awt.image.RenderedImage;
 import java.awt.image.WritableRaster;
 import java.text.AttributedCharacterIterator;
@@ -87,12 +90,11 @@ public class BasicSurfaceGraphics extends BasicGraphics {
         }
     }
 
-    private List<Rectangle> clipToPaint(Rectangle bounds) {
-        final List<Rectangle> result = new ArrayList<Rectangle>();
+    List<Rectangle> clipToPaint(Rectangle bounds) {
         if (paintClip == null) {
-            result.add(new Rectangle(bounds));
-            return result;
+            return java.util.Collections.singletonList(bounds);
         }
+        final List<Rectangle> result = new ArrayList<Rectangle>();
         for (Rectangle region : paintClip) {
             final Rectangle clipped = region.intersection(bounds);
             if (!clipped.isEmpty()) {
@@ -100,6 +102,32 @@ public class BasicSurfaceGraphics extends BasicGraphics {
             }
         }
         return result;
+    }
+
+    /**
+     * True if the device-space point is inside the paint clip
+     * regions (always true when no regions are set). Used by
+     * SurfaceGraphics2D's routed blit paths, which previously
+     * ignored paint regions: a peer window extending below the
+     * desktop work area (over the taskbar) then painted over the
+     * taskbar on RepaintManager tile blits, while direct desktop
+     * passes (BasicSurfaceGraphics paths, which do consult the
+     * regions) clipped correctly -- visible as flicker.
+     */
+    boolean hasPaintClip() {
+        return paintClip != null;
+    }
+
+    boolean paintClipContains(int x, int y) {
+        if (paintClip == null) {
+            return true;
+        }
+        for (Rectangle region : paintClip) {
+            if (region.contains(x, y)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -342,23 +370,31 @@ public class BasicSurfaceGraphics extends BasicGraphics {
             return true;
 
 
+        // Graphics.drawImage 8-arg coordinates are exclusive corner
+        // coordinates (width = x2 - x1), as used by ImageScalingHelper.
+        // The previous inclusive (+1) computation made the crop rect
+        // 1px too large on the right/bottom: CropImageFilter then
+        // reported an output width 1px wider than the source pixels
+        // actually delivered, so the area-averaging scaler believed
+        // srcWidth was e.g. 19 and painted only 18/19 of the dest
+        // width (menubar gradient stopping ~25px short of the edge).
         final int widthImage;
         final int heightImage;
         final int xImage;
         final int yImage;
         if (sx2 > sx1) {
-            widthImage = sx2 - sx1 + 1;
+            widthImage = sx2 - sx1;
             xImage = sx1;
         } else {
-            widthImage = sx1 - sx2 + 1;
+            widthImage = sx1 - sx2;
             xImage = sx2;
         }
 
         if (sy2 > sy1) {
-            heightImage = sy2 - sy1 + 1;
+            heightImage = sy2 - sy1;
             yImage = sy1;
         } else {
-            heightImage = sy1 - sy2 + 1;
+            heightImage = sy1 - sy2;
             yImage = sy2;
         }
 
@@ -367,18 +403,18 @@ public class BasicSurfaceGraphics extends BasicGraphics {
         final int xDest;
         final int yDest;
         if (dx2 > dx1) {
-            widthDest = dx2 - dx1 + 1;
+            widthDest = dx2 - dx1;
             xDest = dx1;
         } else {
-            widthDest = dx1 - dx2 + 1;
+            widthDest = dx1 - dx2;
             xDest = dx2;
         }
 
         if (dy2 > dy1) {
-            heightDest = dy2 - dy1 + 1;
+            heightDest = dy2 - dy1;
             yDest = dy1;
         } else {
-            heightDest = dy1 - dy2 + 1;
+            heightDest = dy1 - dy2;
             yDest = dy2;
         }
 
@@ -419,23 +455,31 @@ public class BasicSurfaceGraphics extends BasicGraphics {
             return true;
         }
 
+        // Graphics.drawImage 8-arg coordinates are exclusive corner
+        // coordinates (width = x2 - x1), as used by ImageScalingHelper.
+        // The previous inclusive (+1) computation made the crop rect
+        // 1px too large on the right/bottom: CropImageFilter then
+        // reported an output width 1px wider than the source pixels
+        // actually delivered, so the area-averaging scaler believed
+        // srcWidth was e.g. 19 and painted only 18/19 of the dest
+        // width (menubar gradient stopping ~25px short of the edge).
         final int widthImage;
         final int heightImage;
         final int xImage;
         final int yImage;
         if (sx2 > sx1) {
-            widthImage = sx2 - sx1 + 1;
+            widthImage = sx2 - sx1;
             xImage = sx1;
         } else {
-            widthImage = sx1 - sx2 + 1;
+            widthImage = sx1 - sx2;
             xImage = sx2;
         }
 
         if (sy2 > sy1) {
-            heightImage = sy2 - sy1 + 1;
+            heightImage = sy2 - sy1;
             yImage = sy1;
         } else {
-            heightImage = sy1 - sy2 + 1;
+            heightImage = sy1 - sy2;
             yImage = sy2;
         }
 
@@ -444,18 +488,18 @@ public class BasicSurfaceGraphics extends BasicGraphics {
         final int xDest;
         final int yDest;
         if (dx2 > dx1) {
-            widthDest = dx2 - dx1 + 1;
+            widthDest = dx2 - dx1;
             xDest = dx1;
         } else {
-            widthDest = dx1 - dx2 + 1;
+            widthDest = dx1 - dx2;
             xDest = dx2;
         }
 
         if (dy2 > dy1) {
-            heightDest = dy2 - dy1 + 1;
+            heightDest = dy2 - dy1;
             yDest = dy1;
         } else {
-            heightDest = dy1 - dy2 + 1;
+            heightDest = dy1 - dy2;
             yDest = dy2;
         }
 
@@ -1163,6 +1207,43 @@ public class BasicSurfaceGraphics extends BasicGraphics {
         final WritableRaster dst_raster = dst_model.createCompatibleWritableRaster(w, h);
 
         if (dst_model instanceof DirectColorModel) {
+            if ((model instanceof DirectColorModel)
+                    && (raster.getDataBuffer() instanceof DataBufferInt)
+                    && (dst_raster.getDataBuffer() instanceof DataBufferInt)
+                    && (raster.getSampleModel() instanceof SinglePixelPackedSampleModel)
+                    && (dst_raster.getSampleModel() instanceof SinglePixelPackedSampleModel)) {
+                final DirectColorModel sm = (DirectColorModel) model;
+                final DirectColorModel dm = (DirectColorModel) dst_model;
+                if ((sm.getTransparency() == Transparency.OPAQUE)
+                        && (sm.getRedMask() == dm.getRedMask())
+                        && (sm.getGreenMask() == dm.getGreenMask())
+                        && (sm.getBlueMask() == dm.getBlueMask())) {
+                    // Fast path: identical RGB masks, packed int
+                    // data on both sides. Transfer packed pixels
+                    // directly (alpha becomes all-ones in the
+                    // destination, matching getPixel/setPixel
+                    // behaviour for an opaque source), instead of
+                    // per-pixel virtual setPixel calls.
+                    final int[] srcData = ((DataBufferInt) raster.getDataBuffer()).getData();
+                    final int[] dstData = ((DataBufferInt) dst_raster.getDataBuffer()).getData();
+                    final int rgbMask = dm.getRedMask() | dm.getGreenMask() | dm.getBlueMask();
+                    final int alphaBits = dm.getAlphaMask();
+                    final SinglePixelPackedSampleModel srcSM =
+                            (SinglePixelPackedSampleModel) raster.getSampleModel();
+                    final SinglePixelPackedSampleModel dstSM =
+                            (SinglePixelPackedSampleModel) dst_raster.getSampleModel();
+                    for (int y = 0; y < h; y++) {
+                        final int srcOff = srcSM
+                                .getOffset(raster.getMinX(), raster.getMinY() + y);
+                        final int dstOff = dstSM
+                                .getOffset(dst_raster.getMinX(), dst_raster.getMinY() + y);
+                        for (int x = 0; x < w; x++) {
+                            dstData[dstOff + x] = (srcData[srcOff + x] & rgbMask) | alphaBits;
+                        }
+                    }
+                    return dst_raster;
+                }
+            }
             if ((model instanceof DirectColorModel) || (model instanceof ComponentColorModel)) {
                 for (int y = 0; y < h; y++) {
                     for (int x = 0; x < w; x++) {

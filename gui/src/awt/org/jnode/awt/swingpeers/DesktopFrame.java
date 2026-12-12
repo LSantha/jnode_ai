@@ -36,6 +36,8 @@ import javax.swing.JComponent;
 import javax.swing.JDesktopPane;
 import javax.swing.JFrame;
 import javax.swing.JInternalFrame;
+import javax.swing.UIManager;
+import javax.swing.plaf.ColorUIResource;
 import org.apache.log4j.Logger;
 import org.jnode.awt.JNodeAwtContext;
 
@@ -45,7 +47,12 @@ import org.jnode.awt.JNodeAwtContext;
 public final class DesktopFrame extends JFrame implements JNodeAwtContext {
     private static final long serialVersionUID = 1L;
     private static final String DESKTOP_BACKGROUND = "desktop.background";
-    private static final Color DESKTOP_BACKGROUND_COLOR = JNodeOceanTheme.DESKTOP_BG;
+    // Fallback only, used when the active L&F provides no
+    // Desktop.background colour. Nimbus (the default L&F) paints
+    // the desktop itself, so this must never be the brown Metal
+    // theme colour: that flashed brown on startup before the
+    // Nimbus colours replaced it.
+    private static final Color DESKTOP_BACKGROUND_COLOR = new Color(0xD6D9DF);
     private final JDesktopPane desktop;
     private static final Logger log = Logger.getLogger(DesktopFrame.class);
     private BufferedImage backgroundImage;
@@ -97,8 +104,27 @@ public final class DesktopFrame extends JFrame implements JNodeAwtContext {
 
     private void setBgColor() {
         Preferences prefs = Preferences.userNodeForPackage(DesktopFrame.class);
-        int color = prefs.getInt(DESKTOP_BACKGROUND, DESKTOP_BACKGROUND_COLOR.getRGB());
-        desktop.setBackground(new Color(color));
+        final String saved = prefs.get(DESKTOP_BACKGROUND, null);
+        if (saved != null) {
+            try {
+                // An explicitly chosen colour persists across L&Fs.
+                desktop.setBackground(new Color(Integer.parseInt(saved)));
+                return;
+            } catch (NumberFormatException ignore) {
+            }
+        }
+        // Default from the active L&F (Nimbus by the time the
+        // desktop frame is created): a UIResource colour, so
+        // BasicDesktopPaneUI.installDefaults replaces it with the
+        // new L&F's Desktop.background on every L&F switch and no
+        // brown Metal colour ever flashes on Nimbus startup.
+        Color uiColor = null;
+        try {
+            uiColor = UIManager.getColor("Desktop.background");
+        } catch (Throwable ignore) {
+        }
+        desktop.setBackground(new ColorUIResource(
+                uiColor != null ? uiColor : DESKTOP_BACKGROUND_COLOR));
     }
 
     private void saveBgColor() {

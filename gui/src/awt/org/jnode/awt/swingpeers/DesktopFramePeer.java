@@ -47,13 +47,21 @@ import java.awt.image.ColorModel;
 import java.awt.image.ImageObserver;
 import java.awt.image.ImageProducer;
 import java.awt.image.VolatileImage;
+import java.awt.Window;
 import java.awt.peer.ContainerPeer;
 import java.awt.peer.FramePeer;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import javax.swing.JDesktopPane;
+import javax.swing.JInternalFrame;
 import org.apache.log4j.Logger;
 import org.jnode.awt.JNodeAwtContext;
 import org.jnode.awt.JNodeGenericPeer;
 import org.jnode.awt.JNodeGraphics2D;
 import org.jnode.awt.GraphicsFactory;
+import org.jnode.awt.util.SurfaceGraphics2D;
 import sun.awt.CausedFocusEvent;
 import sun.java2d.pipe.Region;
 
@@ -320,8 +328,71 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
      * @see java.awt.peer.ComponentPeer#getGraphics()
      */
     public Graphics getGraphics() {
-        return SystemProperties.getProperty("gnu.javax.swing.noGraphics2D") == null ?
+        final Graphics g = SystemProperties.getProperty("gnu.javax.swing.noGraphics2D") == null ?
             new JNodeGraphics2D(this) : GraphicsFactory.getInstance().createGraphics(this);
+        if (g instanceof SurfaceGraphics2D) {
+            // Direct repaints of desktop-frame components (taskbar
+            // button, clock, ...) must not paint over open popups
+            // above the taskbar; the desktop pass in
+            // processPaintEvent clears these regions and repaints
+            // the popups on top itself.
+            ((SurfaceGraphics2D) g).setPaintClip(
+                    toolkit.getDesktopFramePaintRegions());
+        }
+        return g;
+    }
+
+    /**
+     * Repaints visible popup (SwingWindow) frames back-to-front on
+     * top of the desktop pass. The pass clips popups to the desktop
+     * pane bounds, which erases the strip where a menu overlaps the
+     * taskbar top border (stacking taskbar < button < menu); after
+     * every desktop paint the strip would flicker between the
+     * pass result and the next menu repaint. Painting the popups
+     * here with their peer graphics (occlusion regions only, see
+     * SwingToolkit.getWindowPaintRegions) restores them in the
+     * same pass, in z-order so child popups stay on top.
+     */
+    private void repaintPopupsOnTop() {
+        final JNodeAwtContext ctx = toolkit.getAwtContext();
+        if (ctx == null) {
+            return;
+        }
+        final JDesktopPane desktop = ctx.getDesktop();
+        if (desktop == null) {
+            return;
+        }
+        final List<SwingWindow> popups = new ArrayList<SwingWindow>();
+        for (JInternalFrame frame : desktop.getAllFrames()) {
+            if ((frame instanceof SwingWindow) && frame.isVisible()
+                    && !frame.isIcon()) {
+                popups.add((SwingWindow) frame);
+            }
+        }
+        if (popups.isEmpty()) {
+            return;
+        }
+        Collections.sort(popups, new Comparator<SwingWindow>() {
+            public int compare(SwingWindow a, SwingWindow b) {
+                return desktop.getComponentZOrder(b)
+                        - desktop.getComponentZOrder(a);
+            }
+        });
+        for (SwingWindow popup : popups) {
+            final Window target = popup.target;
+            if (target == null) {
+                continue;
+            }
+            final Graphics pg = target.getGraphics();
+            if (pg == null) {
+                continue;
+            }
+            try {
+                popup.paint(pg);
+            } finally {
+                pg.dispose();
+            }
+        }
     }
 
     /**
@@ -358,6 +429,13 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
     private void processPaintEvent(PaintEvent event) {
         final Graphics g = getGraphics();
         if (g != null) {
+            if (g instanceof SurfaceGraphics2D) {
+                // The desktop pass paints everything itself
+                // (including the popups, clipped to the desktop
+                // pane); the popup-excluding regions installed by
+                // getGraphics are for direct component repaints.
+                ((SurfaceGraphics2D) g).setPaintClip(null);
+            }
             /* jnode: paint the Swing root (the content pane) rather than the
                JFrame wrapper. The AWT root paints itself and all of its
                lightweight children in one pass, which is what the old
@@ -371,6 +449,7 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
                 final Rectangle r = event.getUpdateRect();
                 g.setClip(r.x, r.y, r.width, r.height);
                 root.paint(g);
+                repaintPopupsOnTop();
             } else if (event.getID() == PaintEvent.PAINT) {
                 targetComponent.paint(g);
             } else {

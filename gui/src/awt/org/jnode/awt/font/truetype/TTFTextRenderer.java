@@ -28,6 +28,8 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.WritableRaster;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.jnode.awt.font.renderer.GlyphRenderer;
 import org.jnode.awt.font.renderer.RenderCache;
@@ -45,6 +47,27 @@ import org.jnode.driver.video.Surface;
  * @author epr
  */
 public class TTFTextRenderer extends AbstractTextRenderer {
+    // Rasterized glyph cache: the scaler re-rasterizes every glyph
+    // on every paint otherwise, which made even small text
+    // repaints (button labels, Tetris score) cost milliseconds.
+    private static final class GlyphRaster {
+        final int width;
+        final int height;
+        final int[] alpha;
+        final double minX;
+        final double minY;
+
+        GlyphRaster(int width, int height, int[] alpha, double minX, double minY) {
+            this.width = width;
+            this.height = height;
+            this.alpha = alpha;
+            this.minX = minX;
+            this.minY = minY;
+        }
+    }
+
+    private final Map<Integer, GlyphRaster> glyphCache =
+            new HashMap<Integer, GlyphRaster>();
     private static final org.apache.log4j.Logger dbg =
         org.apache.log4j.Logger.getLogger("TTFDBG");
 
@@ -123,10 +146,33 @@ public class TTFTextRenderer extends AbstractTextRenderer {
                 // unitsPerEm, so the raster must use the same basis,
                 // otherwise glyphs come out a few percent too large and
                 // their ink offset drifts from the metric position
-                final GlyphRenderer renderer = renderCache.getRenderer(g,
-                    headTable.unitsPerEm);
-                final Dimension d = renderer.createGlyphRaster(alphaRaster,
-                    fontSize);
+                GlyphRaster cached;
+                synchronized (glyphCache) {
+                    cached = glyphCache.get(index);
+                }
+                final Dimension d;
+                final double minX;
+                final double minY;
+                if (cached != null) {
+                    alphaRaster.setDataElements(0, 0, cached.width, cached.height,
+                            cached.alpha);
+                    d = new Dimension(cached.width, cached.height);
+                    minX = cached.minX;
+                    minY = cached.minY;
+                } else {
+                    final GlyphRenderer renderer = renderCache.getRenderer(g,
+                        headTable.unitsPerEm);
+                    d = renderer.createGlyphRaster(alphaRaster, fontSize);
+                    final Point2D minLoc = renderer.getMinLocation(fontSize);
+                    minX = minLoc.getX();
+                    minY = minLoc.getY();
+                    final int[] alphaCopy = (int[]) alphaRaster.getDataElements(0, 0,
+                            d.width, d.height, null);
+                    synchronized (glyphCache) {
+                        glyphCache.put(index, new GlyphRaster(d.width, d.height,
+                                alphaCopy, minX, minY));
+                    }
+                }
 
                 // place the raster by the glyph's own ink origin (from the
                 // outline, not the font's header bbox) so the placement
@@ -136,9 +182,8 @@ public class TTFTextRenderer extends AbstractTextRenderer {
                 // TTFFontMetrics.charWidth: the caret and selection use that
                 // rounded advance, so a fractional pen here would drift away
                 // from the caret (very visible on a monospace console)
-                final Point2D minLoc = renderer.getMinLocation(fontSize);
-                final int dstX = (int) (penX + minLoc.getX() + 0.5);
-                final int dstY = y - d.height + (int) (minLoc.getY() + 0.5);
+                final int dstX = (int) (penX + minX + 0.5);
+                final int dstY = y - d.height + (int) (minY + 0.5);
 
                 surface.drawAlphaRaster(alphaRaster, tx, 0, 0, dstX, dstY,
                     d.width, d.height, color);

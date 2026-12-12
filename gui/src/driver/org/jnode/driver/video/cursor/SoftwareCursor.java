@@ -25,6 +25,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.Raster;
 
 import org.jnode.awt.util.BitmapGraphics;
+import org.jnode.awt.util.BitmapGraphics32bpp;
 import org.jnode.driver.video.HardwareCursor;
 import org.jnode.driver.video.HardwareCursorAPI;
 import org.jnode.driver.video.HardwareCursorImage;
@@ -107,6 +108,29 @@ public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI 
         }
         try {
             return graphics.doGetPixels(r);
+        } finally {
+            if (intersects) {
+                showCursor();
+            }
+        }
+    }
+
+    public synchronized void doSetPixels(int[] pixels, Rectangle r) {
+        final boolean intersects = intersectsCursor(r.x, r.y, r.width, r.height);
+        if (intersects) {
+            hideCursor();
+        }
+        try {
+            if (graphics instanceof BitmapGraphics32bpp) {
+                ((BitmapGraphics32bpp) graphics).doSetPixels(pixels, r);
+            } else {
+                int k = 0;
+                for (int y = r.y; y < r.y + r.height; y++) {
+                    for (int x = r.x; x < r.x + r.width; x++) {
+                        graphics.drawPixels(x, y, 1, pixels[k++], Surface.PAINT_MODE);
+                    }
+                }
+            }
         } finally {
             if (intersects) {
                 showCursor();
@@ -338,7 +362,17 @@ public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI 
 
     private void hideCursor() {
         if (cursorDrawn && (cursorImage != null) && (screenBackup != null)) {
-            putPixels(screenBackup, null);
+            if ((graphics instanceof BitmapGraphics32bpp)
+                    && (cursorArea.x >= 0) && (cursorArea.y >= 0)
+                    && ((cursorArea.x + cursorArea.width) <= graphics.getWidth())
+                    && ((cursorArea.y + cursorArea.height) <= graphics.getHeight())) {
+                // Bulk restore of the saved screen area (the
+                // per-pixel putPixels path made constant cursor
+                // motion during paints stutter badly).
+                ((BitmapGraphics32bpp) graphics).doSetPixels(screenBackup, cursorArea);
+            } else {
+                putPixels(screenBackup, null);
+            }
             cursorDrawn = false;
         }
     }
@@ -373,6 +407,15 @@ public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI 
                 }
                 final int index = imageY * width + imageX;
                 final int cursorColor = pixels[index];
+                if ((background != null) && (cursorColor == 0)) {
+                    // Transparent cursor pixel: the saved background
+                    // is already on screen, writing it back is a
+                    // no-op -- skip instead of emitting a run.
+                    drawRun(runX, y, runCount, runColor);
+                    runX = -1;
+                    runCount = 0;
+                    continue;
+                }
                 final int color = background == null ? cursorColor :
                     (cursorColor == 0 ? background[index] : cursorColor);
                 if ((runCount > 0) && (x == runX + runCount) && (color == runColor)) {
