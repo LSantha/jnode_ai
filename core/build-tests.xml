@@ -49,7 +49,18 @@ help         Output these messages
 	     -D options to the JVM unquoted, so a multi-word value dies as an
 	     unrecognized option. Empty on 6/7/8; the jvmarg element below
 	     word-splits it. -->
-	<property name="jnode.vmcompat.jvmargs" value="${env.VMCOMPAT_JVMARGS}"/>
+	<!-- Default to empty when the variable is NOT exported (e.g. running
+	     `sh build.sh -f core/build-tests.xml all-junit` directly instead of
+	     through regress.sh): ant leaves an unset ${env.VMCOMPAT_JVMARGS}
+	     unexpanded, and the literal text then reaches the JVM as
+	     "Could not find or load main class ${env.VMCOMPAT_JVMARGS}".
+	     The condition wins when the variable is exported; the fallback
+	     property only applies when it was not set (ant properties are
+	     immutable once assigned). -->
+	<condition property="jnode.vmcompat.jvmargs" value="${env.VMCOMPAT_JVMARGS}">
+		<isset property="env.VMCOMPAT_JVMARGS"/>
+	</condition>
+	<property name="jnode.vmcompat.jvmargs" value=""/>
 	<target name="all-junit" depends="compile">
 		<delete dir="${basedir}/build/reports/junit"/>
 		<mkdir dir="${basedir}/build/reports/junit"/>
