@@ -38,6 +38,7 @@ import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JInternalFrame;
 import javax.swing.JRootPane;
+import javax.swing.RepaintManager;
 import javax.swing.RootPaneContainer;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -85,17 +86,89 @@ abstract class SwingBaseWindow<awtT extends Window, swingPeerT extends SwingBase
     public void reshape(int x, int y, int width, int height) {
         super.reshape(x, y, width, height);
         target.reshape(x, y, width, height);
+        // Lay out the target subtree at the new size: nothing
+        // revalidates the peer after a programmatic target resize
+        // (setSize registers no invalid component), and the
+        // desktop-manager revalidate on border drags can land before
+        // ancestor layouts settle, leaving descendant layouts (e.g.
+        // scrollpane scrollbar track/thumb bounds) one resize stale --
+        // visible as scrollbar gradient/thumb clipped at both ends.
+        // Guarded by validatingTarget against the beginValidate cycle.
+        // Coalesced onto the EDT: reshape fires per drag step, and a
+        // synchronous full-tree validate per step makes window drags
+        // stutter badly. The scheduled validate runs before any
+        // paint runnable queued after this reshape (FIFO), so the
+        // next paint still sees laid-out bounds; only code reading
+        // child bounds synchronously in the same EDT turn as the
+        // resize would see the previous layout.
+        if (!validatingTarget && !targetValidateScheduled) {
+            targetValidateScheduled = true;
+            SwingUtilities.invokeLater(new Runnable() {
+                public void run() {
+                    targetValidateScheduled = false;
+                    if (validatingTarget || !isVisible()) {
+                        return;
+                    }
+                    validatingTarget = true;
+                    try {
+                        // Component.reshape() invalidates the target
+                        // only AFTER the peer callback returns, so
+                        // invalidate first or validate() would see
+                        // valid==true and do nothing.
+                        target.invalidate();
+                        target.validate();
+                    } finally {
+                        validatingTarget = false;
+                    }
+                }
+            });
+        }
     }
 
     @Override
     public void paint(Graphics g) {
         super.paint(g);
         if (target instanceof RootPaneContainer && isVisible()) {
-            target.paint(g);
+            paintTargetDirect(g);
             //todo isolates related
             //swingPeer.postPaintEvent();
             //JRootPane rp = ((RootPaneContainer) target).getRootPane();
             //JNodeToolkit.postToTarget(new PaintEvent(rp, PaintEvent.UPDATE, rp.getBounds()), rp);
+        }
+    }
+
+    /**
+     * Paints the AWT target into the given graphics without letting
+     * the target's component tree open its own RepaintManager tile.
+     *
+     * The target is a separate component hierarchy, so the
+     * ANCESTOR_USING_BUFFER flag that paintToOffscreen sets on this
+     * peer component (and that paintChildren propagates to normal
+     * children) never reaches the target's root pane/content. With
+     * double buffering enabled there, painting the target during an
+     * outer tile paint opens a nested tile in the same shared
+     * volatile image at tile origin (0,0) and overwrites the outer
+     * tile's top-left region; the outer blit then reproduces that
+     * content at the damage origin -- visible as a ghost of the
+     * window content offset by the root-pane insets when dragging
+     * a peer frame. Disabling double buffering on the target tree's
+     * RepaintManager for the duration of this call makes the target
+     * paint directly into the outer graphics, like a normal child.
+     */
+    private void paintTargetDirect(Graphics g) {
+        final JRootPane rootPane = ((RootPaneContainer) target).getRootPane();
+        final RepaintManager rm = (rootPane != null)
+            ? RepaintManager.currentManager(rootPane) : null;
+        final boolean wasEnabled = (rm != null) && rm.isDoubleBufferingEnabled();
+        if (wasEnabled) {
+            rm.setDoubleBufferingEnabled(false);
+        }
+        try {
+            target.paint(g);
+        } finally {
+            if (wasEnabled) {
+                rm.setDoubleBufferingEnabled(true);
+            }
         }
     }
 
@@ -129,13 +202,35 @@ abstract class SwingBaseWindow<awtT extends Window, swingPeerT extends SwingBase
         target.setBounds(this.getBounds());
     }
 
+    // Reentrancy guard for validateTree -> target.validate(): during
+    // Window.show() (descendUnconditionallyWhenValidating), the
+    // target's Container.validate() calls peer.beginValidate(), which
+    // re-enters this peer's validatePeerOnly()/validateTree(); without
+    // the guard that cycles until stack overflow (kernel panic when
+    // opening a frame such as the desktop Console).
+    private boolean validatingTarget;
+    private boolean targetValidateScheduled;
+
     @Override
     protected void validateTree() {
         super.validateTree();
-        if (target instanceof JFrame)
-            ((JFrame) target).getRootPane().validate();
-        else if (target instanceof JDialog)
-            ((JDialog) target).getRootPane().validate();
+        if (validatingTarget) {
+            return;
+        }
+        // Validate the whole target window, not just its root pane:
+        // the root pane's bounds are assigned by the target's own
+        // BorderLayout during target validation. Validating only
+        // the root pane never resized it after the first show, so
+        // after maximize/restore the content kept the maximized
+        // size and painted over the restored frame's borders.
+        if (target instanceof JFrame || target instanceof JDialog) {
+            validatingTarget = true;
+            try {
+                ((Container) target).validate();
+            } finally {
+                validatingTarget = false;
+            }
+        }
     }
 
     /**

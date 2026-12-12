@@ -27,6 +27,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.awt.image.ColorModel;
 import java.awt.image.VolatileImage;
+import org.jnode.awt.image.JNodeVolatileImage;
 import org.jnode.driver.video.FrameBufferConfiguration;
 
 /**
@@ -57,15 +58,20 @@ public class JNodeGraphicsConfiguration extends GraphicsConfiguration {
      * @see java.awt.GraphicsConfiguration#createCompatibleImage(int, int)
      */
     public BufferedImage createCompatibleImage(int w, int h) {
-        return createCompatibleImage(w, h, config.getColorModel().getTransparency());
+        // Always opaque: the screen colour model reports TRANSLUCENT
+        // (alpha mask enabled), which made every 2-arg compatible
+        // image (RepaintManager offscreen buffers, Component.
+        // createImage) a TYPE_INT_ARGB whose blits take the slow
+        // per-pixel blend path instead of the fast opaque raster
+        // copy. Callers that need alpha use the 3-arg form.
+        return createCompatibleImage(w, h, java.awt.Transparency.OPAQUE);
     }
 
     /**
      * @see java.awt.GraphicsConfiguration#createCompatibleVolatileImage(int, int)
      */
     public VolatileImage createCompatibleVolatileImage(int w, int h) {
-        // TODO Auto-generated method stub
-        return null;
+        return createCompatibleVolatileImage(w, h, getColorModel().getTransparency());
     }
 
     /**
@@ -128,7 +134,6 @@ public class JNodeGraphicsConfiguration extends GraphicsConfiguration {
 
     @Override
     public VolatileImage createCompatibleVolatileImage(int width, int height, int transparency) {
-        // TODO Auto-generated method stub
-        return null;
+        return new JNodeVolatileImage(width, height, transparency);
     }
 }

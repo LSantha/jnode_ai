@@ -64,8 +64,12 @@ public class JNodeBufferedImageGraphics extends AbstractSurfaceGraphics {
      * @see java.awt.Graphics2D#getDeviceConfiguration()
      */
     public GraphicsConfiguration getDeviceConfiguration() {
-        // TODO Auto-generated method stub
-        return null;
+        try {
+            return java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+                .getDefaultScreenDevice().getDefaultConfiguration();
+        } catch (RuntimeException ex) {
+            return null;
+        }
     }
 
     /**
