@@ -62,10 +62,8 @@
       
       <export name="org.ietf.jgss.*"/>
 
-      <export name="com.sun.java.swing.Painter"/>
       <export name="com.sun.java.swing.plaf.windows.DesktopProperty"/>
       <export name="com.sun.java.swing.plaf.motif.*"/>
-      <export name="com.sun.java.swing.plaf.nimbus.*"/>
       <export name="com.sun.java.swing.plaf.*"/>
       <export name="com.sun.java.swing.plaf.motif.icons.*"/>
       <export name="com.sun.swing.internal.plaf.basic.resources.*"/>
