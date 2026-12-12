@@ -37,7 +37,7 @@ import static org.junit.Assert.fail;
  * These tests run on the host JDK without a JNode boot: they cover the
  * pure-Java IR primitives (constant folding ALU, live-range overlap,
  * SSA rename stacks, variable identity, branch-condition taxonomy) that
- * every later L2 phase builds on. See {@code local/docs/L2_COMPILER_DEEP_DIVE.md}
+ * every later L2 phase builds on. See {@code tests/l2oracle/docs/L2_COMPILER_DEEP_DIVE.md}
  * sections 10B (measurement protocol), 20B and 23 (tiers T0-T4).
  * <p/>
  * Naming: one {@code @Test} per anchor fix is named

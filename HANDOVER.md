@@ -11,7 +11,7 @@ measured; nothing is aspirational. Where something is unproven it says so.
 | `tests/l2oracle/OPEN-BUGS.md` | The **authoritative queue**. Every open item, with mechanism, guard state and evidence. |
 | `tests/l2oracle/CENSUS-FAILURES.md` | Copy-pasteable narrow repro for each of the 3 live census failures. |
 | `AGENTS.md` (root) | Build targets, boot testing, code style. |
-| `local/docs/L2-DEEP-REVIEW-REPORT.md` | The original code-read review (gitignored; if missing, the register cites its section numbers) |
+| `tests/l2oracle/docs/L2-DEEP-REVIEW-REPORT.md` | The original code-read review (gitignored; if missing, the register cites its section numbers) |
 
 **If you only read three things:** §2 (current state), **§11.6** (two process lessons that
 cost the most time here, one of which silently deleted a fix), and §5.7 (the defect that
@@ -447,7 +447,7 @@ rm -rf all/build/x86/cdrom-lite/ox && touch core/src/core/org/jnode/vm/x86/compi
   core/src/core/org/jnode/vm/compiler/ir/*.java core/src/core/org/jnode/vm/compiler/ir/quad/*.java \
   core/src/core/org/jnode/vm/classmgr/VmType.java
 ANT_OPTS=-Djnode.dump.methodmap=true JAVA_TOOL_OPTIONS=-Djnode.dump.methodmap=true \
-  sh build.sh -verbose -Djnode.compiler=L2 "-Dmy-conf.dir=$PWD/local/l2oracle/conf-x86" cd-x86-lite
+  sh build.sh -verbose -Djnode.compiler=L2 "-Dmy-conf.dir=$PWD/tests/l2oracle/conf-x86" cd-x86-lite
 ```
 
 - **Trap 1:** `sh build.sh -Dfoo=bar` sets an **Ant** property, not a JVM system property
@@ -465,14 +465,14 @@ ANT_OPTS=-Djnode.dump.methodmap=true JAVA_TOOL_OPTIONS=-Djnode.dump.methodmap=tr
   reverted). The correct home for this map is **emission time in `ObjectEmitter`** — the
   builder's `bootimage.debug` already carries 614,916 **resolved** `$offset` markers, just
   without method names beside them. That is the concrete next piece of work.
-- Also useful: `local/kdb_eip.sh <kdb-log> <class> <method>` is the existing per-method
+- Also useful: `tests/l2oracle/tools/kdb_eip.sh <kdb-log> <class> <method>` is the existing per-method
   attribution tool (GH #652) — it regenerates boot-image-identical L2 codegen via
   `BinDump <cls> <mth> <out> resolve` and matches the fault bytes. `BulkMatch.java` is the
   bulk form, with the *previous* crash's patterns baked in.
 - Ruled out by measurement: sweeping the crash signature through the real L2 pipeline for
   **6,753 `org.jnode.vm.*` + 8,103 `java.lang.*`/`java.util.*` methods produced zero
   matches**, which independently confirms "not a compiled method".
-  (`local/l2boot-tools/EipMatch.java` is that sweep, adapted from `BulkMatch`; gitignored.)
+  (`tests/l2oracle/tools/EipMatch.java` is that sweep, adapted from `BulkMatch`; gitignored.)
 
 > **F1 CLOSED 2026-10-02 in `OPEN-BUGS.md`.** The defect that actually held the boot
 > was the §5.7 first-block loop header, which is fixed and guarded; since then the
@@ -606,9 +606,10 @@ says correctness beyond completion is verified elsewhere. Unresolved; measure it
   (`regress.sh … host`) links to a scratch ISO precisely so it cannot clobber the live
   one; the runner also re-verifies the artifact before *every* boot. Both were added
   after the same mistake corrupted a mauve run twice.
-- `local/mk-ox-iso.sh` is **gitignored** (per-machine). The *enforcement* is committed
-  in `tests/l2oracle/regress.sh`; if you change the builder, keep the committed checks
-  in step.
+- `tests/l2oracle/mk-ox-iso.sh` is **tracked** (moved out of the gitignored
+  `local/` on 2026-12-12; `local/mk-ox-iso.sh` remains as a symlink). The
+  *enforcement* is committed in `tests/l2oracle/regress.sh`; if you change the
+  builder, keep the committed checks in step.
 - **Stale guests squatting on `/tmp/jnode.serial2` produce a live leg that hangs
   forever while still reporting "guest up"** (cost ~50 min on 2026-09-28). The mux
   connects to `/tmp/jnode.serial2`, and VirtualBox's `changeuartmode2 server` silently
@@ -661,7 +662,7 @@ says correctness beyond completion is verified elsewhere. Unresolved; measure it
   mangled FQCN or a silent `FAILED=0`.
 - The census derives a class's FQCN from its path under the scanned directory, so a
   narrow repro must stage the class at its exact package path, and must pass the extra
-  roots (`local/classlib`, `/tmp/jars/mauve`, `/tmp/opencode/cl`) or the method is
+  roots (`$CLASSLIB`, `/tmp/jars/mauve`, `$WORK/cl`) or the method is
   skipped instead of compiled.
 - **`OPEN-BUGS.md` must not drift from the commits.** It read "MEASURED LATENT" for A8
   *after* A8's fix had landed, and still reads OPEN for C1 (fixed in L2-169). A queue that
@@ -712,7 +713,7 @@ sh tests/l2oracle/regress.sh --label <label> boot --boots 3
 # the bootimage method map (needs ANT_OPTS/JAVA_TOOL_OPTIONS *and* -verbose) — see §5.6
 
 # per-method crash attribution against a KDB log (GH #652)
-sh local/kdb_eip.sh <kdb-log> <class> <method> [sigfilter]
+sh tests/l2oracle/tools/kdb_eip.sh <kdb-log> <class> <method> [sigfilter]
 
 # one testlet in isolation (fresh boot per mode)
 bash tests/l2oracle/one-testlet.sh <testlet-fqcn> <noforce|force>
@@ -721,8 +722,8 @@ bash tests/l2oracle/one-testlet.sh <testlet-fqcn> <noforce|force>
 sh tests/l2oracle/census-wide.sh
 
 # IR / native dumps for one method
-sh -c '/home/levente/ext/prg/java/bin/java -Djnode.root=$PWD \
-  -cp core/build/testclasses:core/build/classes:local/classlib \
+sh -c '$HJ -Djnode.root=$PWD \
+  -cp core/build/testclasses:core/build/classes:$CLASSLIB \
   org.jnode.vm.compiler.ir.L2Dump <fqcn> <method> [extraURLs] --ir|--pre|--ranges'
 
 # --- runtime-JIT=L2 (see §11). The L2/L1A config that BOOTS is the default. ---
@@ -731,7 +732,7 @@ sh build.sh -Djnode.compiler=L2 -Djnode.jit.compiler=L1A cd-x86-lite
 # AOT=L2 / JIT=L2   -> plugin startup, then the D1/D2/D3 exception family (§11.2)
 #   add the all-plugins GRUB entry to get "boots far" (needed for §11.2's shape):
 sh build.sh -Djnode.compiler=L2 -Djnode.jit.compiler=L2 \
-  "-Dmy-conf.dir=$PWD/local/l2oracle/conf-x86" cd-x86-lite
+  "-Dmy-conf.dir=$PWD/tests/l2oracle/conf-x86" cd-x86-lite
 # NB: no "Runtime JIT compiler X86-L1A" line in the build output means AOT == JIT.
 # Measured 2026-09-29 with the L2-195 policy in place (build log "Compiler union"):
 #   L2/L2 -> union "X86-Stub X86-L2", no fallback. Stops 3s into plugin startup:
@@ -849,7 +850,7 @@ sh build.sh -Djnode.compiler=L2 -Djnode.jit.compiler=L1A cd-x86-lite
 sh build.sh -Djnode.compiler=L2 -Djnode.jit.compiler=L2 cd-x86-lite
 # ...plus the all-plugins GRUB entry, which is what "boots far" actually needs:
 sh build.sh -Djnode.compiler=L2 -Djnode.jit.compiler=L2 \
-    "-Dmy-conf.dir=$PWD/local/l2oracle/conf-x86" cd-x86-lite
+    "-Dmy-conf.dir=$PWD/tests/l2oracle/conf-x86" cd-x86-lite
 ```
 
 `all/build-x86.xml:106-107` — `jnode.compiler` defaults to `default` and
@@ -903,8 +904,8 @@ Host-reproducible sibling: `throw (RuntimeException) null;` gives
 compilation.** `IRGenerator.visit_invokestatic:1370` loads the target class *at compile
 time*, so merely **compiling** `UnixFileSystem.getBooleanAttributes0` triggers a load of
 `java.io.VMIOUtils` → `ClassNotFoundException`. That class **is** in
-`all/lib/classlib.jar` (md5-identical to `local/classlib`, verified) — it is simply not
-in the guest **bootimage**. Verified: the jar holds 21,600 classes, `local/classlib`
+`all/lib/classlib.jar` (md5-identical to `$CLASSLIB`, verified) — it is simply not
+in the guest **bootimage**. Verified: the jar holds 21,600 classes, `$CLASSLIB`
 25,901, and all 21,600 common files are byte-identical.
 
 **D3 — the architectural one, and the reason any gap is fatal.** AOT tolerates a compile
@@ -923,7 +924,7 @@ Chunked classlib census: **67,838 methods, FAILED=0**. Core census: `FAILED=0`. 
 clean, both useless here:
 
 - **The host census loader sees a superset of the guest's classes.** `L2Census` loads
-  from `local/classlib` on the app classpath, so any L2 failure that depends on class
+  from `$CLASSLIB` on the app classpath, so any L2 failure that depends on class
   *availability* is invisible **by construction**.
 - **The trigger class is generated at runtime.** `$Proxy0` is a
   `java.lang.reflect.Proxy` subclass created during boot — no on-disk class file, so no

@@ -107,7 +107,7 @@ import static org.junit.Assert.fail;
  * Replicates the {@code IRTest} manual driver (stage by stage, mirroring
  * {@code X86Level2Compiler.doCompile}) inside JUnit, compiling real methods
  * from {@code PrimitiveTest} to x86 <em>text</em> on the host JDK -- no JNode
- * boot required. See {@code local/docs/L2_COMPILER_DEEP_DIVE.md} 10B.1
+ * boot required. See {@code tests/l2oracle/docs/L2_COMPILER_DEEP_DIVE.md} 10B.1
  * (measurement protocol) and sections 22-23 (ANCHOR-L2-040...044).
  * <p/>
  * NOTE: the corpus spells the ternary methods {@code terniary*} (with an
@@ -1016,7 +1016,7 @@ public class L2PipelineTest {
      * Red proof (measured): revert the ANCHOR-L2-252c sr2 pick to the
      * unconditional EBX -- the emitter then produced
      * `mov dword[eax+4+ebx*4],ebx` (index and value both EBX; captured in
-     * /tmp/opencode/daj-off.txt before the fix) and this test fails on
+     * $WORK/daj-off.txt before the fix) and this test fails on
      * the same equality.
      */
     @Test

@@ -179,15 +179,32 @@ in local `jnode.properties` (gitignored). Then: edit → `sh build.sh hotswap`
 (~2 min) → rerun probes. No-op redefines are safe; schema changes are not
 covered. New compiler code runs L1A-compiled (same logic).
 
-## local/ inventory (gitignored, per-machine)
+## Tracked methodology artifacts (moved out of local/ on 2026-12-12)
+
+Everything the L2 methodology needs is now tracked under `tests/l2oracle/`,
+so a fresh checkout can run it. The old `local/` paths survive only as
+symlinks for untracked per-machine tooling.
 
 | Path | Purpose |
 |------|---------|
-| `local/mk-ox-iso.sh` | oracle ISO builder: stub gate, touch hygiene, `cd-x86-lite`, stage `ox/`, mkisofs re-master, `javap` verify. Re-run after any backend or probe change. Knobs (ANCHOR-L2-234): `OX_COMPILER_FLAGS` (bootimage compilers; refuses to run at the live ISO path), `OX_ISO_OUT` (output ISO + `.artifact` stamp), `OX_CONF_DIR` (GRUB menu dir; default conf-x86-tests, `aotoracle` passes conf-x86). |
-| `local/l2oracle/conf-x86/` | grub menu copy, `default 1` (all plugins). Use with `sh build.sh -Dmy-conf.dir=<abs path>/local/l2oracle/conf-x86 <target>` for hands-off boots. |
-| `local/l2oracle/conf-x86-tests/` | identical except `menu-cdrom.lst` `default 4`: the tests entry (`tests.jgz` = full + 15 test plugins). Live oracle/mauve legs boot it; its serial log is NOT exception-free -- see OPEN-BUGS F7 (NNF on every L1A boot, NPE/IAE modes on L2). `bootl2`/`aotoracle` boot conf-x86 instead. |
-| `local/l2oracle/oracle-disk.vdi` | persistent JFAT oracle disk (see above). |
-| `local/classlib/` | unpacked classlib for test bootstrapping (populated at env setup). |
+| `tests/l2oracle/ANCHORS.md` | **Anchor registry**: every `ANCHOR-L2-XXX` tag in the L2 sources, its summary, source location, guard and commit. Regenerate after adding/renaming an anchor with `python3 tests/l2oracle/gen_anchors.py` (never hand-edit the table). The anchor's full rationale stays in the code comment and in `git log --grep=ANCHOR-L2-XXX -i`. |
+| `tests/l2oracle/gen_anchors.py` | The registry generator; run it before committing anchor changes. |
+| `tests/l2oracle/docs/PROGRESS.md` | The running validation log (host gates, guest oracle/mauve results, environment gotchas). Append new evidence here. |
+| `tests/l2oracle/docs/L2_COMPILER_DEEP_DIVE.md` | Long-form compiler walkthrough (measurement protocol 10B.1 referenced from `L2PipelineTest`/`L2HostTest`). |
+| `tests/l2oracle/docs/README.md` | Index of the long-form docs and the path placeholders they use (`$ROOT`, `$HJ`, `$CLASSLIB`, `$WORK`, `$JNODE_VM`). Read this before quoting command lines from these documents. |
+| `tests/l2oracle/docs/L2-DEEP-REVIEW.md`, `tests/l2oracle/docs/L2-DEEP-REVIEW-REPORT.md` | The deep reviews that `OPEN-BUGS.md` deduplicates (H1-H7, M1-M5, P6-P19). |
+| `tests/l2oracle/env.sh.example` | Template for the gitignored `tests/l2oracle/env.sh`: per-machine JDK/VM/instance overrides. Tracked scripts default to the JDK on `PATH`; copy the example to `env.sh` for workstation-specific values. |
+| `tests/l2oracle/tools/` | Boot-crash attribution (`kdb_eip.sh` + `BinDump`/`EipMatch`) and the other host-side L2 dump/debug helpers. Sources tracked, classes built on demand by `tools/build.sh` into the gitignored `tools/classes/`. See `tools/README.md` for when to use these versus `L2Dump`. |
+| `tests/l2oracle/docs/RESUME.md` | Archived 2026-09 session-resume note; kept only because the deep-review report cites it as forensic evidence. Not a living document. |
+| `tests/l2oracle/mk-ox-iso.sh` | oracle ISO builder: stub gate, touch hygiene, `cd-x86-lite`, stage `ox/`, mkisofs re-master, `javap` verify. Re-run after any backend or probe change. Knobs (ANCHOR-L2-234): `OX_COMPILER_FLAGS` (bootimage compilers; refuses to run at the live ISO path), `OX_ISO_OUT` (output ISO + `.artifact` stamp), `OX_CONF_DIR` (GRUB menu dir; default conf-x86-tests, `aotoracle` passes conf-x86). |
+| `tests/l2oracle/conf-x86/` | grub menu copy, `default 1` (all plugins). Use with `sh build.sh -Dmy-conf.dir=<abs path>/tests/l2oracle/conf-x86 <target>` for hands-off boots. |
+| `tests/l2oracle/conf-x86-tests/` | identical except `menu-cdrom.lst` `default 4`: the tests entry (`tests.jgz` = full + 15 test plugins). Live oracle/mauve legs boot it; its serial log is NOT exception-free -- see OPEN-BUGS F7 (NNF on every L1A boot, NPE/IAE modes on L2). `bootl2`/`aotoracle` boot conf-x86 instead. |
+
+Still gitignored and per-machine (do NOT move these): `local/classlib/`
+(unpacked pinned classlib for test bootstrapping; the harness falls back to
+`all/lib/classlib.jar` on fresh checkouts), `local/l2oracle/oracle-disk.vdi`
+(persistent JFAT oracle disk), and the rest of `local/` (scratch notes,
+machine-specific scripts).
 
 ## Manual loop (CD-staged sources — preferred)
 
@@ -196,7 +213,7 @@ Big `--write` pushes reliably OOM the guest heap (~440 echo lines =
 Stage sources onto the ISO instead:
 
 ```bash
-sh local/mk-ox-iso.sh   # build + stage ox/ + re-master + backend verify
+sh tests/l2oracle/mk-ox-iso.sh   # build + stage ox/ + re-master + backend verify
 # boot full plugins (GRUB entry 1: pause-trick + screenshot + scancodes)
 S=~/.config/opencode/skills/jnode-serial/scripts
 python3 $S/serial_cmd.py --timeout 900 "mkdir /jnode/tmp/ox" \
@@ -299,7 +316,7 @@ stubs (`org.jnode.vm.VmAddress`, `org.jnode.vm.classmgr.VmType` — opaque
 signature types in `Address.java`):
 
 ```bash
-HJ=/home/levente/ext/prg/java/bin/javac; HR=/home/levente/ext/prg/java/bin/java
+HJ=$JAVAC; HR=$HJ
 mkdir -p /tmp/mghost/src/org/jnode/vm/classmgr /tmp/mghost/classes
 printf 'package org.jnode.vm;\npublic class VmAddress {\n}\n' > /tmp/mghost/src/org/jnode/vm/VmAddress.java
 printf 'package org.jnode.vm.classmgr;\npublic class VmType {\n}\n' > /tmp/mghost/src/org/jnode/vm/classmgr/VmType.java

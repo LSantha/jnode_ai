@@ -57,7 +57,7 @@ staging needed. `all/conf/tests-plugin-list.xml` includes `gnu.mauve` +
 (verified host-side: **4268** `gnu/testlet` classes incl. `StringTest`,
 `decode`, `TestHarness`, `Testlet`). `full.jgz`/`default.jgz` contain no
 mauve. GRUB entry `JNode tests (all plugins + tests)` = index 4 exists in
-the ISO menu (active via the `local/l2oracle/conf-x86` overlay used by
+the ISO menu (active via the `tests/l2oracle/conf-x86` overlay used by
 `mk-ox-iso.sh`; still commented out in tracked
 `all/conf/x86/menu-cdrom.lst` — upstreaming it is a separate decision).
 
@@ -84,8 +84,8 @@ What the plugin path eliminates: per-testlet `cp --parents` staging,
 extent checks for testlet content. Subset `.txt` files stay as pure name
 lists.
 
-DONE 2026-09-26: hands-off tests boots. `local/l2oracle/conf-x86-tests/`
-is the local conf-x86 copy with `default 4`; `local/mk-ox-iso.sh` builds
+DONE 2026-09-26: hands-off tests boots. `tests/l2oracle/conf-x86-tests/`
+is the local conf-x86 copy with `default 4`; `tests/l2oracle/mk-ox-iso.sh` builds
 with it, so every oracle ISO now boots the tests entry without a
 remaster or keypresses. The per-testlet staging block (sibling hunts,
 Proxy rename, `cp --parents` loop) is deleted from the script: `ox/mauve/`
@@ -171,11 +171,11 @@ Hard-won constraints (paid for live):
 
 ## 5. Diagnostic-only tools (never gates)
 
-`local/l2boot-tools/`: `BinDump <cls> <mth> <out> resolve [sig]`
+`tests/l2oracle/tools/`: `BinDump <cls> <mth> <out> resolve [sig]`
 (**always pass `resolve`** — unresolved host compiles lack class-init
 checks and never match image code), `L1aDump`, `XTableDump`, `TIBDump`,
 `BulkDump/BulkMatch`, `Rep`, `SeqDump`, `CensusDump`, `Probe`,
-`local/kdb_eip.sh`, `diag.patch`, qemu/gdb scripts. Methodmap:
+`tests/l2oracle/tools/kdb_eip.sh`, `diag.patch`, qemu/gdb scripts. Methodmap:
 `-Djnode.dump.methodmap=true` → `[methodmap]` EIP→method map for KDB logs.
 
 ## 6. Landing gates (every L2 change)
@@ -187,7 +187,7 @@ live. Land only after:
 2. §2 unit + census gates green (FAILED-list identity reviewed).
 3. Guest oracle `force|79` + mauve v1–v4 `rc=0`, plugin path (§3a,
    tests GRUB entry) preferred; CD-staging fallback only on default/full
-   entries. Cold-booted, content-verified ISO built via `local/mk-ox-iso.sh`.
+   entries. Cold-booted, content-verified ISO built via `tests/l2oracle/mk-ox-iso.sh`.
 4. No new stderr/diagnostic prints in production code; no `local/`
    dependence in tracked files.
 

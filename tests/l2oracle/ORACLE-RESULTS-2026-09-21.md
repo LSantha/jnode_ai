@@ -1,6 +1,6 @@
 # L2 execution oracle — differential results (2026-09-21, branch L2-Nex-N2.5-Pro @ 7bb7fdf62)
 
-ISO: `local/mk-ox-iso.sh` (GRUB `default 1` = all plugins, `timeout 5`,
+ISO: `tests/l2oracle/mk-ox-iso.sh` (GRUB `default 1` = all plugins, `timeout 5`,
 hands-off). Guest: VirtualBox JNode VM, serial via
 `.opencode/skills/jnode-serial/scripts/serial_cmd.py`.
 Host ref: `/tmp/l2oracle-ref/out-host.txt` (OracleDriver noforce on host JDK).
@@ -97,7 +97,7 @@ Corpus extension beyond v1-v4 (88 testlets): 1,766 `gnu.testlet.java.*`
 Testlet classes exist in `/tmp/jars/mauve`; 65 compiler-relevant ones
 (scalar/collection/text/reflect, no GUI/net/io) selected, verified via
 `javap` to implement `gnu.testlet.Testlet` with no same-package sibling
-CONSTANT_Class refs. Staged on the CD via `local/mk-ox-iso.sh` (added
+CONSTANT_Class refs. Staged on the CD via `tests/l2oracle/mk-ox-iso.sh` (added
 `mauve-subset-v5.txt` + v5 chunk lists g1-g5). Guest reads classes from
 `/devices/sg0/ox/mauve`; list files go to RAMFS `/jnode/tmp/mauve/`
 (JFAT corrupts list writes — verified).
@@ -134,7 +134,7 @@ as unsigned 0-255). Not yet root-caused.
 
 ### Infrastructure fixes this batch
 
-- `local/mk-ox-iso.sh`: the driver was compiled straight into `$STAGE/ox/mauve`
+- `tests/l2oracle/mk-ox-iso.sh`: the driver was compiled straight into `$STAGE/ox/mauve`
   then `cp`'d onto itself — a "same file" error that aborts the script under
   `set -e`, so **the CD shipped with no `gnu/` tree at all** (verified via
   `isoinfo`: 0 mauve entries). Now compiles to `/tmp/mauve-build` and copies.

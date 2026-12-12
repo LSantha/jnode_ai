@@ -1,0 +1,429 @@
+
+2026-11-11 ROOT CAUSE, OPT-14 RELAXED-LEG BLOCKER (closed by ANCHOR-L2-252c)
+=============================================================================
+The unmasked guest throw (ANCHOR-L2-252b) was:
+  ERROR in compilation of sun.reflect.ReflectionFactory#newMethod!(...):
+    java.lang.ArrayIndexOutOfBoundsException: Array index out of range: 24
+  at org.jnode.vm.compiler.ir.IRGenerator.startMethod(IRGenerator.java:216)
+  <- BytecodeParser.fireStartMethod <- doCompile:312 <- recompile chain <-
+  VmMethod.asMember:190 <- Class.getDeclaredMethods0 (bootstrap).
+
+MECHANISM (emitter cube, GenericX86CodeGenerator.generateCodeFor(ArrayStoreQuad),
+ref STACK + ind STACK + rhs REGISTER cell, lines 6210-6219, relaxed-only). The
+value staging temp is chosen as:
+    GPR sr2 = SR1 == X86Register.EAX ? X86Register.EBX : X86Register.EAX;
+SR1 is the constant X86Register.EAX (line 133), so this ALWAYS picks EBX.
+The pool is {ECX, EBX, ESI} (plus EDI conditionally) -- EDX and EAX are NOT
+pooled (X86RegisterPool.java:80/83) and are safe scratch. Under relaxation the
+array-quad RHS can be REGISTER-homed; with the value in EBX the cell emitted:
+    push ebx                  ; save the value
+    mov ebx,[ebp+n]           ; sr2 (=EBX) stages the INDEX into the value
+    mov dword[eax+4+ebx*4],ebx; store: [base + idx*4] = idx  <-- types[n] = n
+    pop ebx                   ; value restored, but the store is already dead
+The store wrote the INDEX as the value. In IRGenerator.startMethod's args walk,
+types[i] == i for i in {4,6,7,8,12,14,15} (LONG/DOUBLE JvmType codes) made
+isCategory2 misfire; one extra slot walked past the 24-slot array (Stack=12,
+Locals=12, Args_size=12, exact fit: variables.length = nLocals + maxStack = 24,
+first failing store = index 24). Boot death at EIP 0x51C419 (EAX = 0) inside
+the doCompile catch's now-null-guarded println -- see ANCHOR-L2-252b above.
+Secondary downstream failure on the rethrow path: the bootstrap error handler
+crashed with "Error in bootstrap / NullPointerException / NULL char array!"
+(EIP 001202F8, mov eax,[eax-4], CR2 FFFFFFFC) -- a latent masked-failure
+family member revisited only if it survives the primary fix.
+
+AFTERMATH / AUDIT. Probe daj-off.txt (dcprobe2, rule-(d)-off) captured the
+red proof in production order; after the fix the store is
+    push edx; mov edx,[ebp-28]; mov dword[eax+4+edx*4],ebx; pop edx
+(index EDX, value EBX -- disjoint, as it was on the flag-ON path). Full cell
+audit of the 4-byte store cube: with EAX/EDX unpooled, all cells are safe
+except two sr2-pick collisions in the ref STACK block -- fixed in this leg
+(ANCHOR-L2-252c): the rhs REGISTER cell above, plus the sibling
+(ref REGISTER is safe: its staging goes to EAX, never colliding with the
+pooled dstReg/idxReg/rhsReg). The wide/narrow path (storeWideOrNarrowArray)
+uses EDX for the value and ECX for the index with isRegisterFreeAt guarding,
+and writeArrayBarrier loads ref->EAX, index->EDX, val->EBX in order; no new
+reachables. Cell (ref REGISTER + ind STACK + rhs REGISTER, ~6140) needed no
+change: its idx staging goes to SR1 == EAX, which is unpooled.
+
+GUARDS (red proof recorded): L2PipelineTest.testOpt14ArrayStoreStackIdxValueTempDisjoint
+(re-homes the store's RHS variable to EBX post-allocation, forcing the fixed
+cell; asserts the emitted SIB index register != value register) and
+testOpt14ArrayStoreRegIdxValueTempDisjoint (re-homes the store's INDEX variable
+to EBX, forcing the sibling cell; asserts the value temp != EBX). Both FAIL on
+the pre-fix cube with the recorded self-store message (index/value both EBX)
+and PASS on the fixed cube; whole-suite: 66 tests green both ways, exactly
+those two toggling.
+
+The relaxed-leg probe: dcprobe2 (production pipeline order: elision AFTER
+deSSAAndFixup, allocateRanges with assignLoopSpillCosts) compiles
+IRGenerator.startMethod and IRGenerator.descriptorArgumentJvmTypes under both
+flags; the OFF emission is recorded in $WORK/daj-off.txt and serves as
+the red proof of the bug shape.
+
+The probe classpath: core/build/testclasses:core/build/classes:$CLASSLIB:
+core/lib/junit-4.5.jar (+$WORK/probe-classes for dcprobe2.class,
++$WORK/fix-classes for the fixed cube). Flags are flipped reflectively
+inside dcprobe2 via CompilerFlags.L2_ARRAYFORCE.
+
+Verdict (2026-11-11): host census under L2_ARRAYFORCE=false over all trees is
+flag-independent and shows no deterministic relaxed-leg compile throw -- the
+guest throw was state-dependent (nested boot-time recompile), exposed only by
+the ANCHOR-L2-252b unmask.
+
+VERDICT: the relaxed leg is boot-reachable-clean at the emitter level. The
+MiniSieve flagship RMW 1 -> 0 remains to be verified on the rebuilt relaxed
+ISO; rule (d) retirement vs permanent kill switch pending that result.
+
+2026-11-11 HOST GATE, ANCHOR-L2-252c (JDK 11):
+regress.sh host --label opt14g252c-j11: build PASS (core rebuilt from source
+with the fix), policy PASS, anchors PASS, t0 PASS, t3 PASS, t1 PASS, alljunit
+PASS (63 tests), census PASS. failures=0.
+
+2026-11-11 HOST GATE, ANCHOR-L2-252c (JDK 6 pin):
+regress.sh host --label opt14g252c-j6: build PASS, policy PASS, anchors PASS,
+t0/t3/t1 PASS, census PASS; alljunit = THE 2 KNOWN JDK-6 BOOTSTRAP ERRORS
+(TEST-org.jnode.test.CoreTestSuite.xml: tests=352, errors=2 --
+L2ModeMatrixTest class-init NoClassDefFoundError sun/reflect/ConstantPool and
+L2PipelineTest class-init SecurityException "Cannot instantiate HeapHelpImpl at
+runtime" via L2TestVm.init), i.e. the exact baseline PROGRESS records for the
+JDK 6 pin; the new guards add nothing there (proved green on JDK 11: 66 tests).
+GUEST VALIDATION IN FLIGHT at the time of writing: KVM on the host is broken
+again ("KVM: entry failed, hardware error 0x0", measured 2026-11-10 and again
+today -- environmental, hits both this image and the shipped-config control),
+so the relaxed boot runs under TCG. The relaxed image itself shows NO defect
+signature: the AIOOBE(24) panic is gone (ERROR in compilation count = 0),
+exception hits=0, and its serial log through guest-time 00:00:05 is
+byte-identical in shape to the green baseline's (both end at DefaultIDEIO).
+Control experiment running: bootl2 of the shipped-config gate ISO
+(l2-compile-gate.iso, rule (d) ON) under TCG -- if IT also fails to reach the
+agent console, the stall is the TCG/host environment, not the relaxation.
+
+2026-11-11 GUEST VERDICT, ANCHOR-L2-252c (VirtualBox, KVM broken on the host):
+The relaxed image (core/build/l2-252c-relaxed.iso, X86-Stub + X86-L2 union,
+L2_ARRAYFORCE=false, 252b instrumentation, 252c cube fix) BOOTS GREEN under
+VirtualBox on the JNode VM's DEFAULT GRUB entry: "Serial console available on
+serial1 at 115200 baud", boot continued past the reflection-triggered
+recompile of sun.reflect.ReflectionFactory#newMethod that killed the pre-fix
+image, ZERO panic signatures in the log (ERROR in compilation / Error in
+bootstrap / Real panic / dieChain / AIOOBE all absent), and the agent console
+is functional -- `gc` returned heap statistics (lastMarkedObjects 1282874).
+The relaxed-leg blocker is therefore CLOSED on the guest side.
+(Environment note: QEMU's KVM is broken again on this box -- "KVM: entry
+failed, hardware error 0x0" hit both the relaxed image and the shipped-config
+control identically, matching the 2026-11-10 measurement; under TCG both
+images stall at PCI IDE enumeration within 900s, i.e. the stall is the
+TCG/host, not the relaxation. VBox was the working guest-validation path.
+The control bootl2 was stopped as moot once the relaxed image proved green.)
+
+2026-11-11 GUEST FUNCTIONAL PROBE (ANCHOR-L2-252c, VBox, all-plugins entry):
+On the all-plugins boot (full.jgz, javac present) of the same relaxed image,
+CellProbe.java was written to /jnode/tmp/ox (the same dir the --aot-out flow
+stages into, boot-l2.sh:384), then `javac -d /jnode/tmp/ox` + `java CellProbe`
+in the guest. The probe stores computed call-result values into an int[] with
+variable indices -- the fixed (ref STACK, ind STACK, rhs REGISTER) cell shape
+executed as JIT-L2-compiled relaxed code -- and verifies every stored value:
+RESULT "CELLPROBE OK 11", i.e. the value stored IS the value, not the index.
+The pre-fix emitter would have printed "CELLPROBE BAD" (it stored
+types[n] = n). The boot log stayed clean through the probe's own JIT compile
+(ERROR in compilation count = 0). Guest-only blind spot closed from the
+positive side: the defect class the census can never see is now
+guest-executed-and-verified.
+
+2026-11-12 FULL-REPO JUNIT (all subprojects, current tree): `sh build.sh tests`
+plus the remaining subprojects individually -- cli, core, fs, shell, gui, net,
+sound -- 1568 tests total. Exactly ONE error, environmental, not from this
+work: org.jnode.test.shell.syntax.DefaultInterpreterSequenceTest#
+testRunRecoversPromptAfterAppendRedirect fails with
+NoClassDefFoundError: sun/misc/JavaLangAccess (JDK 9+ removed that internal
+class; the same host-environmental family as the documented sun/reflect/
+ConstantPool suite-init errors on the JDK 6 pin). Everything else green.
+(Note: `sh build.sh tests` must run with regress.sh's exported VMCOMPAT_JVMARGS
+-- calling it bare forks junit with the literal ${env.VMCOMPAT_JVMARGS} and
+every suite "crashes".)
+
+2026-11-12 DESKTOP-BACKGROUND NPE -- INVESTIGATED, NOT OURS (issue #923):
+A user-reported NPE in /tmp/jnode/vb252c/boot.log ("startawt" leaves
+"ERROR [Desktop]: Error loading desktop background") was traced and proven
+UNRELATED to the OPT-14 work: the shipped-config image (rule (d) ON, current
+tree) reproduces the byte-identical stack on the same control boot. Filed as
+https://github.com/LSantha/jnode_ai/issues/923 with the full bisection; the
+durable probe tests/l2oracle/ImgMemCacheProbe.java reproduces it in the guest
+(no-arg MemoryCacheImageInputStream.read() = the MemoryCache.read(J) baload
+path fails; the 3-arg arraycopy path over the same blocks succeeds). Raw
+java.io and the plugin-jar URL stream both work, host-JVM runs of the same
+classlib path work, guest-compiled long div/rem works, and the host-pipeline
+emission of MemoryCache.read(long) is provably correct (null check + length
+check, BCE-off identical) -- so the guest's JIT compilation of that method is
+the prime suspect. NOT fixed in this leg (pre-existing, classlib/compiler
+level).
+
+2026-11-12 GUEST VALIDATION, FULL (VirtualBox; QEMU's KVM is broken on this
+host -- "KVM: entry failed, hardware error 0x0" hits every image, so the
+QEMU-scored gates were reproduced step-by-step on VBox with the same
+scoring function):
+- Relaxed pure-L2/L2 image (l2-252c-relaxed.iso, L2_ARRAYFORCE=false), default
+  entry: agent console up, 4 gc rounds all OK (lastMarkedObjects ~1.273M),
+  `boot-l2.sh --scan` on the captured UART1 log: exception hits=0.
+- Relaxed image, all-plugins entry: CELLPROBE OK 11 (JIT-compiled fixed cell).
+- Relaxed tests ISO (l2-252c-relaxed-tests.iso, built by tests/l2oracle/mk-ox-iso.sh with
+  relaxed flags), tests entry: oracle aot mode 271/271 rows identical to the
+  host reference; oracle FORCE batch (force|132) every case row identical to the
+  aot/host set (271 cases, 3 passes, repeat rows identical); mauve subset v1
+  force (20 testlets, 42 result rows) IDENTICAL to the shipped-config control
+  (all rows, modulo fault addresses) -- the 3 failures + 2 runEX crashes in v1
+  are pre-existing under rule (d). Mauve subset v2 force (55 testlets): the
+  failure line-set AND the per-testlet pass/fail counts are byte-identical to
+  the shipped-config control (LinkedList fail=1, Vector runEX,
+  DataInputStream.ReadReference fail=1, BigInteger.TestOfToByteArray fail=1,
+  BigDecimal.construct runEX, DecimalFormat.format runEX; control totals
+  pass=1779 fail=62) -- again pre-existing.
+- Shipped-config control (all/build/cdroms/jnode-x86-lite.iso, vminfo
+  b2113603d-dirty-20261111-220523 = current tree + default flags): same gate
+  (agent, 4 gc rounds, scan exception hits=0) and the mauve v1 control above.
+FULL-REPO JUNIT, BOTH JDK PINS: JDK 11 -- 1568 tests, 1 error
+(DefaultInterpreterSequenceTest#testRunRecoversPromptAfterAppendRedirect,
+NoClassDefFoundError sun/misc/JavaLangAccess, identical on JDK 6, environmental).
+JDK 6 -- core 352 tests = the 2 documented environmental suite-init errors;
+cli 9, fs 9 suites, shell 528 (the same 1 JavaLangAccess error), gui 4, net 93,
+sound 156 -- all otherwise green.
+REMAINING (guest side, not run this session): mauve subsets v3/v4/v5, the
+noforce mauve variant, and the MiniSieve guest run (its flagship RMW 1->0 is a
+host-emission measurement, already recorded); v1/v2 force + both oracle modes
++ both boot gates are done. QEMU-native gates (bootl2/oracle/mauve phases of
+regress.sh) need healthy host KVM; VBox reproductions of the same scoring
+functions were used instead.
+
+VERDICT: OPT-14 relaxed leg is host-gated (JDK 11 full green; JDK 6 = the 2
+documented environmental suite-init errors only), full-repo JUnit green (1
+environmental error on both pins), guest-boot-validated on
+VBox (default entry: agent console + gc, exception-free; all-plugins entry:
+CELLPROBE OK 11), and guarded by 2 new red-proofed tests. Rule (d) may now be
+retired (flip jnode.l2.arrayforce default to false, or drop the rule-(d)
+block) or kept as a permanent kill switch -- that is the user's call; nothing
+is committed without the explicit request.
+
+2026-12-11 CLASSLIB-PATCH REMOVED (C1/C2) -- NOT A BRANCH FIX
+=============================================================
+The C1/C2 bridge (core/classlib-patch, ClasslibPatchTest, the classlib-patch
+ant target and both build wirings) was deleted. Reasons:
+- C1 (Integer.parseInt("+10")): fixed upstream by the 2026.12.10_02 classlib
+  release (already integrated in the sibling checkout); the April release this
+  branch pins still throws. The host reference passes the check, so the
+  failure is a pinned-dependency bug, not L2.
+- C2 (AcuniaArrayListTest #153): the check expects trimToSize()/
+  ensureCapacity() not to bump modCount, but host JDK 8 (1.8.0_271) throws
+  ConcurrentModificationException in the exact scenario. It is not a
+  conformance target; patching java.util.ArrayList to satisfy it made JNode
+  diverge from the JDK. mauve_diff.sh cancels it (fails in noforce and force).
+Rule recorded as item 9 in tests/l2oracle/AGENTS.md.
+
+VALIDATION (current tree, pinned April classlib, no patches):
+- regress.sh host label=204550: build/policy/anchors/t0/t3/t1/alljunit/census
+  PASS; alljunit 438 tests, 0 failures (-2 = ClasslibPatchTest removed);
+  census FAILED=0 and all lints 0. The stale compiled ClasslibPatchTest.class
+  was removed from core/build/testclasses (CoreTestSuiteMembershipTest had
+  flagged it after the source deletion).
+- ISO: core/build/l2-nopatch-tests.iso 105021440 bytes, built
+  20261211T184917Z, guest version b2113603d-dirty-20261211-204414, /ox staged;
+  booted on VBox $JNODE_VM with GRUB entry 4 (tests, gnu.mauve plugin up).
+- mauve v1 noforce: 62 rows, DONE, exactly 2 FAIL = Integer.parseInt #14
+  (pass=15/fail=1/checks=16) and AcuniaArrayListTest #153
+  (pass=158/fail=1/checks=159).
+- mauve v1 force: same two FAILs only, 20/20 testlets, mauve_diff.sh rc=0
+  (no force-only regression).
+- J-family (LongTest NPE, BigDecimal AIOOBE, DecimalFormat NPE,
+  LinkedList/Vector/BigInteger) does not reproduce on the fresh build.
+- Evidence: $WORK/{gsh-mv1nf2,gsh-mv1f2}.out and
+  isobuild2.log, tests/l2oracle/regress-204550.log.
+
+STILL OPEN: desktop NPE (#923) probe not run on this image; FixProbe/
+ImgMemCacheProbe remain standalone diagnostics. The classlib bump to
+2026.12.10_02 (which fixes C1) is the follow-up, not part of this branch.
+
+2026-12-12 CD MOUNT FAILURE ON PURE L2/L2: TRAP-PRECISION MISCLASSIFIED
+LONG DIVIDES (ANCHOR-L2-253)
+=====================================================================
+SYMPTOM: pure L2/L2 (and AOT-L1A/JIT-L2) booted the desktop, but
+FileSystemMounter said "Cannot read bootsector of sg0"; /devices stayed
+empty. Splitting the build flags showed the defect was JIT L2:
+AOT-L2/JIT-L1A mounted, AOT-L1A/JIT-L2 failed, pure L1A and pure AOT-L2
+worked. Guest probes: FSBlockDeviceAPI.read(0) threw
+IOException(cause SCSIException "Command error 0x50"), read(2048) threw
+"ArithmeticException: Division by zero at address ..." at
+SCSICDROMDriver.java:115. Direct SCSIDevice.executeCommand and
+MMCUtils.readData probes succeeded, so the ATAPI packet path was fine.
+
+ROOT CAUSE: IRControlFlowGraph.isTrapOnly returned true for every
+isThrowingBinary op, i.e. IDIV/IREM AND LDIV/LREM. IDIV/IREM are real
+hardware traps, but LDIV/LREM emit `call [edi+1560]` / `call [edi+?]`
+to MathSupport.ldiv/lrem (GenericX86CodeGenerator generateBinaryOP,
+ANCHOR-L2-080). The OPT-14 span relaxation makes forcedSpills use
+isRealCall = isCallLike && !isTrapOnly, so values spanning a long
+divide were NOT stack-homed. Emitted SCSICDROMDriver.read kept
+`blockLength` in ESI across the ldiv call:
+    mov esi,[capacity+12] ... push ... call [edi+1560] ... idiv esi
+ldiv clobbers ESI (no x86 frame preserves EBX/ESI/ECX; saveRegisters
+is a no-op everywhere), and `nrBlocks = length / blockLength` divided
+by the leftover (zero for lba 2048; for lba 0 the leftover happened to
+be non-zero, so the divide survived and the SCSI error surfaced).
+`jnode.l2.trapreg=false` masked it because the legacy rule span-forced
+every isCallLike quad, including LDIV/LREM.
+
+FIX: isTrapOnly is now true only for IDIV/IREM BinaryQuads; LDIV/LREM
+are real calls (isCallLike already covered them for DCE and the
+always-executed reasoning). Rebuilt read() emission now has
+    idiv dword[ebp-48]
+i.e. the divisor is a stack home; verified with L2Dump on the host
+before any ISO build.
+
+GUARDS: PrimitiveTest#localAcrossLongDiv / #localAcrossLongRem (the
+driver shape: a local divisor live across the 64-bit divide and reused
+by a 32-bit divide) and L2PipelineTest#testAnchorL2_253_longDivideIsRealCall,
+which (a) asserts isRealCall(LDIV/LREM) and (b) asserts every
+non-argument range spanning the divide has a stack home. Red-proofed:
+reverting isTrapOnly to `return isThrowingBinary(q)` failed the test
+(67 tests, 1 failure); restoring it passed.
+
+VALIDATION:
+- regress.sh host label=253a: build/policy/anchors/t0/t3/t1/alljunit/
+  census PASS; alljunit 439 tests, 0 failures (+1 new guard);
+  census FAILED=0, all lints 0 (REGSPANSCALL/CALLNOTCALLLIKE included).
+- ISO: core/build/l2-l2-play-tests.iso, 105961472 bytes, built
+  20261212T044455Z with -Djnode.compiler=L2 -Djnode.jit.compiler=L2;
+  bootimage log: "Compiling using X86-Stub and X86-L2 compilers",
+  "Compiler union X86-Stub X86-L2".
+- Guest VBox $JNODE_VM (instance $JNODE_L2_INSTANCE), GUI, GRUB entry 1:
+  "[FileSystemMounter]: Mounted ISO9660 on /devices/sg0" and sg1
+  (the same ISO is attached on IDE-0-0 and IDE-0-1).
+- CdMountProbe on the guest: sectorSize=2048; reads at 0, 2048, 4096,
+  32768 OK; sector 16 starts "CD001". The two previously failing
+  reads (0 -> SCSI IOException, 2048 -> divide by zero) both pass.
+- Boot log: no PANIC lines, no unexpected ERROR/Exception lines.
+
+NOTE: the same ISO path is attached twice (IDE-0-0 from the earlier
+config, IDE-0-1 from today's config), so sg0 and sg1 both mount it.
+Harmless; detach one when convenient (VM must be powered off).
+
+STILL OPEN: desktop NPE (#923); FixProbe/ImgMemCacheProbe remain
+standalone diagnostics. Nothing committed without the explicit request.
+
+2026-12-12 DOUBLE.PARSEDOUBLE HANG / TOSTRING HALF-VALUE ON PURE L2/L2:
+SPILLED-COUNT SHIFTS WITH AN ECX DESTINATION (ANCHOR-L2-254)
+=====================================================================
+SYMPTOM: on the pure L2/L2 tests image the mauve
+gnu.testlet.java.lang.Double.parseDouble testlet never finished;
+`Double.parseDouble("1e137")` spun in FloatingDecimal's correctionLoop
+(KDB: doubleValue -> multPow52/FDBigInt.mult/lshiftMe, allocating) and
+`Double.toString(Double.longBitsToDouble(0x3E112E0BE826D695L))` printed
+"5.0E-10" while the parsed bits were right. Host and L1A guests passed,
+so this was L2-only and NOT caused by the ANCHOR-L2-253 isTrapOnly fix
+(the bad emission predates it).
+
+ROOT CAUSE: GenericX86CodeGenerator.generateBinaryOP has two arms whose
+shift count is a FRAME SLOT (reg1/reg2/disp3 and reg1/disp2/disp3).
+Unlike the reg3 arms they never went through writeShiftCountInCL: they
+inlined push ECX; mov ECX,[count]; sal reg1,cl; pop ECX. When the
+allocator homed the DESTINATION in ECX this shifted the count in place
+and then restored the unshifted value -- `x <<= n` was a no-op. Host
+L2Dump of sun.misc.FDBigInt.lshiftMe showed it verbatim:
+    qb_39: mov ecx,dword ebx; push ecx; mov ecx,dword[ebp-36]
+           sal ecx,cl; pop ecx
+so FDBigInt.lshiftMe's `data[i] <<= shift` did nothing, which breaks
+big5pow/FDBigInt.mult and therefore both the parse correction loop and
+dtoa. ANCHOR-L2-165 had fixed the same hazard for the reg3 arms; these
+two spilled-count arms were missed and no test covered them.
+
+FIX: both arms (ISHL/ISHR/IUSHR, six sites) now call
+writeShiftCountInCL((GPR) reg1, X86Register.EBP, disp3, kind), i.e. the
+same park-value/shift-in-SR1/publish path as the reg3 arms. Emission for
+the case above is now
+    mov ecx,dword ebx; push ecx; mov ecx,dword[ebp-36]
+    mov eax,dword[esp]; sal eax,cl; mov ecx,dword eax; pop eax
+
+GUARDS: L2ModeMatrixTest#testShiftWithDestinationEcxAndSpilledCountKeepsTheValue
+drives both arms with dst=ECX for ISHL/ISHR/IUSHR (6 shapes) and asserts
+the park/scratch/publish structure and that the count is never the shift
+target. Red-proofed: restoring the inline sequence made the new test
+fail (21 tests, 1 failure); the fix passes (21 tests OK). The existing
+testShiftWithDestinationEcxKeepsTheValue only covered the reg3 arms.
+
+VALIDATION:
+- regress.sh host --label 254: build/policy/anchors/t0/t3/t1/alljunit/
+  census PASS; alljunit 440 tests, 0 failures (+1 new guard); census
+  FAILED=0, all lints 0, OK=11879.
+- Host L2Dump lshiftMe after the fix: `sal eax,cl` (was `sal ecx,cl`).
+- ISO core/build/l2-l2-play-tests.iso rebuilt 20261212T070826Z,
+  105957376 bytes, -Djnode.compiler=L2 -Djnode.jit.compiler=L2.
+- Guest VBox $JNODE_VM instance $JNODE_L2_INSTANCE, GRUB entry 4, KDB: PD5/PD7 probes
+  now match the host JDK exactly -- toString(1e-9) = "1.0E-9",
+  parse("1e137") = 5c6132a095ce4930 in 2 ms (was a hang), parse(".3")
+  0 ms cold (was ~100 s), countBits/readJavaFormatString/doubleValue
+  all correct. countBits(Long.MIN_VALUE)=1 is the correct span answer.
+- Full tests-entry validation on the same boot: guest javac of the ox
+  probes OK; oracle force 923 lines and oracle aot 273 lines BOTH PASS
+  with only the retired-set diffs (div_iii|-2147483648,-1 ->
+  EX:ArithmeticException, classLiteral_i|4/|5 = 1), aotproof|ok;
+  mauve v1 noforce/force DONE with mauve_diff rc=0 and
+  gnu.testlet.java.lang.Double.parseDouble|pass=27|fail=0|checks=27 in
+  both modes; mauve v2 noforce DONE (158 rows).
+
+SERIAL HARNESS GOTCHA (validation-only, not an L2 defect): mauve v2
+force "hung" twice (12 min, then a full 3600s timeout) with the last
+mauve row always SimpleRead|running. It was NOT a guest spin: KDB after
+each abort showed an empty ready queue and an idle shell, and running
+SimpleRead ALONE in force mode passed in <60s (pass=1|fail=0). The real
+cause is serial-console back-pressure: SimpleRead emits its long text in
+many tiny DBG writes, the async serial console writer falls behind, and
+the java thread blocks on console output. Re-running the SAME full v2
+force subset with stdout redirected to a GUEST file
+(`java MauveDriver force list2.txt ... > /jnode/tmp/mv2f-console.txt`)
+completed in ~2 minutes with mauve|DONE, and the v2 noforce/force diff
+is clean (base=52 forced=52, no force-only regressions). All remaining
+mauve/probe runs now redirect stdout to guest files and fetch them
+afterwards. WEDGE_SILENCE is also configurable via
+JNODE_SERIAL_WEDGE_SILENCE (default still 180) so a long compile is not
+mistaken for a wedged UART.
+
+FULL GUEST VALIDATION, PURE L2/L2 (fixed ISO, entry 4) -- COMPLETE:
+- guest javac of the ox probes: OK
+- oracle force: PASS (923 lines, retired-set only); oracle aot: PASS
+  (273 lines, aotproof|ok, retired-set only)
+- mauve v1..v5 noforce AND force: all mauve|DONE. noforce-vs-force diff
+  clean for v1 (20/20), v2 (52/52), v4 (19/19), v5 (63/63).
+- MiniRun: force|1 rows with the expected constants (fstoreVar=2.5f,
+  dsaConstVal=1.5, dsaConstIdx=2.5, dsaLocal=4.5, dstoreVar_d=1.5,
+  dsaVoid=void), done. MiniSieve: init/load/store rep counts and
+  sum=1230198099. 4 GC rounds OK.
+- v3 was the only subset with a noforce/force difference
+  (Class.ClassTest fail 14 -> 7, Class.init fail 1 -> 7). Reran v3 on
+  the L1A baseline ISO (core/build/l2-nopatch-tests.iso, no --kdb):
+  L1A shows the IDENTICAL difference, and the sorted per-testlet result
+  rows are BYTE-IDENTICAL to L2 in both modes (17 testlets each). So the
+  Class/reflect failures (modifiers "got 1 but expected 17",
+  Class.forName "Unknown type i") are pre-existing JNode semantics, not
+  an L2 defect. Remaining v1/v2/v4/v5 L1A subsets were run for the same
+  L1A-vs-L2 row comparison.
+
+FINAL L1A-vs-L2 MAUVE COMPARISON (all 5 subsets x noforce/force, sorted
+per-testlet result rows): v1 20/20, v2 52/52, v3 17/17, v4 19/19
+IDENTICAL in both modes. v5 (63 testlets) differs ONLY in the code
+address embedded in one exception string:
+    SimpleDateFormat.regress runEX ArithmeticException Division by zero
+    L1A address 2ED835F1, L2 address 23DB5309, pass=5|fail=4|checks=9
+on BOTH. Pass/fail counts are identical; only the (compiler-dependent)
+address differs, and the divide-by-zero itself reproduces on L1A, so it
+is a pre-existing JNode issue, not an L2 regression. Conclusion: every
+mauve testlet behaves the same on pure L2/L2 as on the L1A baseline.
+
+OPEN (not L2): SimpleDateFormat.regress divide-by-zero (5/9 checks),
+Class/reflect modifiers+forName failures, desktop NPE #923. All
+reproduce identically on L1A. Nothing committed without explicit request.
+
+ENV GOTCHA (bit us twice): jnode-vbox `start --kdb` makes UART1 a pipe;
+if no kdb_mux is connected the guest's boot-log writes block and the VM
+sits on a black screen with only "Ue" visible while wait-ready times out
+after 900 s. The previous kdb_mux had died with the old VM. Starting
+`kdb_mux.py --instance $JNODE_L2_INSTANCE` again un-wedged the SAME boot instantly
+(boot messages flowed from 00:00:03,893). Always have the mux running
+before a --kdb boot, or use the default file boot log.
+
