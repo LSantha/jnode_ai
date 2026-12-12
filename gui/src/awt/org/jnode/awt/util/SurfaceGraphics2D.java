@@ -28,7 +28,10 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GradientPaint;
 import java.awt.GraphicsConfiguration;
+import java.awt.LinearGradientPaint;
+import java.awt.MultipleGradientPaint;
 import java.awt.Image;
 import java.awt.Paint;
 import java.awt.PaintContext;
@@ -39,23 +42,33 @@ import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.Stroke;
 import java.awt.Toolkit;
+import java.awt.Transparency;
 import java.awt.font.FontRenderContext;
 import java.awt.font.GlyphVector;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Arc2D;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.GeneralPath;
+import java.awt.geom.NoninvertibleTransformException;
+import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.BufferedImageOp;
 import java.awt.image.ColorModel;
+import java.awt.image.DataBuffer;
+import java.awt.image.DataBufferInt;
+import java.awt.image.DirectColorModel;
 import java.awt.image.ImageObserver;
+import java.awt.image.PixelGrabber;
 import java.awt.image.Raster;
 import java.awt.image.RenderedImage;
+import java.awt.image.SinglePixelPackedSampleModel;
 import java.awt.image.WritableRaster;
+import org.jnode.awt.image.BufferedImageSurface;
 import java.awt.image.renderable.RenderableImage;
 import java.text.AttributedCharacterIterator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.jnode.awt.JNodeToolkit;
@@ -192,11 +205,21 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
      * @see #setComposite
      */
     public void draw(Shape s) {
-        //todo G2D clip & transfom
-        //org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.draw() not implemented\n");
-        Point p = simpleGraphics.origin;
-        AffineTransform t = AffineTransform.getTranslateInstance(p.x, p.y);
-        surface.draw(s, simpleGraphics.getClip(), t, getColor(), mode);
+        if (transform.isIdentity()
+                && (paint == null || (paint instanceof Color && ((Color) paint).getAlpha() == 255))
+                && isCompositeOpaque()) {
+            //todo G2D clip & transfom
+            //org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.draw() not implemented\n");
+            Point p = simpleGraphics.origin;
+            AffineTransform t = AffineTransform.getTranslateInstance(p.x, p.y);
+            surface.draw(s, simpleGraphics.getClip(), t, getColor(), mode);
+        } else {
+            // Rotated/scaled transform, non-opaque paint or blending
+            // composite: the direct surface draw above would ignore
+            // the transform (thumb borders under the vertical Synth
+            // orientation rotation were displaced). Rasterize instead.
+            rasterizeAndBlend(getStroke().createStrokedShape(s));
+        }
     }
 
     /**
@@ -294,14 +317,435 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
      * @see #setClip
      */
     public boolean drawImage(Image img, AffineTransform xform, ImageObserver obs) {
-        //todo implement it
-        org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.drawImage() - 00 not implemented\n");
+        if (img == null) {
+            return true;
+        }
+        if (img instanceof RenderedImage) {
+            return drawRenderedImageImpl((RenderedImage) img, xform);
+        }
+        // Generic Image: grab its pixels into a BufferedImage and draw that.
+        final PixelGrabber grabber = new PixelGrabber(img, 0, 0, -1, -1, true);
+        try {
+            if (grabber.grabPixels()) {
+                final BufferedImage tmp = new BufferedImage(grabber.getWidth(), grabber.getHeight(),
+                        BufferedImage.TYPE_INT_ARGB);
+                tmp.setRGB(0, 0, grabber.getWidth(), grabber.getHeight(),
+                        (int[]) grabber.getPixels(), 0, grabber.getWidth());
+                return drawRenderedImageImpl(tmp, xform);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
         return false;
     }
 
     /**
+     * Draw a rendered image with bilinear sampling through the given
+     * transform (image space to user space), blended over the
+     * destination with the current composite and clipped to the
+     * current clip. Used for transformed blits such as the Nimbus
+     * painter cache (ImageScalingHelper).
+     */
+    private boolean drawRenderedImageImpl(RenderedImage ri, AffineTransform xform) {
+        if (ri == null) {
+            return true;
+        }
+        final AffineTransform userToDevice = new AffineTransform();
+        userToDevice.translate(simpleGraphics.origin.x, simpleGraphics.origin.y);
+        userToDevice.concatenate(transform);
+        final AffineTransform dev = new AffineTransform(userToDevice);
+        if (xform != null) {
+            dev.concatenate(xform);
+        }
+        final AffineTransform inv;
+        try {
+            inv = dev.createInverse();
+        } catch (NoninvertibleTransformException ex) {
+            return true;
+        }
+        final double[] m = new double[6];
+        inv.getMatrix(m);
+        Rectangle bounds = dev.createTransformedShape(
+            new Rectangle(ri.getMinX(), ri.getMinY(), ri.getWidth(), ri.getHeight())).getBounds();
+        // The clip is expressed in user space, so it must be taken to
+        // device space by the user-to-device transform only. Using dev
+        // here would apply the image-to-user xform a second time
+        // (double-counting the destination origin): on hover damage
+        // repaints the blit then drew the stale volatile buffer copy
+        // at twice the damage origin, leaving ghost buttons on the
+        // desktop (measured: button at x=68 ghosted at x=137).
+        final Rectangle deviceClip = getDeviceClipBounds(userToDevice);
+        if (deviceClip != null) {
+            bounds = bounds.intersection(deviceClip);
+        }
+        if (bounds.isEmpty()) {
+            return true;
+        }
+        final ColorModel scm = ri.getColorModel();
+        final Raster src = ri.getData();
+        final boolean premultiplied = scm.isAlphaPremultiplied();
+        final float compAlpha;
+        final boolean srcRule;
+        if (composite instanceof AlphaComposite) {
+            final AlphaComposite ac = (AlphaComposite) composite;
+            compAlpha = ac.getAlpha();
+            srcRule = (ac.getRule() == AlphaComposite.SRC);
+        } else {
+            compAlpha = 1.0f;
+            srcRule = false;
+        }
+        final int srcMinX = ri.getMinX();
+        final int srcMinY = ri.getMinY();
+        final int srcW = ri.getWidth();
+        final int srcH = ri.getHeight();
+        final BulkAccess bulk = bulkAccess(src, scm);
+        // Respect the window paint regions (the visible part of
+        // this peer window on the desktop, clipped to the desktop
+        // work area): RepaintManager tile blits for windows
+        // extending below the work area previously painted over
+        // the taskbar, while direct desktop passes clipped.
+        final boolean hasPaint = simpleGraphics.hasPaintClip();
+        final List<Rectangle> effectiveBounds = simpleGraphics.clipToPaint(bounds);
+        for (Rectangle paintBounds : effectiveBounds) {
+        if (bulk != null) {
+            drawRenderedImageBulk(ri, paintBounds, m, premultiplied, compAlpha, srcRule, bulk, deviceClip);
+            continue;
+        }
+        // Pure integer translations (the common tile blit) must copy
+        // pixels exactly: centre-based bilinear sampling mixes each
+        // dest pixel 50/50 with its neighbour, which shows as a 1px
+        // blended line at damage-rect edges where the neighbour
+        // pixel outside the painted tile differs (stale volatile).
+        final boolean exactInteger = (m[0] == 1.0) && (m[3] == 1.0)
+                && (m[1] == 0.0) && (m[2] == 0.0)
+                && (m[4] == Math.rint(m[4])) && (m[5] == Math.rint(m[5]));
+        Object de = null;
+        try {
+            for (int py = paintBounds.y; py < paintBounds.y + paintBounds.height; py++) {
+                for (int px = paintBounds.x; px < paintBounds.x + paintBounds.width; px++) {
+                    if ((deviceClip != null) && !deviceClip.contains(px, py)) {
+                        continue;
+                    }
+                    if (hasPaint && !simpleGraphics.paintClipContains(px, py)) {
+                        continue;
+                    }
+                    final double sx = exactInteger
+                            ? (m[0] * px + m[2] * py + m[4])
+                            : (m[0] * (px + 0.5) + m[2] * (py + 0.5) + m[4]);
+                    final double sy = exactInteger
+                            ? (m[1] * px + m[3] * py + m[5])
+                            : (m[1] * (px + 0.5) + m[3] * (py + 0.5) + m[5]);
+                    final int ix = (int) Math.floor(sx);
+                    final int iy = (int) Math.floor(sy);
+                    final double fx = sx - ix;
+                    final double fy = sy - iy;
+                    // Bilinear sample in premultiplied space, clamping to source edges.
+                    float pa = 0.0f, pr = 0.0f, pg = 0.0f, pb = 0.0f;
+                    for (int ny = 0; ny <= 1; ny++) {
+                        final int cy = Math.max(srcMinY, Math.min(srcMinY + srcH - 1, iy + ny));
+                        final float wy = (ny == 0) ? (1.0f - (float) fy) : (float) fy;
+                        if (wy == 0.0f) {
+                            continue;
+                        }
+                        for (int nx = 0; nx <= 1; nx++) {
+                            final float wx = (nx == 0) ? (1.0f - (float) fx) : (float) fx;
+                            if (wx == 0.0f) {
+                                continue;
+                            }
+                            final int cx = Math.max(srcMinX, Math.min(srcMinX + srcW - 1, ix + nx));
+                            de = src.getDataElements(cx, cy, de);
+                            final int argb = scm.getRGB(de);
+                            final float a = (argb >>> 24) & 0xff;
+                            final float w = wx * wy;
+                            pa += a * w;
+                            if (premultiplied) {
+                                pr += ((argb >> 16) & 0xff) * w;
+                                pg += ((argb >> 8) & 0xff) * w;
+                                pb += (argb & 0xff) * w;
+                            } else {
+                                final float af = a / 255.0f;
+                                pr += ((argb >> 16) & 0xff) * af * w;
+                                pg += ((argb >> 8) & 0xff) * af * w;
+                                pb += (argb & 0xff) * af * w;
+                            }
+                        }
+                    }
+                    final float sa = (pa / 255.0f) * compAlpha;
+                    if (!srcRule && (sa <= 0.0f)) {
+                        continue;
+                    }
+                    final int dst = (sa >= 1.0f) ? 0 : surface.getRGBPixel(px, py);
+                    final int dr = (dst >> 16) & 0xff;
+                    final int dg = (dst >> 8) & 0xff;
+                    final int db = dst & 0xff;
+                    final int outR = srcRule ? clamp255(pr * compAlpha)
+                            : clamp255(pr * compAlpha + dr * (1.0f - sa));
+                    final int outG = srcRule ? clamp255(pg * compAlpha)
+                            : clamp255(pg * compAlpha + dg * (1.0f - sa));
+                    final int outB = srcRule ? clamp255(pb * compAlpha)
+                            : clamp255(pb * compAlpha + db * (1.0f - sa));
+                    surface.drawPixel(px, py, (0xff << 24) | (outR << 16) | (outG << 8) | outB,
+                            Surface.PAINT_MODE);
+                }
+            }
+        } catch (RuntimeException ex) {
+            // Surface does not support pixel read-back or pixel is
+            // outside the surface; stop drawing this image.
+            return true;
+        }
+        }
+        return true;
+    }
+
+    private static final class BulkAccess {
+        int[] srcData;
+        int[] dstData;
+        int srcStride;
+        int dstStride;
+        int dstMinX;
+        int dstMinY;
+        int dstMaxX;
+        int dstMaxY;
+        int sAMask;
+        int sRMask;
+        int sGMask;
+        int sBMask;
+        int sAShift;
+        int sRShift;
+        int sGShift;
+        int sBShift;
+        int dAMask;
+        int dRMask;
+        int dGMask;
+        int dBMask;
+        int dAShift;
+        int dRShift;
+        int dGShift;
+        int dBShift;
+        boolean screenBulk;
+    }
+
+    /**
+     * Direct int[] access for packed source/destination rasters, or
+     * null if either side is not a packed int raster on a
+     * BufferedImageSurface (the generic per-pixel path is used then).
+     */
+    private BulkAccess bulkAccess(Raster src, ColorModel srcCM) {
+        if (!(src.getDataBuffer() instanceof DataBufferInt)
+                || !(src.getSampleModel() instanceof SinglePixelPackedSampleModel)
+                || !(srcCM instanceof DirectColorModel)) {
+            return null;
+        }
+        final BulkAccess b = new BulkAccess();
+        b.srcData = ((DataBufferInt) src.getDataBuffer()).getData();
+        b.srcStride = ((SinglePixelPackedSampleModel) src.getSampleModel()).getScanlineStride();
+        final DirectColorModel d;
+        if (surface instanceof BufferedImageSurface) {
+            final WritableRaster dstRaster = ((BufferedImageSurface) surface).getWritableRaster();
+            if (!(dstRaster.getDataBuffer() instanceof DataBufferInt)
+                    || !(dstRaster.getSampleModel() instanceof SinglePixelPackedSampleModel)
+                    || !(((BufferedImageSurface) surface).getColorModel() instanceof DirectColorModel)) {
+                return null;
+            }
+            b.dstData = ((DataBufferInt) dstRaster.getDataBuffer()).getData();
+            b.dstStride = ((SinglePixelPackedSampleModel) dstRaster.getSampleModel()).getScanlineStride();
+            b.dstMinX = dstRaster.getMinX();
+            b.dstMinY = dstRaster.getMinY();
+            b.dstMaxX = b.dstMinX + dstRaster.getWidth();
+            b.dstMaxY = b.dstMinY + dstRaster.getHeight();
+            d = (DirectColorModel) ((BufferedImageSurface) surface).getColorModel();
+        } else if (surface.supportsBulkPixels()) {
+            // Screen surface with row-bulk pixel access: destination
+            // rows are fetched/written via get/setRGBPixels instead
+            // of a backing int[].
+            if (!(surface.getColorModel() instanceof DirectColorModel)) {
+                return null;
+            }
+            b.screenBulk = true;
+            b.dstMinX = 0;
+            b.dstMinY = 0;
+            b.dstMaxX = surface.getWidth();
+            b.dstMaxY = surface.getHeight();
+            d = (DirectColorModel) surface.getColorModel();
+        } else {
+            return null;
+        }
+        final DirectColorModel s = (DirectColorModel) srcCM;
+        b.sAMask = s.getAlphaMask();
+        b.sRMask = s.getRedMask();
+        b.sGMask = s.getGreenMask();
+        b.sBMask = s.getBlueMask();
+        b.sAShift = Integer.numberOfTrailingZeros(b.sAMask);
+        b.sRShift = Integer.numberOfTrailingZeros(b.sRMask);
+        b.sGShift = Integer.numberOfTrailingZeros(b.sGMask);
+        b.sBShift = Integer.numberOfTrailingZeros(b.sBMask);
+        b.dAMask = d.getAlphaMask();
+        b.dRMask = d.getRedMask();
+        b.dGMask = d.getGreenMask();
+        b.dBMask = d.getBlueMask();
+        b.dAShift = Integer.numberOfTrailingZeros(b.dAMask);
+        b.dRShift = Integer.numberOfTrailingZeros(b.dRMask);
+        b.dGShift = Integer.numberOfTrailingZeros(b.dGMask);
+        b.dBShift = Integer.numberOfTrailingZeros(b.dBMask);
+        return b;
+    }
+
+    private void drawRenderedImageBulk(RenderedImage ri, Rectangle bounds, double[] m,
+                                       boolean premultiplied, float compAlpha, boolean srcRule,
+                                       BulkAccess bulk, Rectangle deviceClip) {
+        final Raster src = ri.getData();
+        final int srcMinX = ri.getMinX();
+        final int srcMinY = ri.getMinY();
+        final int srcW = ri.getWidth();
+        final int srcH = ri.getHeight();
+        final int srcMinXRaster = src.getMinX();
+        final int srcMinYRaster = src.getMinY();
+        // See drawRenderedImageImpl: exact sampling for integer translations.
+        final boolean exactInteger = (m[0] == 1.0) && (m[3] == 1.0)
+                && (m[1] == 0.0) && (m[2] == 0.0)
+                && (m[4] == Math.rint(m[4])) && (m[5] == Math.rint(m[5]));
+        final boolean hasPaint = simpleGraphics.hasPaintClip();
+        try {
+            for (int py = bounds.y; py < bounds.y + bounds.height; py++) {
+                if ((py < bulk.dstMinY) || (py >= bulk.dstMaxY)) {
+                    continue;
+                }
+                final int dstRow = (py - bulk.dstMinY) * bulk.dstStride - bulk.dstMinX;
+                int[] screenRow = null;
+                int screenRowX = 0;
+                if (bulk.screenBulk) {
+                    final int rx0 = Math.max(bounds.x, bulk.dstMinX);
+                    final int rx1 = Math.min(bounds.x + bounds.width, bulk.dstMaxX);
+                    if (rx1 > rx0) {
+                        screenRowX = rx0;
+                        screenRow = surface.getRGBPixels(new Rectangle(rx0, py, rx1 - rx0, 1));
+                    }
+                }
+                for (int px = bounds.x; px < bounds.x + bounds.width; px++) {
+                    if ((px < bulk.dstMinX) || (px >= bulk.dstMaxX)) {
+                        continue;
+                    }
+                    if ((deviceClip != null) && !deviceClip.contains(px, py)) {
+                        continue;
+                    }
+                    if (hasPaint && !simpleGraphics.paintClipContains(px, py)) {
+                        continue;
+                    }
+                    final double sx = exactInteger
+                            ? (m[0] * px + m[2] * py + m[4])
+                            : (m[0] * (px + 0.5) + m[2] * (py + 0.5) + m[4]);
+                    final double sy = exactInteger
+                            ? (m[1] * px + m[3] * py + m[5])
+                            : (m[1] * (px + 0.5) + m[3] * (py + 0.5) + m[5]);
+                    final int ix = (int) Math.floor(sx);
+                    final int iy = (int) Math.floor(sy);
+                    final double fx = sx - ix;
+                    final double fy = sy - iy;
+                    float pa, pr, pg, pb;
+                    if (exactInteger) {
+                        final int cx = Math.max(srcMinX, Math.min(srcMinX + srcW - 1, ix));
+                        final int cy = Math.max(srcMinY, Math.min(srcMinY + srcH - 1, iy));
+                        final int spix = bulk.srcData[(cy - srcMinYRaster) * bulk.srcStride
+                                + (cx - srcMinXRaster)];
+                        final float a = (bulk.sAMask != 0) ? ((spix & bulk.sAMask) >>> bulk.sAShift) : 255;
+                        pa = a;
+                        if (premultiplied) {
+                            pr = (spix & bulk.sRMask) >> bulk.sRShift;
+                            pg = (spix & bulk.sGMask) >> bulk.sGShift;
+                            pb = (spix & bulk.sBMask) >> bulk.sBShift;
+                        } else {
+                            final float af = a / 255.0f;
+                            pr = ((spix & bulk.sRMask) >> bulk.sRShift) * af;
+                            pg = ((spix & bulk.sGMask) >> bulk.sGShift) * af;
+                            pb = ((spix & bulk.sBMask) >> bulk.sBShift) * af;
+                        }
+                    } else {
+                        pa = 0.0f; pr = 0.0f; pg = 0.0f; pb = 0.0f;
+                    for (int ny = 0; ny <= 1; ny++) {
+                        final int cy = Math.max(srcMinY, Math.min(srcMinY + srcH - 1, iy + ny));
+                        final float wy = (ny == 0) ? (1.0f - (float) fy) : (float) fy;
+                        if (wy == 0.0f) {
+                            continue;
+                        }
+                        for (int nx = 0; nx <= 1; nx++) {
+                            final float wx = (nx == 0) ? (1.0f - (float) fx) : (float) fx;
+                            if (wx == 0.0f) {
+                                continue;
+                            }
+                            final int cx = Math.max(srcMinX, Math.min(srcMinX + srcW - 1, ix + nx));
+                            final int spix = bulk.srcData[(cy - srcMinYRaster) * bulk.srcStride
+                                    + (cx - srcMinXRaster)];
+                            final float a = (bulk.sAMask != 0) ? ((spix & bulk.sAMask) >>> bulk.sAShift) : 255;
+                            final float w = wx * wy;
+                            pa += a * w;
+                            if (premultiplied) {
+                                pr += ((spix & bulk.sRMask) >> bulk.sRShift) * w;
+                                pg += ((spix & bulk.sGMask) >> bulk.sGShift) * w;
+                                pb += ((spix & bulk.sBMask) >> bulk.sBShift) * w;
+                            } else {
+                                final float af = a / 255.0f;
+                                pr += ((spix & bulk.sRMask) >> bulk.sRShift) * af * w;
+                                pg += ((spix & bulk.sGMask) >> bulk.sGShift) * af * w;
+                                pb += ((spix & bulk.sBMask) >> bulk.sBShift) * af * w;
+                            }
+                        }
+                    }
+                    }
+                    final float sa = (pa / 255.0f) * compAlpha;
+                    if (!srcRule && (sa <= 0.0f)) {
+                        continue;
+                    }
+                    if (sa >= 1.0f) {
+                        // Opaque result (implies compAlpha == 1): no
+                        // destination read or blending needed.
+                        final int outPix = ((255 << bulk.dAShift) & bulk.dAMask)
+                                | ((clamp255(pr) << bulk.dRShift) & bulk.dRMask)
+                                | ((clamp255(pg) << bulk.dGShift) & bulk.dGMask)
+                                | ((clamp255(pb) << bulk.dBShift) & bulk.dBMask);
+                        if (bulk.screenBulk) {
+                            screenRow[px - screenRowX] = outPix;
+                        } else {
+                            bulk.dstData[dstRow + px] = outPix;
+                        }
+                        continue;
+                    }
+                    final int dstIdx = bulk.screenBulk ? (px - screenRowX) : (dstRow + px);
+                    final int dst = bulk.screenBulk ? screenRow[dstIdx] : bulk.dstData[dstIdx];
+                    final int dr = (bulk.dRMask != 0) ? ((dst & bulk.dRMask) >> bulk.dRShift) : 0;
+                    final int dg = (bulk.dGMask != 0) ? ((dst & bulk.dGMask) >> bulk.dGShift) : 0;
+                    final int db = (bulk.dBMask != 0) ? ((dst & bulk.dBMask) >> bulk.dBShift) : 0;
+                    final int dstA = (bulk.dAMask != 0) ? ((dst & bulk.dAMask) >>> bulk.dAShift) : 255;
+                    final int outR = srcRule ? clamp255(pr * compAlpha)
+                            : clamp255(pr * compAlpha + dr * (1.0f - sa));
+                    final int outG = srcRule ? clamp255(pg * compAlpha)
+                            : clamp255(pg * compAlpha + dg * (1.0f - sa));
+                    final int outB = srcRule ? clamp255(pb * compAlpha)
+                            : clamp255(pb * compAlpha + db * (1.0f - sa));
+                    final int outA = srcRule ? clamp255(sa * 255.0f)
+                            : clamp255(sa * 255.0f + dstA * (1.0f - sa));
+                    final int outPix = ((outA << bulk.dAShift) & bulk.dAMask)
+                            | ((outR << bulk.dRShift) & bulk.dRMask)
+                            | ((outG << bulk.dGShift) & bulk.dGMask)
+                            | ((outB << bulk.dBShift) & bulk.dBMask);
+                    if (bulk.screenBulk) {
+                        screenRow[dstIdx] = outPix;
+                    } else {
+                        bulk.dstData[dstIdx] = outPix;
+                    }
+                }
+                if (bulk.screenBulk && (screenRow != null)) {
+                    surface.setRGBPixels(screenRow,
+                            new Rectangle(screenRowX, py, screenRow.length, 1));
+                }
+            }
+        } catch (RuntimeException ex) {
+            // Stop drawing this image on unexpected raster errors.
+        }
+    }
+
+    /**
      * Renders a
-     * {@link java.awt.image.renderable.RenderableImage},
+     * {@link java.awt.image.RenderableImage},
      * applying a transform from image space into user space before drawing.
      * The transformation from user space into device space is done with
      * the current <code>Transform</code> in the <code>Graphics2D</code>.
@@ -359,8 +803,7 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
      * @see #setClip
      */
     public void drawRenderedImage(RenderedImage img, AffineTransform xform) {
-        //todo implement it
-        org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.drawRenderedImage() not implemented\n");
+        drawRenderedImageImpl(img, xform);
     }
 
     /**
@@ -442,11 +885,35 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
      * @see #setClip
      */
     public void fill(Shape s) {
-        //org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.fill() todo G2D clip & transfom\n");
-        //todo G2D clip & transfom
-        Point p = simpleGraphics.origin;
-        AffineTransform t = AffineTransform.getTranslateInstance(p.x, p.y);
-        surface.fill(s, simpleGraphics.getClip(), t, getColor(), mode);
+        if ((paint == null || (paint instanceof Color && ((Color) paint).getAlpha() == 255))
+                && isCompositeOpaque() && transform.isIdentity()) {
+            //org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.fill() todo G2D clip & transfom\n");
+            //todo G2D clip & transfom
+            Point p = simpleGraphics.origin;
+            AffineTransform t = AffineTransform.getTranslateInstance(p.x, p.y);
+            surface.fill(s, simpleGraphics.getClip(), t, getColor(), mode);
+            return;
+        }
+        rasterizeAndBlend(s);
+    }
+
+    private void rasterizeAndBlend(Shape s) {
+        // Gradient/texture paint, transparent colour, or a blending
+        // composite: rasterize the paint over the shape bounds and
+        // blend it over the destination instead of filling solid.
+        AffineTransform dev = new AffineTransform();
+        dev.translate(simpleGraphics.origin.x, simpleGraphics.origin.y);
+        dev.concatenate(transform);
+        Shape deviceShape = dev.createTransformedShape(s);
+        Rectangle bounds = deviceShape.getBounds();
+        if (bounds.isEmpty()) {
+            return;
+        }
+        Rectangle userBounds = s.getBounds();
+        Rectangle deviceRect = dev.createTransformedShape(userBounds).getBounds();
+        BufferedImage img = getFillerImage(userBounds.x, userBounds.y, userBounds.width,
+                userBounds.height, dev);
+        blendImage(img, deviceRect.x, deviceRect.y, deviceShape, getDeviceClipBounds(dev));
     }
 
     /**
@@ -934,7 +1401,17 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
     }
 
     public void translate(int x, int y) {
-        simpleGraphics.translate(x, y);
+        // Graphics2D.translate() is in user space: the device-space
+        // delta is the current transform's linear part applied to
+        // (x, y). Adding the vector to the origin unrotated displaced
+        // painting done under rotated transforms (e.g. vertical
+        // Synth scroll bar thumbs, which are painted through a 90
+        // degree rotation, while horizontal ones were unaffected).
+        final double[] m = new double[6];
+        transform.getMatrix(m);
+        final int dx = (int) Math.round(m[0] * x + m[2] * y);
+        final int dy = (int) Math.round(m[1] * x + m[3] * y);
+        simpleGraphics.translate(dx, dy);
     }
 
     public Color getColor() {
@@ -965,24 +1442,81 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
         return simpleGraphics.getFontMetrics(f);
     }
 
+    /**
+     * Current user-to-device transform: device coords are
+     * {@code translate(origin) o transform(field) o user}. The clip
+     * is stored in BasicGraphics in device coordinates (computed at
+     * set time from this transform), so it stays correct when later
+     * origin/transform changes happen (e.g. a damage clip set in
+     * component space must not be re-interpreted in a rotated
+     * painter's user space -- that turned vertical scrollbar track
+     * damage clips into horizontal strips, leaving stale thumb caps
+     * un-erased after scrolling).
+     */
+    private AffineTransform currentUserToDevice() {
+        final AffineTransform t = new AffineTransform();
+        t.translate(simpleGraphics.origin.x, simpleGraphics.origin.y);
+        t.concatenate(transform);
+        return t;
+    }
+
+    private void setUserClip(Rectangle userRect) {
+        if ((userRect.width <= 0) || (userRect.height <= 0)) {
+            simpleGraphics.setClipDeviceRect(new Rectangle(0, 0, 0, 0));
+            return;
+        }
+        simpleGraphics.setClipDeviceRect(
+                currentUserToDevice().createTransformedShape(userRect).getBounds());
+    }
+
     public Rectangle getClipBounds() {
-        return simpleGraphics.getClipBounds();
+        final Rectangle device = simpleGraphics.getClipDeviceRect();
+        if (device == null) {
+            return null;
+        }
+        try {
+            return currentUserToDevice().createInverse()
+                    .createTransformedShape(device).getBounds();
+        } catch (NoninvertibleTransformException ex) {
+            return simpleGraphics.getClipBounds();
+        }
     }
 
     public void clipRect(int x, int y, int width, int height) {
-        simpleGraphics.clipRect(x, y, width, height);
+        final Rectangle userRect = new Rectangle(x, y, width, height);
+        final Rectangle deviceRect = currentUserToDevice()
+                .createTransformedShape(userRect).getBounds();
+        final Rectangle current = simpleGraphics.getClipDeviceRect();
+        if (current == null) {
+            simpleGraphics.setClipDeviceRect(deviceRect);
+        } else {
+            final Rectangle in = current.intersection(deviceRect);
+            if (in.width < 0) {
+                in.width = 0;
+            }
+            if (in.height < 0) {
+                in.height = 0;
+            }
+            simpleGraphics.setClipDeviceRect(in);
+        }
     }
 
     public void setClip(int x, int y, int width, int height) {
-        simpleGraphics.setClip(x, y, width, height);
+        setUserClip(new Rectangle(x, y, width, height));
     }
 
     public Shape getClip() {
-        return simpleGraphics.getClip();
+        return getClipBounds();
     }
 
     public void setClip(Shape clip) {
-        simpleGraphics.setClip(clip);
+        if (clip == null) {
+            simpleGraphics.setClipDeviceRect(null);
+        } else if ((clip instanceof Rectangle) || (clip instanceof Rectangle2D)) {
+            setUserClip(clip.getBounds());
+        } else {
+            simpleGraphics.setClip(clip);
+        }
         //todo improve support for Graphics2D
         //clip2D = null;
     }
@@ -996,20 +1530,29 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
     }
 
     public void drawLine(int x1, int y1, int x2, int y2) {
-        simpleGraphics.drawLine(x1, y1, x2, y2);
+        if (!transform.isIdentity()) {
+            rasterizeAndBlend(getStroke().createStrokedShape(
+                    new java.awt.geom.Line2D.Double(x1, y1, x2, y2)));
+        } else {
+            simpleGraphics.drawLine(x1, y1, x2, y2);
+        }
     }
 
     public void fillRect(int x, int y, int width, int height) {
 //        if(clip2D == null){
-        if (paint == null || (paint instanceof Color && ((Color) paint).getAlpha() == 255)) {
+        if ((paint == null || (paint instanceof Color && ((Color) paint).getAlpha() == 255))
+                && isCompositeOpaque() && transform.isIdentity()) {
             simpleGraphics.fillRect(x, y, width, height);
         } else {
-            x = x + simpleGraphics.origin.x;
-            y = y + simpleGraphics.origin.y;
+            AffineTransform dev = new AffineTransform();
+            dev.translate(simpleGraphics.origin.x, simpleGraphics.origin.y);
+            dev.concatenate(transform);
+            Rectangle deviceRect = dev.createTransformedShape(
+                    new Rectangle(x, y, width, height)).getBounds();
 
-            BufferedImage img = getFillerImage(x, y, width, height);
+            BufferedImage img = getFillerImage(x, y, width, height, dev);
             //org.jnode.vm.Unsafe.debug("SurfaceGraphics2D - 2\n");
-            drawImage(img, x, y, background, null);
+            blendImage(img, deviceRect.x, deviceRect.y, null, getDeviceClipBounds(dev));
         }
 /*
 todo attempt to fix metal ocean slider painting
@@ -1054,30 +1597,498 @@ todo attempt to fix metal ocean slider painting
         */
     }
 
-    private BufferedImage getFillerImage(int x, int y, int width, int height) {
+    private boolean isCompositeOpaque() {
+        if (composite == null) {
+            return true;
+        }
+        if (composite instanceof AlphaComposite) {
+            final AlphaComposite ac = (AlphaComposite) composite;
+            // Only SrcOver/Src with alpha 1 may take the opaque fast
+            // paths; Clear (used to clear painter cache images) and
+            // other rules must go through blendImage().
+            return (ac.getAlpha() == 1.0f)
+                    && ((ac.getRule() == AlphaComposite.SRC_OVER)
+                        || (ac.getRule() == AlphaComposite.SRC));
+        }
+        return false;
+    }
+
+    /**
+     * Bulk blend path for packed int destinations: blends img over
+     * the backing raster of a BufferedImageSurface using direct
+     * int[] access instead of per-pixel virtual calls. Returns
+     * false if either raster is not a packed int raster (caller
+     * then uses the generic per-pixel path).
+     */
+    /**
+     * Effective clip in device coordinates. The stored clip is kept
+     * in device coordinates (converted at set time, see setUserClip),
+     * so it is returned as-is. Callers must still pass the
+     * user-to-device transform only - never a transform that also
+     * includes an image-to-user xform (see drawRenderedImageImpl) --
+     * the argument is retained for call-site clarity.
+     *
+     * Returning the stored clip directly regressed hover repaints
+     * when the stored clip was origin-only (clips set under an
+     * active transform were stored untransformed); storing the
+     * clip in device coordinates at set time removes that divergence.
+     */
+    private Rectangle getDeviceClipBounds(AffineTransform userToDevice) {
+        // The stored clip is already in device coordinates (computed
+        // at set time from the then-current origin+field; see
+        // setUserClip). Re-deriving it from the origin-relative clip
+        // under the *current* transform is wrong when the clip was
+        // set before a later transform/origin change -- e.g. a
+        // vertical scrollbar track damage clip set in component
+        // space became a horizontal strip under the Synth transpose
+        // painter transform, so track repaints erased only a 15px
+        // band and stale thumb caps survived scrolling. The
+        // userToDevice argument is retained for call-site clarity
+        // (callers must still pass the user-to-device transform
+        // only, never an image-to-user xform).
+        return simpleGraphics.getClipDeviceRect();
+    }
+
+    private boolean blendImageBulk(BufferedImage img, int dx, int dy, Shape clipShape,
+                                   boolean premultiplied, float compAlpha, boolean srcRule,
+                                   boolean clearRule, Rectangle deviceClip) {
+        final Raster sr = img.getRaster();
+        if (!(sr.getDataBuffer() instanceof DataBufferInt)
+                || !(sr.getSampleModel() instanceof SinglePixelPackedSampleModel)) {
+            return false;
+        }
+        final ColorModel scm = img.getColorModel();
+        if (!(scm instanceof DirectColorModel)) {
+            return false;
+        }
+        final boolean screenBulk;
+        final int[] dstData;
+        final int dstStride;
+        final int dstMinX;
+        final int dstMinY;
+        final int dstMaxX;
+        final int dstMaxY;
+        final DirectColorModel ddcm;
+        if (surface instanceof BufferedImageSurface) {
+            final BufferedImageSurface bis = (BufferedImageSurface) surface;
+            final WritableRaster dstRaster = bis.getWritableRaster();
+            if (!(dstRaster.getDataBuffer() instanceof DataBufferInt)
+                    || !(dstRaster.getSampleModel() instanceof SinglePixelPackedSampleModel)
+                    || !(bis.getColorModel() instanceof DirectColorModel)) {
+                return false;
+            }
+            screenBulk = false;
+            dstData = ((DataBufferInt) dstRaster.getDataBuffer()).getData();
+            dstStride = ((SinglePixelPackedSampleModel) dstRaster.getSampleModel()).getScanlineStride();
+            dstMinX = dstRaster.getMinX();
+            dstMinY = dstRaster.getMinY();
+            dstMaxX = dstMinX + dstRaster.getWidth();
+            dstMaxY = dstMinY + dstRaster.getHeight();
+            ddcm = (DirectColorModel) bis.getColorModel();
+        } else if (surface.supportsBulkPixels()) {
+            if (!(surface.getColorModel() instanceof DirectColorModel)) {
+                return false;
+            }
+            screenBulk = true;
+            dstData = null;
+            dstStride = 0;
+            dstMinX = 0;
+            dstMinY = 0;
+            dstMaxX = surface.getWidth();
+            dstMaxY = surface.getHeight();
+            ddcm = (DirectColorModel) surface.getColorModel();
+        } else {
+            return false;
+        }
+        final DirectColorModel sdcm = (DirectColorModel) scm;
+        final int sAMask = sdcm.getAlphaMask();
+        final int sRMask = sdcm.getRedMask();
+        final int sGMask = sdcm.getGreenMask();
+        final int sBMask = sdcm.getBlueMask();
+        final int sAShift = Integer.numberOfTrailingZeros(sAMask);
+        final int sRShift = Integer.numberOfTrailingZeros(sRMask);
+        final int sGShift = Integer.numberOfTrailingZeros(sGMask);
+        final int sBShift = Integer.numberOfTrailingZeros(sBMask);
+        final int dAMask = ddcm.getAlphaMask();
+        final int dRMask = ddcm.getRedMask();
+        final int dGMask = ddcm.getGreenMask();
+        final int dBMask = ddcm.getBlueMask();
+        final int dAShift = Integer.numberOfTrailingZeros(dAMask);
+        final int dRShift = Integer.numberOfTrailingZeros(dRMask);
+        final int dGShift = Integer.numberOfTrailingZeros(dGMask);
+        final int dBShift = Integer.numberOfTrailingZeros(dBMask);
+        final int[] srcData = ((DataBufferInt) sr.getDataBuffer()).getData();
+        final int srcStride = ((SinglePixelPackedSampleModel) sr.getSampleModel()).getScanlineStride();
+        final boolean hasPaint = simpleGraphics.hasPaintClip();
+        for (int j = 0; j < img.getHeight(); j++) {
+            final int py = dy + j;
+            if ((py < dstMinY) || (py >= dstMaxY)) {
+                continue;
+            }
+            final int dstRow = (py - dstMinY) * dstStride - dstMinX;
+            final int srcRow = j * srcStride;
+            int[] screenRow = null;
+            int screenRowX = 0;
+            if (screenBulk) {
+                final int rx0 = Math.max(dx, dstMinX);
+                final int rx1 = Math.min(dx + img.getWidth(), dstMaxX);
+                if (rx1 > rx0) {
+                    screenRowX = rx0;
+                    screenRow = surface.getRGBPixels(new Rectangle(rx0, py, rx1 - rx0, 1));
+                }
+            }
+            for (int i = 0; i < img.getWidth(); i++) {
+                final int px = dx + i;
+                if ((px < dstMinX) || (px >= dstMaxX)) {
+                    continue;
+                }
+                if ((deviceClip != null) && !deviceClip.contains(px, py)) {
+                    continue;
+                }
+                if (hasPaint && !simpleGraphics.paintClipContains(px, py)) {
+                    continue;
+                }
+                if ((clipShape != null) && !clipShape.contains(px, py)) {
+                    continue;
+                }
+                final int dstIdx = screenBulk ? (px - screenRowX) : (dstRow + px);
+                if (clearRule) {
+                    if (screenBulk) {
+                        screenRow[dstIdx] = 0;
+                    } else {
+                        dstData[dstIdx] = 0;
+                    }
+                    continue;
+                }
+                final int spix = srcData[srcRow + i];
+                final int a255 = (sAMask != 0) ? ((spix & sAMask) >>> sAShift) : 255;
+                final int sR = (spix & sRMask) >> sRShift;
+                final int sG = (spix & sGMask) >> sGShift;
+                final int sB = (spix & sBMask) >> sBShift;
+                if ((a255 == 255) && (compAlpha == 1.0f)) {
+                    final int outPix = ((255 << dAShift) & dAMask)
+                            | ((sR << dRShift) & dRMask)
+                            | ((sG << dGShift) & dGMask)
+                            | ((sB << dBShift) & dBMask);
+                    if (screenBulk) {
+                        screenRow[dstIdx] = outPix;
+                    } else {
+                        dstData[dstIdx] = outPix;
+                    }
+                    continue;
+                }
+                final float sa = (a255 / 255.0f) * compAlpha;
+                if (!srcRule && (sa <= 0.0f)) {
+                    continue;
+                }
+                if (sa >= 1.0f) {
+                    final int outPix = ((255 << dAShift) & dAMask)
+                            | ((sR << dRShift) & dRMask)
+                            | ((sG << dGShift) & dGMask)
+                            | ((sB << dBShift) & dBMask);
+                    if (screenBulk) {
+                        screenRow[dstIdx] = outPix;
+                    } else {
+                        dstData[dstIdx] = outPix;
+                    }
+                    continue;
+                }
+                final int dst = screenBulk ? screenRow[dstIdx] : dstData[dstIdx];
+                final int dr = (dRMask != 0) ? ((dst & dRMask) >> dRShift) : 0;
+                final int dg = (dGMask != 0) ? ((dst & dGMask) >> dGShift) : 0;
+                final int db = (dBMask != 0) ? ((dst & dBMask) >> dBShift) : 0;
+                final int dstA = (dAMask != 0) ? ((dst & dAMask) >>> dAShift) : 255;
+                final int outR, outG, outB, outA;
+                if (premultiplied) {
+                    outR = srcRule ? clamp255(sR * compAlpha) : clamp255(sR * compAlpha + dr * (1.0f - sa));
+                    outG = srcRule ? clamp255(sG * compAlpha) : clamp255(sG * compAlpha + dg * (1.0f - sa));
+                    outB = srcRule ? clamp255(sB * compAlpha) : clamp255(sB * compAlpha + db * (1.0f - sa));
+                } else {
+                    outR = srcRule ? clamp255(sR * sa) : clamp255(sR * sa + dr * (1.0f - sa));
+                    outG = srcRule ? clamp255(sG * sa) : clamp255(sG * sa + dg * (1.0f - sa));
+                    outB = srcRule ? clamp255(sB * sa) : clamp255(sB * sa + db * (1.0f - sa));
+                }
+                outA = srcRule ? clamp255(sa * 255.0f) : clamp255(sa * 255.0f + dstA * (1.0f - sa));
+                final int outPix = ((outA << dAShift) & dAMask) | ((outR << dRShift) & dRMask)
+                        | ((outG << dGShift) & dGMask) | ((outB << dBShift) & dBMask);
+                if (screenBulk) {
+                    screenRow[dstIdx] = outPix;
+                } else {
+                    dstData[dstIdx] = outPix;
+                }
+            }
+            if (screenBulk && (screenRow != null)) {
+                surface.setRGBPixels(screenRow,
+                        new Rectangle(screenRowX, py, screenRow.length, 1));
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Blend a filler image over this surface at device position
+     * (dx, dy), honoring the current composite (alpha and rule) and
+     * clip. If clipShape is non-null, only pixels inside it (device
+     * coordinates) are blended. Falls back to an opaque drawImage if
+     * the surface cannot read pixels back.
+     */
+    private void blendImage(BufferedImage img, int dx, int dy, Shape clipShape, Rectangle deviceClip) {
+        final ColorModel cm = img.getColorModel();
+        final Raster sr = img.getRaster();
+        final boolean premultiplied = cm.isAlphaPremultiplied();
+        final boolean srcRule;
+        final boolean clearRule;
+        float compAlpha = 1.0f;
+        if (composite instanceof AlphaComposite) {
+            final AlphaComposite ac = (AlphaComposite) composite;
+            compAlpha = ac.getAlpha();
+            srcRule = (ac.getRule() == AlphaComposite.SRC);
+            clearRule = (ac.getRule() == AlphaComposite.CLEAR);
+        } else {
+            srcRule = false;
+            clearRule = false;
+        }
+        if (blendImageBulk(img, dx, dy, clipShape, premultiplied, compAlpha, srcRule, clearRule, deviceClip)) {
+            return;
+        }
+        final boolean hasPaint = simpleGraphics.hasPaintClip();
+        Object de = null;
+        boolean blendFailed = false;
+        outer: for (int j = 0; j < img.getHeight(); j++) {
+            final int py = dy + j;
+            for (int i = 0; i < img.getWidth(); i++) {
+                final int px = dx + i;
+                // clip2D is in device coordinates in this implementation;
+                // do not use simpleGraphics.getClipBounds() here, it is
+                // in user coordinates and would wrongly skip pixels
+                // whenever the transform or origin is not identity.
+                if ((deviceClip != null) && !deviceClip.contains(px, py)) {
+                    continue;
+                }
+                if (hasPaint && !simpleGraphics.paintClipContains(px, py)) {
+                    continue;
+                }
+                if ((clipShape != null) && !clipShape.contains(px, py)) {
+                    continue;
+                }
+                if (clearRule) {
+                    surface.drawPixel(px, py, 0, Surface.PAINT_MODE);
+                    continue;
+                }
+                de = sr.getDataElements(i, j, de);
+                final float sa = (cm.hasAlpha() ? (cm.getAlpha(de) / 255.0f) : 1.0f) * compAlpha;
+                if (!srcRule && (sa <= 0.0f)) {
+                    continue;
+                }
+                final int dst;
+                try {
+                    dst = (sa >= 1.0f) ? 0 : surface.getRGBPixel(px, py);
+                } catch (RuntimeException ex) {
+                    blendFailed = true;
+                    break outer;
+                }
+                final int srgb = cm.getRed(de);
+                final int sgnb = cm.getGreen(de);
+                final int sblu = cm.getBlue(de);
+                final int dr = (dst >> 16) & 0xff;
+                final int dg = (dst >> 8) & 0xff;
+                final int db = dst & 0xff;
+                final int outR, outG, outB;
+                if (premultiplied) {
+                    if (srcRule) {
+                        outR = clamp255(srgb * compAlpha);
+                        outG = clamp255(sgnb * compAlpha);
+                        outB = clamp255(sblu * compAlpha);
+                    } else {
+                        outR = clamp255(srgb * compAlpha + dr * (1.0f - sa));
+                        outG = clamp255(sgnb * compAlpha + dg * (1.0f - sa));
+                        outB = clamp255(sblu * compAlpha + db * (1.0f - sa));
+                    }
+                } else {
+                    if (srcRule) {
+                        outR = clamp255(srgb * sa);
+                        outG = clamp255(sgnb * sa);
+                        outB = clamp255(sblu * sa);
+                    } else {
+                        outR = clamp255(srgb * sa + dr * (1.0f - sa));
+                        outG = clamp255(sgnb * sa + dg * (1.0f - sa));
+                        outB = clamp255(sblu * sa + db * (1.0f - sa));
+                    }
+                }
+                final int dstA = (dst >> 24) & 0xff;
+                final int outA = srcRule ? clamp255(sa * 255.0f)
+                        : clamp255(sa * 255.0f + dstA * (1.0f - sa));
+                surface.drawPixel(px, py, (outA << 24) | (outR << 16) | (outG << 8) | outB,
+                        Surface.PAINT_MODE);
+            }
+        }
+        if (blendFailed) {
+            drawImage(img, dx, dy, background, null);
+        }
+    }
+
+    private static int clamp255(float v) {
+        final int iv = (int) (v + 0.5f);
+        if (iv < 0) {
+            return 0;
+        }
+        return (iv > 255) ? 255 : iv;
+    }
+
+    // Filler images for immutable paints (colors/gradients) are
+    // deterministic for a given paint value, device bounds and
+    // transform, and are only read by blendImage: cache them
+    // (bounded LRU) instead of recreating the PaintContext and
+    // raster on every fill (title bars, buttons and menus repaint
+    // the same gradients constantly). Key building uses a manual
+    // digit conversion (see appendLong) rather than String.valueOf
+    // int formatting in paint paths.
+    private static final java.util.Map<String, BufferedImage> FILLER_CACHE =
+            new LinkedHashMap<String, BufferedImage>(16, 0.75f, true) {
+                private static final long serialVersionUID = 1L;
+                protected boolean removeEldestEntry(
+                        java.util.Map.Entry<String, BufferedImage> eldest) {
+                    return size() > 32;
+                }
+            };
+
+    private static void appendLong(StringBuilder sb, long v) {
+        if (v == Long.MIN_VALUE) {
+            sb.append("-9223372036854775808");
+            return;
+        }
+        if (v < 0) {
+            sb.append('-');
+            v = -v;
+        }
+        char[] buf = new char[20];
+        int pos = 20;
+        if (v == 0) {
+            buf[--pos] = '0';
+        }
+        while (v > 0) {
+            buf[--pos] = (char) ('0' + (v % 10));
+            v /= 10;
+        }
+        sb.append(buf, pos, 20 - pos);
+    }
+
+    private static String fillerCacheKey(Paint paint, Rectangle deviceBounds,
+                                         AffineTransform t, RenderingHints hints,
+                                         ColorModel scm) {
+        if ((deviceBounds.width * deviceBounds.height) > 262144) {
+            return null;
+        }
+        final StringBuilder sb = new StringBuilder(96);
+        if (paint instanceof Color) {
+            sb.append('C');
+            appendLong(sb, ((Color) paint).getRGB());
+        } else if (paint instanceof GradientPaint) {
+            final GradientPaint gp = (GradientPaint) paint;
+            sb.append('G');
+            appendLong(sb, Double.doubleToLongBits(gp.getPoint1().getX()));
+            appendLong(sb, Double.doubleToLongBits(gp.getPoint1().getY()));
+            appendLong(sb, Double.doubleToLongBits(gp.getPoint2().getX()));
+            appendLong(sb, Double.doubleToLongBits(gp.getPoint2().getY()));
+            appendLong(sb, ((Color) gp.getColor1()).getRGB());
+            appendLong(sb, ((Color) gp.getColor2()).getRGB());
+            appendLong(sb, gp.isCyclic() ? 1 : 0);
+        } else if (paint instanceof LinearGradientPaint) {
+            final LinearGradientPaint lg = (LinearGradientPaint) paint;
+            sb.append('L');
+            appendLong(sb, Double.doubleToLongBits(lg.getStartPoint().getX()));
+            appendLong(sb, Double.doubleToLongBits(lg.getStartPoint().getY()));
+            appendLong(sb, Double.doubleToLongBits(lg.getEndPoint().getX()));
+            appendLong(sb, Double.doubleToLongBits(lg.getEndPoint().getY()));
+            final float[] fractions = lg.getFractions();
+            for (int i = 0; i < fractions.length; i++) {
+                appendLong(sb, Float.floatToIntBits(fractions[i]));
+            }
+            final Color[] colors = lg.getColors();
+            for (int i = 0; i < colors.length; i++) {
+                appendLong(sb, ((Color) colors[i]).getRGB());
+            }
+            appendLong(sb, lg.getCycleMethod().ordinal());
+            appendLong(sb, System.identityHashCode(lg.getColorSpace()));
+        } else {
+            return null;
+        }
+        sb.append('|');
+        appendLong(sb, deviceBounds.x);
+        appendLong(sb, deviceBounds.y);
+        appendLong(sb, deviceBounds.width);
+        appendLong(sb, deviceBounds.height);
+        sb.append('|');
+        appendLong(sb, Double.doubleToLongBits(t.getScaleX()));
+        appendLong(sb, Double.doubleToLongBits(t.getShearY()));
+        appendLong(sb, Double.doubleToLongBits(t.getShearX()));
+        appendLong(sb, Double.doubleToLongBits(t.getScaleY()));
+        appendLong(sb, Double.doubleToLongBits(t.getTranslateX()));
+        appendLong(sb, Double.doubleToLongBits(t.getTranslateY()));
+        sb.append('|');
+        appendLong(sb, hints.hashCode());
+        appendLong(sb, System.identityHashCode(scm));
+        return sb.toString();
+    }
+
+    private BufferedImage getFillerImage(int userX, int userY, int width, int height,
+                                         AffineTransform userToDevice) {
         ColorModel scm = surface.getColorModel();
-        PaintContext pc = paint.createContext(scm, new Rectangle(0, 0, 800, 600),
-            new Rectangle(0, 0, 800, 600), new AffineTransform(), renderingHints);
+        // paint is only set via setPaint(); setColor() leaves it null.
+        Paint effectivePaint = (paint != null) ? paint : getColor();
+        // Sample the paint in user space: create the context with the
+        // real user-to-device transform so gradients/textures anchored
+        // in user coordinates land where the caller painted them
+        // (previously identity made them sample at device coordinates
+        // and clamp to their edge colours).
+        Rectangle2D userBounds = new Rectangle2D.Double(userX, userY, width, height);
+        Rectangle deviceBounds = userToDevice.createTransformedShape(userBounds).getBounds();
+        final String fillerKey = fillerCacheKey(effectivePaint, deviceBounds,
+                userToDevice, renderingHints, scm);
+        if (fillerKey != null) {
+            synchronized (FILLER_CACHE) {
+                final BufferedImage cached = FILLER_CACHE.get(fillerKey);
+                if (cached != null) {
+                    return cached;
+                }
+            }
+        }
+        // NOTE: bounds passed to createContext are hints/clip for the
+        // paint context; this classlib's MultipleGradientPaintContext
+        // truncates output when given tight bounds (bottom rows of a
+        // gradient went missing), so pass generous bounds and rely on
+        // the transform for anchoring (as the original code did).
+        PaintContext pc = effectivePaint.createContext(scm, new Rectangle(0, 0, 800, 600),
+            new Rectangle2D.Double(0, 0, 800, 600), userToDevice, renderingHints);
 
-
-        Raster raster = pc.getRaster(x, y, width, height);
+        Raster raster = pc.getRaster(deviceBounds.x, deviceBounds.y,
+            deviceBounds.width, deviceBounds.height);
 
         ColorModel cm = pc.getColorModel();
+        if (cm == null) {
+            cm = scm;
+        }
 
-        WritableRaster raster2 = scm.createCompatibleWritableRaster(width, height);
+        // Preserve the paint colour model (including alpha) so that
+        // translucent paints can be blended by blendImage(); forcing
+        // the surface colour model and alpha=0xFF here made every
+        // gradient render opaque.
+        WritableRaster raster2 = cm.createCompatibleWritableRaster(
+                deviceBounds.width, deviceBounds.height);
         Object de1 = null;
-        Object de2 = null;
-        int[] comps = new int[4];
-        for (int i = 0; i < width; i++)
-            for (int j = 0; j < height; j++) {
-                de1 = raster.getDataElements(i, j, de1);
-                comps = cm.getComponents(de1, comps, 0);
-                comps[3] = 0xFF;
-                de2 = scm.getDataElements(comps, 0, de2);
-                raster2.setDataElements(i, j, de2);
-            }
+        for (int j = 0; j < deviceBounds.height; j++) {
+            de1 = raster.getDataElements(0, j, deviceBounds.width, 1, de1);
+            raster2.setDataElements(0, j, deviceBounds.width, 1, de1);
+        }
 
-        return new BufferedImage(scm, raster2, cm.isAlphaPremultiplied(), null);
+        final BufferedImage filler = new BufferedImage(cm, raster2,
+                cm.isAlphaPremultiplied(), null);
+        if (fillerKey != null) {
+            synchronized (FILLER_CACHE) {
+                FILLER_CACHE.put(fillerKey, filler);
+            }
+        }
+        return filler;
     }
 
     public void clearRect(int x, int y, int width, int height) {
@@ -1153,34 +2164,156 @@ todo attempt to fix metal ocean slider painting
 
     public boolean drawImage(Image img, int x, int y, ImageObserver observer) {
 //        org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.drawImage()-1\n");
+        if ((img instanceof RenderedImage)
+                && ((((RenderedImage) img).getColorModel().getTransparency() != Transparency.OPAQUE)
+                    || !transform.isIdentity())) {
+            // Translucent source: blend through the sampling path
+            // instead of copying RGB opaque (which turns transparent
+            // pixels black, e.g. Synth arrow painter cache images).
+            // Non-identity transform (e.g. Synth rotated painters):
+            // simpleGraphics only applies the origin translation, so
+            // route through the transform-aware sampling path too.
+            return drawRenderedImageImpl((RenderedImage) img,
+                    AffineTransform.getTranslateInstance(x, y));
+        }
         return simpleGraphics.drawImage(img, x, y, observer);
     }
 
     public boolean drawImage(Image img, int x, int y, int width, int height, ImageObserver observer) {
 //        org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.drawImage()-2\n");
+        if ((img instanceof RenderedImage)
+                && ((((RenderedImage) img).getColorModel().getTransparency() != Transparency.OPAQUE)
+                    || !transform.isIdentity())
+                && (img.getWidth(observer) > 0) && (img.getHeight(observer) > 0)) {
+            AffineTransform tx = AffineTransform.getTranslateInstance(x, y);
+            tx.scale((double) width / (double) img.getWidth(observer),
+                    (double) height / (double) img.getHeight(observer));
+            return drawRenderedImageImpl((RenderedImage) img, tx);
+        }
         return simpleGraphics.drawImage(img, x, y, width, height, observer);
     }
 
     public boolean drawImage(Image img, int x, int y, Color bgcolor, ImageObserver observer) {
 //        org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.drawImage()-3\n");
+        if ((img instanceof RenderedImage) && !transform.isIdentity() && bgcolor != null) {
+            final RenderedImage ri = (RenderedImage) img;
+            final SurfaceGraphics2D clone = cloneGraphics();
+            if (clone != null) {
+                try {
+                    clone.setPaint(bgcolor);
+                    clone.fillRect(x, y, ri.getWidth(), ri.getHeight());
+                    return clone.drawRenderedImageImpl(ri, AffineTransform.getTranslateInstance(x, y));
+                } finally {
+                    clone.dispose();
+                }
+            }
+        }
         return simpleGraphics.drawImage(img, x, y, bgcolor, observer);
     }
 
     public boolean drawImage(Image img, int x, int y, int width, int height, Color bgcolor, ImageObserver observer) {
 //        org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.drawImage()-4\n");
+        if ((img instanceof RenderedImage) && !transform.isIdentity() && bgcolor != null
+                && (img.getWidth(observer) > 0) && (img.getHeight(observer) > 0)) {
+            AffineTransform tx = AffineTransform.getTranslateInstance(x, y);
+            tx.scale((double) width / (double) img.getWidth(observer),
+                    (double) height / (double) img.getHeight(observer));
+            final SurfaceGraphics2D clone = cloneGraphics();
+            if (clone != null) {
+                try {
+                    clone.setPaint(bgcolor);
+                    clone.fillRect(x, y, width, height);
+                    return clone.drawRenderedImageImpl((RenderedImage) img, tx);
+                } finally {
+                    clone.dispose();
+                }
+            }
+        }
         return simpleGraphics.drawImage(img, x, y, width, height, bgcolor, observer);
     }
 
     public boolean drawImage(Image img, int dx1, int dy1, int dx2, int dy2, int sx1, int sy1, int sx2, int sy2,
                              ImageObserver observer) {
 //        org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.drawImage()-5\n");
+        // Non-opaque sources must blend even under an identity
+        // transform: the simpleGraphics raster-copy path writes
+        // transparent pixels as black (visible in MetalBumps title
+        // textures and Nimbus painter corners over opaque tiles).
+        if ((img instanceof RenderedImage) && (!transform.isIdentity()
+                || (((RenderedImage) img).getColorModel().getTransparency() != Transparency.OPAQUE))) {
+            if (drawSubImageImpl((RenderedImage) img, dx1, dy1, dx2, dy2, sx1, sy1, sx2, sy2, null)) {
+                return true;
+            }
+        }
         return simpleGraphics.drawImage(img, dx1, dy1, dx2, dy2, sx1, sy1, sx2, sy2, observer);
     }
 
     public boolean drawImage(Image img, int dx1, int dy1, int dx2, int dy2, int sx1, int sy1, int sx2, int sy2,
                              Color bgcolor, ImageObserver observer) {
 //        org.jnode.vm.Unsafe.debug("SurfaceGraphics2D.drawImage()-6\n");
+        if ((img instanceof RenderedImage) && (!transform.isIdentity()
+                || (((RenderedImage) img).getColorModel().getTransparency() != Transparency.OPAQUE))) {
+            if (drawSubImageImpl((RenderedImage) img, dx1, dy1, dx2, dy2, sx1, sy1, sx2, sy2, bgcolor)) {
+                return true;
+            }
+        }
         return simpleGraphics.drawImage(img, dx1, dy1, dx2, dy2, sx1, sy1, sx2, sy2, bgcolor, observer);
+    }
+
+    private SurfaceGraphics2D cloneGraphics() {
+        final Graphics g = create();
+        return (g instanceof SurfaceGraphics2D) ? (SurfaceGraphics2D) g : null;
+    }
+
+    /**
+     * Transform-aware subrect blit for non-identity transforms (e.g.
+     * Synth rotated painters): maps the source subrect onto the dest
+     * rect through the image-to-user xform and restricts drawing to
+     * the dest rect (intersected with the current user clip) via a
+     * cloned graphics, since drawRenderedImageImpl's bounds come from
+     * the full image. Returns false if the subrect is degenerate.
+     */
+    private boolean drawSubImageImpl(RenderedImage ri, int dx1, int dy1, int dx2, int dy2,
+                                     int sx1, int sy1, int sx2, int sy2, Color bgcolor) {
+        if ((sx1 == sx2) || (sy1 == sy2) || (dx1 == dx2) || (dy1 == dy2)) {
+            return true;
+        }
+        final double scaleX = (double) (dx2 - dx1) / (double) (sx2 - sx1);
+        final double scaleY = (double) (dy2 - dy1) / (double) (sy2 - sy1);
+        final AffineTransform xform = new AffineTransform(scaleX, 0, 0, scaleY,
+                dx1 - sx1 * scaleX, dy1 - sy1 * scaleY);
+        final int destX = Math.min(dx1, dx2);
+        final int destY = Math.min(dy1, dy2);
+        final int destW = Math.abs(dx2 - dx1);
+        final int destH = Math.abs(dy2 - dy1);
+        Rectangle clipRect = new Rectangle(destX, destY, destW, destH);
+        final Rectangle userClip = getClipBounds();
+        if (userClip != null) {
+            // getClipBounds() returns the clip in current user space
+            // (the stored device clip mapped back through the inverse
+            // user-to-device transform), so it can be intersected
+            // with the dest rect directly. The clone's setClip below
+            // converts this user rect back to device coordinates
+            // using the clone's (shared) transform field and origin.
+            clipRect = clipRect.intersection(userClip);
+            if (clipRect.isEmpty()) {
+                return true;
+            }
+        }
+        final SurfaceGraphics2D clone = cloneGraphics();
+        if (clone == null) {
+            return false;
+        }
+        try {
+            clone.setClip(clipRect.x, clipRect.y, clipRect.width, clipRect.height);
+            if (bgcolor != null) {
+                clone.setPaint(bgcolor);
+                clone.fillRect(destX, destY, destW, destH);
+            }
+            return clone.drawRenderedImageImpl(ri, xform);
+        } finally {
+            clone.dispose();
+        }
     }
 
     public void dispose() {

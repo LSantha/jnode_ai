@@ -21,12 +21,22 @@
 package org.jnode.awt.util;
 
 import gnu.java.awt.java2d.AbstractGraphics2D;
+import java.awt.AlphaComposite;
+import java.awt.BasicStroke;
 import java.awt.Color;
+import java.awt.Composite;
 import java.awt.Font;
+import java.awt.Graphics2D;
 import java.awt.Image;
+import java.awt.Paint;
 import java.awt.Point;
 import java.awt.Rectangle;
+import java.awt.Shape;
+import java.awt.Stroke;
 import java.awt.Toolkit;
+import java.awt.Transparency;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Area;
 import java.awt.image.BufferedImage;
 import java.awt.image.ColorModel;
 import java.awt.image.ComponentColorModel;
@@ -122,10 +132,21 @@ public abstract class AbstractSurfaceGraphics2D extends AbstractGraphics2D {
                 y = p.y;
             }
             final Raster raster = getCompatibleRaster(image);
-            Rectangle r = getClipBounds();
-            int w = Math.min(raster.getWidth(), r.width);
-            int h = Math.min(raster.getHeight(), r.height);
-            surface.drawCompatibleRaster(raster, 0, 0, x, y, w, h, null);
+            // Intersect the destination rect with the clip (device
+            // coordinates) and blit the matching source sub-rect.
+            // Previously this drew min(raster, clip) size from the
+            // raster origin at (x, y), so partial repaints (dirty
+            // regions offset from the origin) blitted the wrong
+            // sub-rectangle and left stale/ghost content behind.
+            Rectangle dstRect = new Rectangle(x, y, raster.getWidth(), raster.getHeight());
+            Rectangle clip = getClipBounds();
+            if (clip != null) {
+                dstRect = dstRect.intersection(clip);
+            }
+            if (!dstRect.isEmpty()) {
+                surface.drawCompatibleRaster(raster, dstRect.x - x, dstRect.y - y,
+                        dstRect.x, dstRect.y, dstRect.width, dstRect.height, null);
+            }
             return true;
         } catch (InterruptedException ex) {
             return false;
@@ -195,9 +216,273 @@ public abstract class AbstractSurfaceGraphics2D extends AbstractGraphics2D {
      * @param h      the height of the updated region
      */
     protected void rawUpdateRaster(Raster raster, int x, int y, int w, int h) {
+        // Destination rasters of live-raster subclasses (offscreen
+        // images) already reflect the painting; subclasses with a
+        // detached temp raster override updateRaster() to blit it.
+        // (Previously this blitted every generic-path update to the
+        // surface origin with swapped source/destination, corrupting
+        // painting done through the generic raster path.)
+    }
 
-        System.out.println("rawUpdateRaster(...)");
-        surface.drawCompatibleRaster(raster, x, y, 0, 0, w, h, null);
+    protected final AbstractSurface getSurface() {
+        return surface;
+    }
+
+    private boolean isOpaqueFastPath() {
+        final Paint p = getPaint();
+        final Color c = (p instanceof Color) ? (Color) p : null;
+        if (c == null || c.getAlpha() != 255) {
+            return false;
+        }
+        return AlphaComposite.SrcOver.equals(getComposite());
+    }
+
+    private Paint effectivePaint() {
+        final Paint p = getPaint();
+        return (p != null) ? p : getColor();
+    }
+
+    private boolean isCompositeOpaque() {
+        final Composite comp = getComposite();
+        if (comp == null) {
+            return true;
+        }
+        if (comp instanceof AlphaComposite) {
+            return ((AlphaComposite) comp).getAlpha() == 1.0f;
+        }
+        return false;
+    }
+
+    /**
+     * Rasterize a shape filled with the current paint into a temp
+     * image and blend it over the surface with the current
+     * composite. Used for gradient/translucent painting, which the
+     * inherited generic raster path (detached temp raster at wrong
+     * offsets) cannot render correctly on a surface.
+     */
+    private void rasterizeAndBlend(Shape userShape) {
+        final AffineTransform dev = new AffineTransform(getTransform());
+        final Shape deviceShape = dev.createTransformedShape(userShape);
+        final Rectangle bounds = deviceShape.getBounds();
+        if (bounds.isEmpty()) {
+            return;
+        }
+        final BufferedImage temp = new BufferedImage(bounds.width, bounds.height,
+                BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D tg = temp.createGraphics();
+        try {
+            final AffineTransform rel = new AffineTransform();
+            rel.translate(-bounds.x, -bounds.y);
+            rel.concatenate(dev);
+            tg.setTransform(rel);
+            tg.setPaint(effectivePaint());
+            tg.setComposite(AlphaComposite.Src);
+            final Shape clip = getClip();
+            if (clip != null) {
+                tg.setClip(clip);
+            }
+            tg.fill(userShape);
+        } finally {
+            tg.dispose();
+        }
+        Shape clipShape = deviceShape;
+        final Shape userClip = getClip();
+        if (userClip != null) {
+            final Area a = new Area(deviceShape);
+            a.intersect(new Area(dev.createTransformedShape(userClip)));
+            clipShape = a;
+        }
+        blendTemp(temp, bounds.x, bounds.y, clipShape);
+    }
+
+    private void blendTemp(BufferedImage temp, int dx, int dy, Shape deviceClipShape) {
+        final ColorModel cm = temp.getColorModel();
+        final Raster sr = temp.getRaster();
+        final boolean premultiplied = cm.isAlphaPremultiplied();
+        final boolean srcRule;
+        float compAlpha = 1.0f;
+        final Composite comp = getComposite();
+        if (comp instanceof AlphaComposite) {
+            final AlphaComposite ac = (AlphaComposite) comp;
+            compAlpha = ac.getAlpha();
+            srcRule = (ac.getRule() == AlphaComposite.SRC);
+        } else {
+            srcRule = false;
+        }
+        Object de = null;
+        boolean blendFailed = false;
+        outer: for (int j = 0; j < temp.getHeight(); j++) {
+            final int py = dy + j;
+            for (int i = 0; i < temp.getWidth(); i++) {
+                final int px = dx + i;
+                if ((deviceClipShape != null) && !deviceClipShape.contains(px, py)) {
+                    continue;
+                }
+                de = sr.getDataElements(i, j, de);
+                final float sa = (cm.hasAlpha() ? (cm.getAlpha(de) / 255.0f) : 1.0f) * compAlpha;
+                if (!srcRule && (sa <= 0.0f)) {
+                    continue;
+                }
+                final int dst;
+                try {
+                    dst = surface.getRGBPixel(px, py);
+                } catch (RuntimeException ex) {
+                    blendFailed = true;
+                    break outer;
+                }
+                final int dr = (dst >> 16) & 0xff;
+                final int dg = (dst >> 8) & 0xff;
+                final int db = dst & 0xff;
+                final int dstA = (dst >> 24) & 0xff;
+                final int sR = cm.getRed(de);
+                final int sG = cm.getGreen(de);
+                final int sB = cm.getBlue(de);
+                final int outR, outG, outB, outA;
+                if (premultiplied) {
+                    outR = srcRule ? clamp255(sR * compAlpha)
+                            : clamp255(sR * compAlpha + dr * (1.0f - sa));
+                    outG = srcRule ? clamp255(sG * compAlpha)
+                            : clamp255(sG * compAlpha + dg * (1.0f - sa));
+                    outB = srcRule ? clamp255(sB * compAlpha)
+                            : clamp255(sB * compAlpha + db * (1.0f - sa));
+                } else {
+                    outR = srcRule ? clamp255(sR * sa)
+                            : clamp255(sR * sa + dr * (1.0f - sa));
+                    outG = srcRule ? clamp255(sG * sa)
+                            : clamp255(sG * sa + dg * (1.0f - sa));
+                    outB = srcRule ? clamp255(sB * sa)
+                            : clamp255(sB * sa + db * (1.0f - sa));
+                }
+                outA = srcRule ? clamp255(sa * 255.0f)
+                        : clamp255(sa * 255.0f + dstA * (1.0f - sa));
+                surface.drawPixel(px, py, (outA << 24) | (outR << 16) | (outG << 8) | outB,
+                        Surface.PAINT_MODE);
+            }
+        }
+        if (blendFailed) {
+            surface.drawCompatibleRaster(temp.getRaster(), 0, 0, dx, dy,
+                    temp.getWidth(), temp.getHeight(), null);
+        }
+    }
+
+    private static int clamp255(float v) {
+        final int iv = (int) (v + 0.5f);
+        if (iv < 0) {
+            return 0;
+        }
+        return (iv > 255) ? 255 : iv;
+    }
+
+    @Override
+    public void fillRect(int x, int y, int width, int height) {
+        if (isOpaqueFastPath()) {
+            super.fillRect(x, y, width, height);
+        } else {
+            rasterizeAndBlend(new Rectangle(x, y, width, height));
+        }
+    }
+
+    @Override
+    public void fill(Shape s) {
+        if (isOpaqueFastPath()) {
+            super.fill(s);
+        } else {
+            rasterizeAndBlend(s);
+        }
+    }
+
+    @Override
+    public void draw(Shape s) {
+        final Stroke stroke = getStroke();
+        if (isOpaqueFastPath() && (stroke != null) && stroke.equals(new BasicStroke())) {
+            super.draw(s);
+        } else {
+            rasterizeAndBlend(stroke.createStrokedShape(s));
+        }
+    }
+
+    @Override
+    public boolean drawImage(Image img, int x, int y, ImageObserver obs) {
+        if ((img instanceof RenderedImage)
+                && (((RenderedImage) img).getColorModel().getTransparency() != Transparency.OPAQUE)) {
+            // Translucent source: blend via the temp-render path
+            // instead of the opaque raw blit below.
+            return drawTransformed((RenderedImage) img, img,
+                    AffineTransform.getTranslateInstance(x, y), obs,
+                    img.getWidth(obs), img.getHeight(obs));
+        }
+        return super.drawImage(img, x, y, obs);
+    }
+
+    @Override
+    public boolean drawImage(Image img, AffineTransform xform, ImageObserver obs) {
+        if (img == null) {
+            return true;
+        }
+        final int iw = img.getWidth(obs);
+        final int ih = img.getHeight(obs);
+        if ((iw <= 0) || (ih <= 0)) {
+            return false;
+        }
+        return drawTransformed(img instanceof RenderedImage ? (RenderedImage) img : null, img, xform, obs, iw, ih);
+    }
+
+    @Override
+    public void drawRenderedImage(RenderedImage img, AffineTransform xform) {
+        if (img == null) {
+            return;
+        }
+        drawTransformed(img, img instanceof Image ? (Image) img : null, xform, null,
+                img.getWidth(), img.getHeight());
+    }
+
+    private boolean drawTransformed(RenderedImage ri, Image img, AffineTransform xform,
+                                    ImageObserver obs, int iw, int ih) {
+        final AffineTransform dev = new AffineTransform(getTransform());
+        if (xform != null) {
+            dev.concatenate(xform);
+        }
+        final Rectangle bounds = dev.createTransformedShape(
+                new Rectangle(0, 0, iw, ih)).getBounds();
+        if (bounds.isEmpty()) {
+            return true;
+        }
+        final BufferedImage temp = new BufferedImage(bounds.width, bounds.height,
+                BufferedImage.TYPE_INT_ARGB);
+        final Graphics2D tg = temp.createGraphics();
+        try {
+            final AffineTransform rel = new AffineTransform();
+            rel.translate(-bounds.x, -bounds.y);
+            rel.concatenate(dev);
+            tg.setTransform(rel);
+            tg.setComposite(AlphaComposite.SrcOver);
+            final Shape clip = getClip();
+            if (clip != null) {
+                tg.setClip(clip);
+            }
+            if (ri != null) {
+                tg.drawRenderedImage(ri, new AffineTransform());
+            } else {
+                tg.drawImage(img, new AffineTransform(), obs);
+            }
+        } finally {
+            tg.dispose();
+        }
+        Shape clipShape = new Rectangle(bounds);
+        final Shape userClip = getClip();
+        if (userClip != null) {
+            // The clip is in user space: transform it by the
+            // user-to-device transform only. dev additionally contains
+            // the image-to-user xform, which would translate the clip
+            // a second time (same double-translation ghost bug as in
+            // util SurfaceGraphics2D.drawRenderedImageImpl).
+            final Area a = new Area(clipShape);
+            a.intersect(new Area(new AffineTransform(getTransform())
+                    .createTransformedShape(userClip)));
+            clipShape = a;
+        }
+        blendTemp(temp, bounds.x, bounds.y, clipShape);
+        return true;
     }
 
     // HELPER Methods:
