@@ -108,7 +108,10 @@ public class RobotAwtCommand extends AbstractCommand {
         }
     }
 
-    private Robot robot;
+    // Static so the Robot is created once per shell process:
+    // repeated construction is wasteful, and creating it while a
+    // modal dialog is up can block on EDT synchronization.
+    private static Robot robot;
 
     public RobotAwtCommand() {
         super("drive the AWT robot");
@@ -295,25 +298,37 @@ public class RobotAwtCommand extends AbstractCommand {
     }
 
     private void dumpTree() {
+        // Traverse on the EDT: component tree reads from the shell
+        // thread raced modal pumps holding the tree lock and could
+        // hang indefinitely when modal dialogs were open. The EDT
+        // always reaches the traversal between modal pump cycles.
         try {
-            final Object toolkit = Toolkit.getDefaultToolkit();
-            final Class<?> toolkitType = Class.forName("org.jnode.awt.JNodeToolkit");
-            final Object ctx = toolkitType.getMethod("getAwtContext").invoke(toolkit);
-            if (ctx == null) {
-                println("AWT is not running");
-                return;
-            }
-            println("== windows ==");
-            for (Window w : Window.getWindows()) {
-                dumpComponent(w, "W", 0);
-            }
-            final Object root = Class.forName("org.jnode.awt.JNodeAwtContext")
-                .getMethod("getAwtRoot").invoke(ctx);
-            println("== awt root ==");
-            dumpComponent((Component) root, "R", 0);
+            javax.swing.SwingUtilities.invokeAndWait(new Runnable() {
+                public void run() {
+                    try {
+                        final Object toolkit = Toolkit.getDefaultToolkit();
+                        final Class<?> toolkitType = Class.forName("org.jnode.awt.JNodeToolkit");
+                        final Object ctx = toolkitType.getMethod("getAwtContext").invoke(toolkit);
+                        if (ctx == null) {
+                            println("AWT is not running");
+                            return;
+                        }
+                        println("== windows ==");
+                        for (Window w : Window.getWindows()) {
+                            dumpComponent(w, "W", 0);
+                        }
+                        final Object root = Class.forName("org.jnode.awt.JNodeAwtContext")
+                            .getMethod("getAwtRoot").invoke(ctx);
+                        println("== awt root ==");
+                        dumpComponent((Component) root, "R", 0);
+                    } catch (Throwable ex) {
+                        println("dump failed: " + ex);
+                        ex.printStackTrace(getError().getPrintWriter());
+                    }
+                }
+            });
         } catch (Throwable ex) {
             println("dump failed: " + ex);
-            ex.printStackTrace(getError().getPrintWriter());
         }
     }
 
