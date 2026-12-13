@@ -613,6 +613,8 @@ public final class SwingToolkit extends JNodeToolkit {
                     p = new Point(x, y);
                     SwingUtilities.convertPointFromScreen(p, base);
                     comp = SwingUtilities.getDeepestComponentAt(base, p.x, p.y);
+                } else if (comp != null) {
+                    comp = deepestInScroller(comp, x, y);
                 }
             }
         } else {
@@ -672,8 +674,42 @@ public final class SwingToolkit extends JNodeToolkit {
                 }
               }
             }
+            if (comp != null) {
+                comp = deepestInScroller(comp, x, y);
+            }
         }
         return comp;
+    }
+
+    // The AWT-side searches cannot see Swing-only components
+    // inside a wrapper peer (e.g. the scroll bars of the
+    // JScrollPane wrapping a List/TextArea peer): presses there
+    // landed on the wrapped component instead (scrollbar drags
+    // became row drag-selections). When the found component's
+    // peer is a JScrollPane view, descend into the wrapper and
+    // return the deeper Swing component actually hit.
+    private static Component deepestInScroller(Component comp, int x, int y) {
+        if (!(comp.getPeer() instanceof SwingComponentPeer)) {
+            return comp;
+        }
+        final javax.swing.JComponent peerComp =
+            (javax.swing.JComponent) ((SwingComponentPeer<?, ?>) comp.getPeer()).peerComponent;
+        javax.swing.JScrollPane scroller = null;
+        if (peerComp instanceof javax.swing.JScrollPane) {
+            scroller = (javax.swing.JScrollPane) peerComp;
+        } else if (peerComp.getParent() instanceof javax.swing.JViewport
+                && ((javax.swing.JViewport) peerComp.getParent()).getView() == peerComp
+                && peerComp.getParent().getParent() instanceof javax.swing.JScrollPane) {
+            scroller = (javax.swing.JScrollPane) peerComp.getParent().getParent();
+        }
+        if (scroller == null) {
+            return comp;
+        }
+        final Point p2 = new Point(x, y);
+        SwingUtilities.convertPointFromScreen(p2, scroller);
+        final Component deep =
+            SwingUtilities.getDeepestComponentAt(scroller, p2.x, p2.y);
+        return (deep != null && deep != scroller) ? deep : comp;
     }
 
     public void activateWindow(Component comp) {
