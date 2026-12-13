@@ -61,6 +61,22 @@ final class SwingContainerLayout implements LayoutManager {
         }
     }
 
+    private static ISwingPeer<?> findPeer(Component comp, int depth) {
+        if (comp instanceof ISwingPeer) {
+            return (ISwingPeer<?>) comp;
+        }
+        if (depth > 0 && comp instanceof Container) {
+            final Container cont = (Container) comp;
+            for (int i = 0; i < cont.getComponentCount(); i++) {
+                final ISwingPeer<?> found = findPeer(cont.getComponent(i), depth - 1);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
     private final void doLayout(Container parent) {
         awtContainer.doLayout();
 
@@ -74,6 +90,18 @@ final class SwingContainerLayout implements LayoutManager {
                 final Component awtComp = ((ISwingPeer<?>) child)
                     .getAWTComponent();
                 child.setLocation(awtComp.getX() - dx, awtComp.getY() - dy);
+            } else {
+                // Wrapper child (e.g. the JScrollPane around a
+                // TextArea or List peer component): the peer's
+                // reshape() only sizes the inner component, so
+                // size and place the wrapper from the peer
+                // descendant's AWT bounds. Depth-limited search.
+                final ISwingPeer<?> peerChild = findPeer(child, 4);
+                if (peerChild != null) {
+                    final Component awtComp = peerChild.getAWTComponent();
+                    child.setLocation(awtComp.getX() - dx, awtComp.getY() - dy);
+                    child.setSize(awtComp.getWidth(), awtComp.getHeight());
+                }
             }
         }
     }
