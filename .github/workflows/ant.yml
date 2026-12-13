@@ -214,7 +214,11 @@ jobs:
           echo "Starting JNode 32-bit L2/L2 in QEMU (attempt $attempt)"
           rm -f /tmp/com1-l2.txt
           touch /tmp/com1-l2.txt
-          qemu-system-x86_64 -cdrom /tmp/jnode-ci-l2.iso -m 1024 -M pc -cpu pentium -boot once=d,menu=off -net none -serial file:/tmp/com1-l2.txt -display none &
+          # L2/L2 needs more heap than L1A: the compiler allocates IR/SSA for
+          # the whole classlib during boot, and at 1024MB the guest thrashes
+          # in <oom/><mark/><sweep/> loops instead of finishing (CI run
+          # 49100565064). 2048MB is the size the L2/L2 boot was verified with.
+          qemu-system-x86_64 -cdrom /tmp/jnode-ci-l2.iso -m 2048 -M pc -cpu pentium -boot once=d,menu=off -net none -serial file:/tmp/com1-l2.txt -display none &
           qemu_pid=$!
           sleep 1
 
