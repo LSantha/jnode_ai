@@ -46,6 +46,7 @@
     <application name="AWT menu test"  class="org.jnode.test.gui.AWTMenuTest"/>
     <application name="AWT frame test" class="org.jnode.test.gui.AWTFrameTest"/>
     <application name="AWT demo"       class="org.jnode.test.gui.AWTDemo"/>
+    <application name="AWT Compendium" class="org.jnode.test.gui.AwtCompendium"/>
     <application name="Swing test"     class="org.jnode.test.gui.SwingTest"/>
     <application name="Swing menu test" class="org.jnode.test.gui.SwingMenuTest"/>
     <application name="Console"        class="org.jnode.test.gui.ConsoleTest"/>
@@ -70,6 +71,7 @@
     <alias name="AWTMenuTest"   class="org.jnode.test.gui.AWTMenuTest"/>
     <alias name="AWTMenuBuilderTest"   class="org.jnode.test.gui.AWTMenuBuilderTest"/>      
     <alias name="AWTDemo"       class="org.jnode.test.gui.AWTDemo"/>
+    <alias name="AwtCompendium" class="org.jnode.test.gui.AwtCompendium"/>
     <alias name="JTableTest"    class="org.jnode.test.gui.JTableTest"/>
     <alias name="JTreeTest"     class="org.jnode.test.gui.JTreeTest"/>
     <alias name="DialogTest"    class="org.jnode.test.gui.DialogTest"/>
