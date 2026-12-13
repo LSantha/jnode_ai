@@ -143,7 +143,12 @@ public final class IRRangeAnalysis {
      * pass entirely.
      */
     public static java.util.HashSet markElidableGuards(IRControlFlowGraph cfg, VmByteCode bc) {
-        if (!bootTraceOn && !"false".equals(org.jnode.vm.compiler.CompilerFlags.L2_BCE_TRACE)) {
+        // Opt-in only: the trace must be explicitly requested with
+        // jnode.l2.trace=true at build time. The old test was
+        // `!"false".equals(...)`, which ALSO enabled the trace when the flag
+        // was unset (the normal case on CI/fresh checkouts) and produced the
+        // BCE-IN/BCE-marks spam in every boot log.
+        if (!bootTraceOn && "true".equals(org.jnode.vm.compiler.CompilerFlags.L2_BCE_TRACE)) {
             // Tracing defaults off for ordinary builds; a boot diagnosis
             // sets jnode.l2.trace=true at build time. There is deliberately
             // NO runtime in-VM detection here (VmUtils.getVm() != null is

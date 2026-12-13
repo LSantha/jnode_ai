@@ -339,7 +339,10 @@ public class X86Level2Compiler extends AbstractX86Compiler {
                 // addresses, so it MUST stay right after deSSAAndFixup
                 // (before fixupAddresses runs inside that call) and only
                 // sets consult state on the generator.
-                if (!"false".equals(CompilerFlags.L2_BCE)) {
+                // ANCHOR-L2-256 (cold fast path): skip the interval analysis
+                // for tiny methods, where it costs more than it saves (it is
+                // the dominant per-method JIT cost for them).
+                if (!"false".equals(CompilerFlags.L2_BCE) && !coldFast(bytecode)) {
                     x86cg.setGuardElideAddresses(IRRangeAnalysis.markElidableGuards(cfg, bytecode));
                 }
 
@@ -503,6 +506,27 @@ public class X86Level2Compiler extends AbstractX86Compiler {
      * so drop them (with assignQuad repair) and re-run DCE before the
      * def-use chains are removed.
      */
+    /**
+     * ANCHOR-L2-256 (cold fast path): true when the interval range analysis
+     * should be skipped for this method. Controlled by jnode.l2.coldfast
+     * (default on) and jnode.l2.coldfast.bytes (default 64); a method is
+     * "cold" only when its bytecode is smaller than that threshold. All other
+     * passes still run, so this only costs bounds-check elision on tiny
+     * methods, never correctness.
+     */
+    public static boolean coldFast(VmByteCode bytecode) {
+        if ("false".equals(CompilerFlags.L2_COLDFAST)) {
+            return false;
+        }
+        int threshold = 64;
+        try {
+            threshold = Integer.parseInt(CompilerFlags.L2_COLDFAST_BYTES);
+        } catch (NumberFormatException e) {
+            // unresolved token on a fresh checkout: keep the default
+        }
+        return bytecode.getLength() < threshold;
+    }
+
     public static void deSSAAndFixup(IRControlFlowGraph cfg) {
         cfg.deconstrucSSA();
         removeSelfCopies(cfg);

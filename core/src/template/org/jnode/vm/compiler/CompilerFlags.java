@@ -109,6 +109,21 @@ public final class CompilerFlags {
      * and sweeps unreachable blocks after deSSA. */
     public static String L2_BRANCHFOLD = "@jnode.l2.branchfold@";
 
+    /** jnode.l2.coldfast: "true" (default) skips the expensive interval
+     * range analysis (IRRangeAnalysis.buildInState) for methods whose
+     * bytecode is smaller than jnode.l2.coldfast.bytes (default 64). Those
+     * methods still get every other pass (SSA, folding, DCE, deSSA,
+     * allocation, emission), only bounds-check elision is skipped -- the
+     * interval analysis costs more than it saves on tiny methods, and it is
+     * the dominant per-method JIT cost for them (seen in guest KDB during
+     * long L2 compiles). "false" runs the analysis for every method. */
+    public static String L2_COLDFAST = "@jnode.l2.coldfast@";
+
+    /** jnode.l2.coldfast.bytes: the size threshold (in bytecode bytes) under
+     * which the range analysis is skipped when jnode.l2.coldfast is on.
+     * Default 64. Methods at or above this size always get the analysis. */
+    public static String L2_COLDFAST_BYTES = "@jnode.l2.coldfast.bytes@";
+
     /** jnode.dump.methodmap: "true" logs the bootstrap method map. */
     public static String L2_DUMP_METHODMAP = "@jnode.dump.methodmap@";
 }

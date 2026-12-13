@@ -1746,6 +1746,32 @@ public class L2PipelineTest {
         }
     }
 
+    /**
+     * ANCHOR-L2-256 (cold fast path): tiny methods skip the interval range
+     * analysis (the dominant per-method JIT cost for them) while large
+     * methods keep it. Red proof: with jnode.l2.coldfast=false the small
+     * array-length-bound loop's `$$cbfailed` label disappears (the analysis
+     * runs and elides the guard); with it enabled the label stays (the
+     * analysis is skipped), and the large loop is still elided either way.
+     */
+    @Test
+    public void testColdFastSkipsRangeAnalysisForSmallMethods() throws Exception {
+        final String defaultFlag = org.jnode.vm.compiler.CompilerFlags.L2_COLDFAST;
+        try {
+            org.jnode.vm.compiler.CompilerFlags.L2_COLDFAST = "false";
+            assertFalse("with the fast path disabled, small methods still get the analysis",
+                X86Level2Compiler.coldFast(findMethod("smallArrayLoop").getBytecode()));
+
+            org.jnode.vm.compiler.CompilerFlags.L2_COLDFAST = "true";
+            assertTrue("with the fast path enabled, small methods skip the analysis",
+                X86Level2Compiler.coldFast(findMethod("smallArrayLoop").getBytecode()));
+            assertFalse("with the fast path enabled, large methods still get the analysis",
+                X86Level2Compiler.coldFast(findMethod("largeArrayLoop").getBytecode()));
+        } finally {
+            org.jnode.vm.compiler.CompilerFlags.L2_COLDFAST = defaultFlag;
+        }
+    }
+
     private static IRControlFlowGraph runToPostDessa(VmMethod m) throws Exception {
         IRControlFlowGraph cfg = runToPostDce(m);
         X86Level2Compiler.deSSAAndFixup(cfg);

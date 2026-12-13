@@ -165,6 +165,8 @@
         <token name="@jnode.l2.trapreg@" value="${jnode.l2.trapreg}"/>
         <token name="@jnode.l2.arrayforce@" value="${jnode.l2.arrayforce}"/>
         <token name="@jnode.l2.branchfold@" value="${jnode.l2.branchfold}"/>
+        <token name="@jnode.l2.coldfast@" value="${jnode.l2.coldfast}"/>
+        <token name="@jnode.l2.coldfast.bytes@" value="${jnode.l2.coldfast.bytes}"/>
         <token name="@jnode.dump.methodmap@" value="${jnode.dump.methodmap}"/>
     </template>
   </target>

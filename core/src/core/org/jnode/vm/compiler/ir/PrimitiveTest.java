@@ -1698,4 +1698,35 @@ public class PrimitiveTest {
             return -1;
         }
     }
+
+    /**
+     * ANCHOR-L2-256 (cold fast path) fixtures: a small array-length-bound
+     * loop (< 64 bytecode bytes) and a large one (>= 64), used to prove the
+     * interval analysis is skipped for the small method and kept for the
+     * large one. The elision removes the `$$cbfailed` bounds-check label.
+     */
+    public static int smallArrayLoop(int[] unused) {
+        int[] a = new int[8];
+        int s = 0;
+        for (int i = 0; i < a.length; i++) {
+            s += a[i];
+        }
+        return s;
+    }
+
+    public static int largeArrayLoop(int[] unused) {
+        int[] a = new int[8];
+        int s = 0;
+        for (int i = 0; i < a.length; i++) {
+            s += a[i];
+            s += a[i] * 2;
+            s += a[i] * 3;
+            s += a[i] * 4;
+            s += a[i] * 5;
+            s += a[i] * 6;
+            s += a[i] * 7;
+            s += a[i] * 8;
+        }
+        return s;
+    }
 }
