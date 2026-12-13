@@ -446,7 +446,16 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
             final JNodeAwtContext ctx = toolkit.getAwtContext();
             final javax.swing.JComponent root = (ctx != null) ? ctx.getAwtRoot() : null;
             if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
+                // Expand the damage rect a little: popup windows
+                // paint a border/shadow a few pixels outside their
+                // peer bounds, so after a submenu switch the old
+                // popup's edge strip (outside the new damage rect)
+                // was never repainted and lingered as a sliver.
                 final Rectangle r = event.getUpdateRect();
+                r.x = Math.max(0, r.x - 8);
+                r.y = Math.max(0, r.y - 8);
+                r.width += 16;
+                r.height += 16;
                 g.setClip(r.x, r.y, r.width, r.height);
                 root.paint(g);
                 repaintPopupsOnTop();

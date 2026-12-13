@@ -38,6 +38,23 @@ final class SwingWindowPeer extends SwingBaseWindowPeer<Window, SwingWindow>
 
     public SwingWindowPeer(SwingToolkit toolkit, Window window) {
         super(toolkit, window, new SwingWindow(window));
+        // Popup windows paint a few pixels outside their peer
+        // bounds (border/shadow offset by the peer insets), so
+        // the normal damage rect on hide leaves an edge strip of
+        // the old popup behind after a submenu switch. Repaint
+        // the desktop area expanded by that margin on hide.
+        peerComponent.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentHidden(java.awt.event.ComponentEvent e) {
+                final java.awt.Rectangle r = peerComponent.getBounds();
+                final javax.swing.JDesktopPane desktop =
+                    peerComponent.getDesktopPane();
+                if (desktop != null) {
+                    desktop.repaint(Math.max(0, r.x - 8), Math.max(0, r.y - 8),
+                        r.width + 16, r.height + 16);
+                }
+            }
+        });
         addToDesktop();
     }
 }

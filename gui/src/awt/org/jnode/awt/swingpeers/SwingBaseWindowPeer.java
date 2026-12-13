@@ -77,6 +77,17 @@ abstract class SwingBaseWindowPeer<awtT extends Window, swingPeerT extends Swing
         Runnable run = new Runnable() {
             public void run() {
                 final JDesktopPane desktop = toolkit.getAwtContext().getDesktop();
+                if (peerComponent.getX() == 0 && peerComponent.getY() == 0) {
+                    // Windows shown without an explicit location all
+                    // landed at (0,0), stacking exactly on top of
+                    // each other (nested modal dialogs were
+                    // indistinguishable). Cascade by the number of
+                    // frames already on the desktop.
+                    final int cascade = (desktop.getComponents().length % 8) * 24;
+                    if (cascade != 0) {
+                        peerComponent.setLocation(cascade, cascade);
+                    }
+                }
                 desktop.add(peerComponent);
                 try {
                     peerComponent.setSelected(true);
