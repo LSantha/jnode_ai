@@ -503,9 +503,13 @@ int_stack_overflow:
 	; 0x08000000, so a corrupt chain stops instead of faulting here.
 	; Diagnostic only; remove together with ANCHOR-L2-190.
 	PRINT_STR so_chain_msg
+%ifdef BITS32
+	; The frame-chain dump is 32-bit only: it walks L2's 32-bit frame layout
+	; with 32-bit registers, and 64-bit yasm rejects push esi/mov esi,dword[...].
 	mov esi,[ABP+OLD_EBP]
 	mov ebx,[ABP+OLD_ESP]
 	call printEbpChain
+%endif
 	cmp GET_OLD_CS,USER_CS
 	jne doFatal_stack_overflow
 	mov AAX,CURRENTTHREAD
@@ -540,6 +544,7 @@ so_chain_msg:		db 0xd,0xa,'chain(ebp,codeId):',0
 deadLock_msg:		db 'Very likely deadlock detected: ',0
 die_chain_msg:	db 0xd,0xa,'dieChain(ebp,codeId):',0
 
+%ifdef BITS32
 ; -----------------------------------------------
 ; ANCHOR-L2-191/192: print the Java frame chain. Shared by the stack
 ; overflow handler and int_die, because "which methods are on the stack"
@@ -555,6 +560,7 @@ die_chain_msg:	db 0xd,0xa,'dieChain(ebp,codeId):',0
 ; Guards: max 200 frames, ebp never below the bound, ebp below 0x08000000,
 ; so a corrupt chain stops instead of faulting here.
 ; Diagnostic only; remove together with ANCHOR-L2-190.
+; 32-bit only (see the call site): 64-bit uses a different frame layout.
 ; -----------------------------------------------
 printEbpChain:
 	push edx
@@ -587,4 +593,5 @@ epc_loop:
 epc_done:
 	pop edx
 	ret
+%endif ; BITS32
 
