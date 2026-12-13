@@ -53,6 +53,16 @@ final class SwingLabelPeer extends SwingComponentPeer<Label, SwingLabel>
      */
     public void setText(String text) {
         peerComponent.setText(text);
+        // Repaint through the peer paint path when showing: the
+        // Swing repaint-manager path does not reliably repaint
+        // label text changes in this peer stack. Guarded by
+        // isShowing(): posts during construction (before the
+        // window is shown, incl. labels in hidden cards) flooded
+        // the queue and painted stale content over the desktop
+        // at startup.
+        if (peerComponent.isShowing()) {
+            postPaintEvent();
+        }
     }
 
     /**

@@ -90,6 +90,12 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
         SwingToolkit.copyAwtProperties(target, swingPeer);
         setBounds(target.getX(), target.getY(), target.getWidth(),
             target.getHeight());
+        // Sync visibility: a component hidden before its peer was
+        // created (e.g. the non-current cards of a CardLayout at
+        // add time) would otherwise keep a visible peer component
+        // that paints over the actually visible card (Swing paints
+        // first-added children last, i.e. on top).
+        swingPeer.setVisible(target.isVisible());
     }
 
     public boolean canDetermineObscurity() {
@@ -257,6 +263,37 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
         return peerComponent.getPreferredSize();
     }
 
+    // Paint an AWT Canvas target whose paint() the component
+    // dispatch will not invoke. This classlib's
+    // Component.eventTypeEnabled has no PaintEvent case, so once a
+    // component has any listener (newEventsOnly) the dispatch
+    // never delivers the paint event to processEvent and a custom
+    // Canvas.paint() would never run at all; listenerless canvases
+    // are painted by the legacy-event path instead. Paint the
+    // target here (same origin and size as the peer component)
+    // only when listeners are registered, i.e. the legacy path
+    // will not paint it, to avoid painting twice (which would
+    // cancel XOR-mode drawing).
+    private void paintTargetCanvas(PaintEvent event, Graphics g, boolean paint) {
+        if (targetComponent instanceof java.awt.Canvas) {
+            final java.awt.Canvas canvas = (java.awt.Canvas) targetComponent;
+            final boolean hasListeners =
+                canvas.getMouseListeners().length > 0
+                || canvas.getMouseMotionListeners().length > 0
+                || canvas.getMouseWheelListeners().length > 0
+                || canvas.getComponentListeners().length > 0
+                || canvas.getFocusListeners().length > 0
+                || canvas.getKeyListeners().length > 0;
+            if (hasListeners) {
+                if (paint) {
+                    canvas.paint(g);
+                } else {
+                    canvas.update(g);
+                }
+            }
+        }
+    }
+
     /**
      * Response on paint events.
      */
@@ -269,6 +306,7 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
             if (event.getID() == PaintEvent.PAINT) {
                 if (!(targetComponent instanceof java.awt.Window))
                     peerComponent.paint(g);
+                paintTargetCanvas(event, g, true);
                 //todo isolates related
                 //if(targetComponent instanceof RootPaneContainer) {
                 //      JRootPane jRootPane = ((RootPaneContainer) targetComponent).getRootPane();
@@ -277,6 +315,7 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
             } else {
                 if (!(targetComponent instanceof java.awt.Window))
                     peerComponent.update(g);
+                paintTargetCanvas(event, g, false);
                 //todo isolates related
                 //if(targetComponent instanceof RootPaneContainer)
                 //  ((RootPaneContainer) targetComponent).getRootPane().update(g);
@@ -532,7 +571,48 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
     }
 
     public void setVisible(boolean b) {
+        final boolean wasVisible = peerComponent.isVisible();
         peerComponent.setVisible(b);
+        if (b && !wasVisible) {
+            // Repaint the newly shown component through the peer
+            // paint path. The Swing repaint-manager path alone
+            // does not reliably paint a component that becomes
+            // visible inside an already-showing window (e.g. the
+            // incoming card of a CardLayout switch kept showing
+            // the previous card's pixels), whereas a PaintEvent
+            // paints this component's subtree directly. Only on
+            // an actual false->true transition: posting on every
+            // setVisible(true) floods the queue during initial
+            // show/validate cascades (peer components are created
+            // visible, so the initial show is not a transition).
+            postPaintEvent();
+            postPaintEventsToCanvasDescendants(targetComponent);
+        }
+    }
+
+    // An ancestor becoming visible does not generate paint events
+    // for descendant canvases (only the ancestor's own peer paint
+    // runs, which paints the empty Swing peer component), leaving
+    // custom Canvas.paint() content blank until an explicit
+    // repaint. Post a paint event to each visible Canvas
+    // descendant so its paint() runs when an ancestor is shown.
+    private void postPaintEventsToCanvasDescendants(Component comp) {
+        if (!(comp instanceof java.awt.Container)) {
+            return;
+        }
+        for (Component child : ((java.awt.Container) comp).getComponents()) {
+            if (!child.isVisible()) {
+                continue;
+            }
+            if (child instanceof java.awt.Canvas) {
+                final java.awt.peer.ComponentPeer p = child.getPeer();
+                if (p instanceof SwingComponentPeer) {
+                    ((SwingComponentPeer) p).postPaintEvent();
+                }
+            } else {
+                postPaintEventsToCanvasDescendants(child);
+            }
+        }
     }
 
     public final void show() {
