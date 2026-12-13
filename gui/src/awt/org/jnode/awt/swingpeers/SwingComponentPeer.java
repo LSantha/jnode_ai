@@ -294,6 +294,35 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
         }
     }
 
+    // Mouse coordinates are in the source component's local
+    // space, but the AWT component and its peer component sit at
+    // different on-screen origins (accumulated container insets),
+    // so forwarding an event across the boundary without
+    // translation shifts hit-testing by that delta (list rows
+    // off by one, caret positions off, etc.). Translate through
+    // SwingUtilities.convertPoint, which uses on-screen locations.
+    static AWTEvent translateMouseEvent(
+            AWTEvent event, java.awt.Component newSource) {
+        if (!(event instanceof java.awt.event.MouseEvent)
+                || event instanceof java.awt.event.MouseWheelEvent
+                || !(event.getSource() instanceof java.awt.Component)) {
+            return event;
+        }
+        final java.awt.event.MouseEvent me = (java.awt.event.MouseEvent) event;
+        try {
+            final java.awt.Point p = javax.swing.SwingUtilities.convertPoint(
+                (java.awt.Component) me.getSource(), me.getX(), me.getY(), newSource);
+            if (p.x == me.getX() && p.y == me.getY() && newSource == me.getSource()) {
+                return me;
+            }
+            return new java.awt.event.MouseEvent(newSource, me.getID(),
+                me.getWhen(), me.getModifiers(), p.x, p.y,
+                me.getClickCount(), me.isPopupTrigger(), me.getButton());
+        } catch (java.awt.IllegalComponentStateException ex) {
+            return me;
+        }
+    }
+
     /**
      * Response on paint events.
      */
@@ -341,6 +370,7 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
             }
             default: {
                 if (event.getSource() == targetComponent) {
+                    event = translateMouseEvent(event, peerComponent);
                     event.setSource(peerComponent);
                 }
                 if (event.getID() == MouseEvent.MOUSE_ENTERED) {
@@ -518,6 +548,17 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
         final int oldHeight = peerComponent.getHeight();
         isReshapeInProgress = true;
         peerComponent.setBounds(x, y, width, height);
+        // If this component is the view of a JScrollPane wrapper
+        // (TextArea/List peers), resize the wrapper with it: the
+        // container layout only sets the wrapper's location (and
+        // size only when it next validates), so wrapper bounds
+        // otherwise lag behind AWT bounds changes.
+        final java.awt.Container parent = peerComponent.getParent();
+        if (parent instanceof javax.swing.JViewport
+                && ((javax.swing.JViewport) parent).getView() == peerComponent
+                && parent.getParent() != null) {
+            parent.getParent().setBounds(x, y, width, height);
+        }
         isReshapeInProgress = false;
         fireComponentEvent(oldWidth, width, oldHeight, height);
     }

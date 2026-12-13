@@ -262,7 +262,11 @@ final class SwingList extends JList implements ISwingPeer<List> {
         // left the JList unresponsive to keys. Then forward to
         // the AWT component for listener/state sync.
         super.processEvent(event);
-        awtComponent.dispatchEvent(SwingToolkit.convertEvent(event, awtComponent));
+        // Forward in the AWT component's coordinate space (the
+        // peer and target origins differ by accumulated insets).
+        final AWTEvent translated =
+            SwingComponentPeer.translateMouseEvent(event, awtComponent);
+        awtComponent.dispatchEvent(SwingToolkit.convertEvent(translated, awtComponent));
     }
 
     /**
