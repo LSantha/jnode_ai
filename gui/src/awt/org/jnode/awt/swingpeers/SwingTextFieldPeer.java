@@ -45,6 +45,10 @@ final class SwingTextFieldPeer extends
         setText(textField.getText());
         peerComponent.setColumns(textField.getColumns());
         setEditable(textField.isEditable());
+        // Apply state set on the component before the peer existed
+        // (setEchoChar before addNotify would otherwise be lost).
+        setEchoCharacter(textField.getEchoChar());
+        setEnabled(textField.isEnabled());
     }
 
     /**

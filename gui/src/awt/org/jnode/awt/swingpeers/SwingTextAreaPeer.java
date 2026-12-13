@@ -71,6 +71,7 @@ final class SwingTextAreaPeer extends
         jta.setRows(textArea.getRows());
         jta.setColumns(textArea.getColumns());
         setEditable(textArea.isEditable());
+        setEnabled(textArea.isEnabled());
     }
 
     /**
