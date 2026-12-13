@@ -160,7 +160,13 @@ public class AWTDemo {
             setMenuBar(mb);
 
             String version = System.getProperty("gnu.classpath.version");
-            add(new Label("GNU Classpath " + version), "North");
+            if (version == null || version.indexOf('@') >= 0) {
+                // classlib leaves the @VERSION@ placeholder unsubstituted
+                version = "";
+            } else {
+                version = " " + version;
+            }
+            add(new Label("GNU Classpath" + version), "North");
 
             closeButton = new Button("Close");
             closeButton.addActionListener(this);

@@ -30,7 +30,7 @@ import javax.swing.JInternalFrame;
  */
 public class JDPTest {
     public static void main(String[] args) {
-        Frame wnd = new Frame();
+        Frame wnd = new Frame("JDPTest");
         try {
             wnd.setSize(600, 400);
             JDesktopPane jdtp = new JDesktopPane();
