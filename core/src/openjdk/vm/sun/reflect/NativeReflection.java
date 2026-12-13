@@ -40,6 +40,21 @@ class NativeReflection {
     }
 
     /**
+     * No-arg variant used by {@code MethodHandles.lookup()} (Java 8 API).
+     * Returns the class of the caller of the caller of this method.
+     *
+     * @see Reflection#getCallerClass()
+     */
+    static Class<?> getCallerClass() {
+        // getRealClassContext()[0] is this native stub's frame,
+        // [1] is sun.reflect.Reflection.getCallerClass(),
+        // [2] is the caller of getCallerClass() (e.g. MethodHandles.lookup()),
+        // [3] is the class we need.
+        final Class<?>[] ctx = VmSystem.getRealClassContext();
+        return ctx[Math.min(3, ctx.length - 1)];
+    }
+
+    /**
      *
      * @param c
      * @return

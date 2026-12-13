@@ -42,6 +42,10 @@
       <export name="com.sun.security.auth.UserPrincipal"/>
       
 	  <export name="sun.awt.EventListenerAggregate" />
+      <export name="sun.invoke.*"/>
+      <export name="sun.invoke.anon.*"/>
+      <export name="sun.invoke.empty.*"/>
+      <export name="sun.invoke.util.*"/>
       <export name="sun.misc.*"/>
       <export name="sun.reflect.*"/>
       <export name="sun.reflect.annotation.*"/>
@@ -123,6 +127,7 @@
       <export name="java.lang.*"/>
       <export name="java.lang.annotation.*"/>
       <export name="java.lang.instrument.*"/>
+      <export name="java.lang.invoke.*"/>
       <export name="java.lang.ref.*"/>
       <export name="java.lang.reflect.*"/>
       <export name="java.math.*"/>

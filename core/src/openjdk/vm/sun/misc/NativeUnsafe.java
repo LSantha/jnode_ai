@@ -589,6 +589,10 @@ class NativeUnsafe {
         VmType.fromClass(c).initialize();
     }
 
+    public static boolean shouldBeInitialized(Unsafe instance, Class<?> c) {
+        return !VmType.fromClass(c).isInitialized();
+    }
+
     public static int arrayBaseOffset(Unsafe instance, Class<?> arrayClass) {
         return VmArray.DATA_OFFSET * VmProcessor.current().getArchitecture().getReferenceSize();
     }
