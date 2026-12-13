@@ -27,7 +27,6 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Point;
-import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
@@ -289,10 +288,6 @@ public class Desktop implements Runnable {
          */
         public void deiconifyFrame(JInternalFrame frame) {
             final JDesktopPane p = frame.getDesktopPane();
-            final JInternalFrame.JDesktopIcon icon = frame.getDesktopIcon();
-            if (icon != null && icon.getParent() != null) {
-                icon.getParent().remove(icon);
-            }
             frame.setVisible(true);
             if (p != null) {
                 p.setSelectedFrame(frame);
@@ -303,76 +298,16 @@ public class Desktop implements Runnable {
          * @see javax.swing.DesktopManager#iconifyFrame(javax.swing.JInternalFrame)
          */
         public void iconifyFrame(JInternalFrame frame) {
-            // Show the frame's desktop icon (like
-            // DefaultDesktopManager) but keep the frame itself in
-            // the desktop pane: removing it (the default
-            // behaviour) also removes its taskbar button via the
-            // container listener, leaving the desktop icon (whose
-            // double-click handler misses presses on its title
-            // pane child) as the only restore path. Hiding alone
-            // (the previous behaviour) left iconified windows
-            // with no visible affordance on the desktop at all,
-            // so iconify looked inert.
-            final java.awt.Container c = frame.getParent();
+            // Hide only: no desktop icon. The taskbar button is
+            // the restore path for iconified windows; a desktop
+            // icon would duplicate that affordance.
             final JDesktopPane p = frame.getDesktopPane();
-            if (c != null && p != null) {
-                final JInternalFrame.JDesktopIcon icon = frame.getDesktopIcon();
-                final Rectangle r = getBoundsForIconOf(frame);
-                icon.setBounds(r.x, r.y, r.width, r.height);
-                // Validate before adding, like
-                // DefaultDesktopManager: in JNode's hw/lw mixing
-                // an icon validated only after adding never paints.
-                icon.revalidate();
-                if (c instanceof javax.swing.JLayeredPane) {
-                    final javax.swing.JLayeredPane lp = (javax.swing.JLayeredPane) c;
-                    lp.putLayer(icon, lp.getLayer(frame));
-                }
-                // Hide the frame before showing the icon:
-                // JInternalFrame.hide() also hides the desktop
-                // icon when iconified, so hiding after adding
-                // would undo the icon again.
-                frame.setVisible(false);
-                c.add(icon);
-                // Double-click on the icon must restore the frame.
-                // The icon UI's own mouse handler sits on the
-                // JDesktopIcon, but presses land on its title pane
-                // child (which does not deiconify on double-click),
-                // so install the gesture there ourselves, once.
-                if (icon.getClientProperty("jnode.iconDblClick") == null) {
-                    icon.putClientProperty("jnode.iconDblClick", Boolean.TRUE);
-                    installIconDoubleClick(icon, frame);
-                }
-                icon.setVisible(true);
-                c.repaint(r.x, r.y, r.width, r.height);
-            } else {
-                frame.setVisible(false);
-            }
+            frame.setVisible(false);
             if ((p != null) && (p.getSelectedFrame() == frame)) {
                 p.setSelectedFrame(null);
             }
         }
     }
-
-        private void installIconDoubleClick(java.awt.Component comp, final JInternalFrame frame) {
-            if (comp.getClass().getName().indexOf("TitlePane") >= 0) {
-                comp.addMouseListener(new java.awt.event.MouseAdapter() {
-                    public void mouseClicked(java.awt.event.MouseEvent e) {
-                        if (e.getClickCount() >= 2 && frame.isIcon()) {
-                            try {
-                                frame.setIcon(false);
-                            } catch (java.beans.PropertyVetoException ex) {
-                                //ignore
-                            }
-                        }
-                    }
-                });
-            }
-            if (comp instanceof java.awt.Container) {
-                for (java.awt.Component child : ((java.awt.Container) comp).getComponents()) {
-                    installIconDoubleClick(child, frame);
-                }
-            }
-        }
 
     void enableBackgroundImage(boolean b) {
         if (b) desktopFrame.setBackgroundImage(loadImage("JNode_logo_trans.png"));
