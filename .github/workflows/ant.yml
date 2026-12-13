@@ -155,6 +155,94 @@ jobs:
         path: /tmp/com1.txt
       if: always()
 
+  boot32-L2:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    - name: Set up JDK 8
+      uses: actions/setup-java@v4
+      with:
+        java-version: '8'
+        distribution: 'zulu'
+    - name: Install system dependencies
+      run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 xorriso nasm yasm
+
+    - name: Download build artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: jnode-build
+
+    - name: Build pure L2/L2 ISO (32-bit)
+      run: |
+        # Reuse the main build's classlib artifacts, but compile the whole
+        # bootimage AND the runtime JIT with L2 (no L1A fallback anywhere).
+        # mk-ox-iso drops the bootimage dir + both kernel blobs first, so the
+        # L1A image from the main build cannot be reused by accident.
+        OX_ISO_OUT=/tmp/jnode-l2-base.iso \
+        OX_CONF_DIR="$PWD/tests/l2oracle/conf-x86" \
+        OX_COMPILER_FLAGS="-Djnode.compiler=L2 -Djnode.jit.compiler=L2 -Dbuild.properties.file=../.github/qemu/jnode.properties" \
+          bash tests/l2oracle/mk-ox-iso.sh
+
+    - name: Build CI ISO (32-bit, L2/L2)
+      run: |
+        SRC=/tmp/jnode-l2-base.iso
+        EXTRACT=/tmp/jnode-iso-extract-l2
+        rm -rf $EXTRACT
+        xorriso -osirrox on -indev "$SRC" -extract / "$EXTRACT" 2>&1 | tail -3
+        chmod -R u+w "$EXTRACT"
+        cp .github/qemu/menu-ci-32.lst "$EXTRACT/boot/grub/menu.lst"
+        xorriso -as mkisofs -o /tmp/jnode-ci-l2.iso \
+          -b boot/grub/eltorito.s2 -no-emul-boot -boot-load-size 4 -boot-info-table \
+          "$EXTRACT" 2>&1 | tail -1
+
+    - name: Run QEMU Boot Test (32-bit, L2/L2)
+      run: |
+        for attempt in 1 2; do
+          echo "Starting JNode 32-bit L2/L2 in QEMU (attempt $attempt)"
+          rm -f /tmp/com1-l2.txt
+          touch /tmp/com1-l2.txt
+          qemu-system-x86_64 -cdrom /tmp/jnode-ci-l2.iso -m 1024 -M pc -cpu pentium -boot once=d,menu=off -net none -serial file:/tmp/com1-l2.txt -display none &
+          qemu_pid=$!
+          sleep 1
+
+          tail -f /tmp/com1-l2.txt &
+          tail_pid=$!
+
+          # L2 JIT-compiles far more code during boot than L1A, so allow 600s.
+          if timeout 600s bash -c 'until grep -q -i "System has finished" /tmp/com1-l2.txt; do sleep 1; done'; then
+            echo "Successfully booted JNode 32-bit L2/L2!"
+            # A boot that reaches the shell is not enough for L2: also fail on
+            # compiler errors/panics (the boot-l2.sh scoring), not just on the
+            # L1A "Unbalanced item handling" signature.
+            if grep -q -E "CompileError|Error in compilation|panic|FATAL|Unbalanced item handling" /tmp/com1-l2.txt; then
+              echo "L2 compiler error or panic detected in boot log!"
+              kill $qemu_pid $tail_pid || true
+              cat /tmp/com1-l2.txt
+              exit 1
+            fi
+            kill $qemu_pid $tail_pid || true
+            exit 0
+          fi
+
+          echo "L2/L2 boot failed or timed out on attempt $attempt!"
+          kill $qemu_pid $tail_pid || true
+          wait $qemu_pid 2>/dev/null || true
+        done
+
+        echo "L2/L2 boot failed after 2 attempts!"
+        cat /tmp/com1-l2.txt
+        exit 1
+
+    - name: Upload Boot Log (L2/L2)
+      uses: actions/upload-artifact@v4
+      with:
+        name: jnode_boot_log_32bit_L2
+        path: /tmp/com1-l2.txt
+      if: always()
+
   boot64:
     needs: build
     runs-on: ubuntu-latest
