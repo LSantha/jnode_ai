@@ -22,8 +22,10 @@ package org.jnode.awt.swingpeers;
 
 import java.awt.AWTEvent;
 import java.awt.Adjustable;
+import java.awt.Component;
 import java.awt.ScrollPane;
 import java.awt.peer.ScrollPanePeer;
+import javax.swing.JComponent;
 import javax.swing.JScrollPane;
 
 /**
@@ -46,35 +48,68 @@ final class SwingScrollPanePeer extends
     }
 
     /**
+     * The scroll pane's child is the viewport view, not a plain
+     * child of the JScrollPane (the generic container-peer add
+     * would leave the viewport empty and the content invisible).
+     */
+    @Override
+    public void addAWTComponent(Component awtComponent, JComponent peer) {
+        peerComponent.setViewportView(peer);
+    }
+
+    /**
      * @see java.awt.peer.ScrollPanePeer#childResized(int, int)
      */
     public void childResized(int width, int height) {
-        // TODO Auto-generated method stub
-
+        // The AWT ScrollPane layout tells the peer the child's
+        // size here instead of resizing the child itself; without
+        // this the viewport view keeps its 0x0 bounds and the
+        // scroll pane paints empty.
+        final java.awt.Component view = peerComponent.getViewport().getView();
+        if (view != null) {
+            view.setSize(width, height);
+        }
     }
 
     /**
      * @see java.awt.peer.ScrollPanePeer#getHScrollbarHeight()
      */
     public int getHScrollbarHeight() {
-        // TODO Auto-generated method stub
-        return 0;
+        if (targetComponent.getScrollbarDisplayPolicy()
+                == ScrollPane.SCROLLBARS_NEVER) {
+            return 0;
+        }
+        return peerComponent.getHorizontalScrollBar()
+            .getPreferredSize().height;
     }
 
     /**
      * @see java.awt.peer.ScrollPanePeer#getVScrollbarWidth()
      */
     public int getVScrollbarWidth() {
-        // TODO Auto-generated method stub
-        return 0;
+        if (targetComponent.getScrollbarDisplayPolicy()
+                == ScrollPane.SCROLLBARS_NEVER) {
+            return 0;
+        }
+        return peerComponent.getVerticalScrollBar()
+            .getPreferredSize().width;
     }
 
     /**
      * @see java.awt.peer.ScrollPanePeer#setScrollPosition(int, int)
      */
     public void setScrollPosition(int h, int v) {
-        // TODO Auto-generated method stub
-
+        final javax.swing.JViewport viewport = peerComponent.getViewport();
+        final java.awt.Component view = viewport.getView();
+        int maxX = 0;
+        int maxY = 0;
+        if (view != null) {
+            maxX = Math.max(0, view.getWidth() - viewport.getWidth());
+            maxY = Math.max(0, view.getHeight() - viewport.getHeight());
+        }
+        viewport.setViewPosition(new java.awt.Point(
+            Math.max(0, Math.min(h, maxX)),
+            Math.max(0, Math.min(v, maxY))));
     }
 
     /**
@@ -82,16 +117,23 @@ final class SwingScrollPanePeer extends
      *      int)
      */
     public void setUnitIncrement(Adjustable item, int inc) {
-        // TODO Auto-generated method stub
-
+        if (item == targetComponent.getHAdjustable()) {
+            peerComponent.getHorizontalScrollBar().setUnitIncrement(inc);
+        } else if (item == targetComponent.getVAdjustable()) {
+            peerComponent.getVerticalScrollBar().setUnitIncrement(inc);
+        }
     }
 
     /**
      * @see java.awt.peer.ScrollPanePeer#setValue(java.awt.Adjustable, int)
      */
     public void setValue(Adjustable item, int value) {
-        // TODO Auto-generated method stub
-
+        final java.awt.Point p = peerComponent.getViewport().getViewPosition();
+        if (item == targetComponent.getHAdjustable()) {
+            setScrollPosition(value, p.y);
+        } else if (item == targetComponent.getVAdjustable()) {
+            setScrollPosition(p.x, value);
+        }
     }
 
 }
