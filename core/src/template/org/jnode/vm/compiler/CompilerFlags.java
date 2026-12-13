@@ -102,6 +102,13 @@ public final class CompilerFlags {
      * that fix in. "true" (default) keeps the operands forced. */
     public static String L2_ARRAYFORCE = "@jnode.l2.arrayforce@";
 
+    /** jnode.l2.branchfold: "false" disables the SCCP-lite branch fold
+     * (ANCHOR-L2-255): constant-true conditional branches are NOT rewritten
+     * to unconditional branches and unreachable blocks are NOT swept. Used
+     * to bisect the optimization. "true" (default) folds constant branches
+     * and sweeps unreachable blocks after deSSA. */
+    public static String L2_BRANCHFOLD = "@jnode.l2.branchfold@";
+
     /** jnode.dump.methodmap: "true" logs the bootstrap method map. */
     public static String L2_DUMP_METHODMAP = "@jnode.dump.methodmap@";
 }

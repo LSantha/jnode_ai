@@ -43,6 +43,8 @@ import org.jnode.vm.compiler.ir.quad.BinaryQuad;
 import org.jnode.vm.compiler.ir.quad.BranchQuad;
 import org.jnode.vm.compiler.ir.quad.CallAssignQuad;
 import org.jnode.vm.compiler.ir.quad.CallQuad;
+import org.jnode.vm.compiler.ir.quad.ConditionalBranchQuad;
+import org.jnode.vm.compiler.ir.quad.BranchCondition;
 import org.jnode.vm.compiler.ir.quad.InstanceofAssignQuad;
 import org.jnode.vm.compiler.ir.quad.InterfaceCallQuad;
 import org.jnode.vm.compiler.ir.quad.CheckcastQuad;
@@ -2999,6 +3001,262 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
             }
         }
         return false;
+    }
+
+    /**
+     * ANCHOR-L2-255 (SCCP-lite, first slice): fold conditional branches whose
+     * condition is a compile-time constant into an unconditional branch (or
+     * into a plain fall-through), then delete the blocks that are no longer
+     * reachable. Must run BEFORE {@link #fixupAddresses()} so the dense quad
+     * addresses the range analysis consumes are renumbered AFTER the dead
+     * blocks are gone (the guard-elision map would otherwise point at the
+     * wrong quads).
+     *
+     * <p>Runs after deSSA, so there are no phi sources to repair: unreachable
+     * blocks only contain plain quads. Any variable defined in a dead block
+     * and used in a live one would be undefined on the live path, which a
+     * correct input method cannot contain (SSA dominance), so dropping the
+     * dead blocks cannot strand a use.
+     *
+     * <p>Exception-handler entry blocks are always kept (conservative: a
+     * handler is reachable through the exception edge even when its try body
+     * became unreachable, and the exception tables still reference it).
+     */
+    public void foldConstantBranchesAndSweepUnreachable() {
+        for (IRBasicBlock<T> b : bblocks) {
+            final java.util.List<Quad<T>> quads = b.getQuads();
+            for (int i = 0; i < quads.size(); i++) {
+                final Quad<T> q = quads.get(i);
+                if (!(q instanceof ConditionalBranchQuad)) {
+                    continue;
+                }
+                final ConditionalBranchQuad<T> cb = (ConditionalBranchQuad<T>) q;
+                final Boolean value = evalBranch(cb);
+                if (value == null) {
+                    continue;
+                }
+                if (value.booleanValue()) {
+                    // Constant-true: replace with an explicit goto the target.
+                    final UnconditionalBranchQuad<T> nb = new UnconditionalBranchQuad<T>(
+                        q.getAddress(), b, cb.getTargetBlock().getStartPC());
+                    quads.set(i, nb);
+                    b.getSuccessors().clear();
+                    b.getSuccessors().add(cb.getTargetBlock());
+                } else {
+                    // Constant-false: the branch can never be taken, so drop it
+                    // and keep only the fall-through edge. Execution then falls
+                    // through to the next block in bblocks order, exactly as it
+                    // would have done had the condition evaluated to false.
+                    q.setDeadCode(true);
+                    final IRBasicBlock<T> ft = fallThroughBlock(b);
+                    b.getSuccessors().clear();
+                    if (ft != null) {
+                        b.getSuccessors().add(ft);
+                    }
+                }
+            }
+        }
+        sweepUnreachableBlocks();
+    }
+
+    /** The block immediately following {@code b} in {@code bblocks} order. */
+    private IRBasicBlock<T> fallThroughBlock(IRBasicBlock<T> b) {
+        for (int i = 0; i < bblocks.length - 1; i++) {
+            if (bblocks[i] == b) {
+                return bblocks[i + 1];
+            }
+        }
+        return null;
+    }
+
+    /** Delete blocks that cannot be reached from {@link #startBlock}. */
+    private void sweepUnreachableBlocks() {
+        final java.util.HashSet<IRBasicBlock<T>> reachable =
+            new java.util.HashSet<IRBasicBlock<T>>();
+        final java.util.ArrayDeque<IRBasicBlock<T>> work =
+            new java.util.ArrayDeque<IRBasicBlock<T>>();
+        work.add(startBlock);
+        for (IRBasicBlock<T> b : bblocks) {
+            if (b.isStartOfExceptionHandler()) {
+                work.add(b);
+            }
+        }
+        while (!work.isEmpty()) {
+            final IRBasicBlock<T> b = work.removeFirst();
+            if (!reachable.add(b)) {
+                continue;
+            }
+            work.addAll(b.getSuccessors());
+        }
+        int n = 0;
+        for (IRBasicBlock<T> b : bblocks) {
+            if (reachable.contains(b)) {
+                n++;
+            }
+        }
+        if (n == bblocks.length) {
+            return;
+        }
+        final IRBasicBlock<T>[] kept = (IRBasicBlock<T>[]) new IRBasicBlock[n];
+        int i = 0;
+        for (IRBasicBlock<T> b : bblocks) {
+            if (reachable.contains(b)) {
+                kept[i++] = b;
+            }
+        }
+        this.bblocks = kept;
+    }
+
+    /**
+     * Evaluate a conditional branch if and only if its condition is provably
+     * constant, returning TRUE/FALSE, or null when it is not provable.
+     * Int comparisons need both sides constant; reference comparisons are only
+     * folded for the provably-null / provably-non-null cases and for two
+     * identical constants.
+     */
+    private Boolean evalBranch(ConditionalBranchQuad<T> cb) {
+        final BranchCondition cond = cb.getCondition();
+        final Operand<T>[] refs = cb.getReferencedOps();
+        if (refs == null || refs.length == 0) {
+            return null;
+        }
+        if (cond.isBinary()) {
+            if (cond == BranchCondition.IF_ACMPEQ || cond == BranchCondition.IF_ACMPNE) {
+                final Boolean n1 = constRefIsNull(refs[0]);
+                final Boolean n2 = constRefIsNull(refs[1]);
+                if (n1 == null || n2 == null) {
+                    return null;
+                }
+                if (n1.booleanValue() && n2.booleanValue()) {
+                    return Boolean.valueOf(cond == BranchCondition.IF_ACMPEQ);
+                }
+                if (n1.booleanValue() != n2.booleanValue()) {
+                    return Boolean.valueOf(cond == BranchCondition.IF_ACMPNE);
+                }
+                // Both non-null: only equal if the constants are identical.
+                if (refs[0] instanceof Constant && refs[1] instanceof Constant
+                    && refs[0].equals(refs[1])) {
+                    return Boolean.valueOf(cond == BranchCondition.IF_ACMPEQ);
+                }
+                return null;
+            }
+            final Integer a = constInt(refs[0]);
+            final Integer b = constInt(refs[1]);
+            if (a == null || b == null) {
+                return null;
+            }
+            final int x = a.intValue();
+            final int y = b.intValue();
+            switch (cond) {
+                case IF_ICMPEQ: return Boolean.valueOf(x == y);
+                case IF_ICMPNE: return Boolean.valueOf(x != y);
+                case IF_ICMPLT: return Boolean.valueOf(x < y);
+                case IF_ICMPGE: return Boolean.valueOf(x >= y);
+                case IF_ICMPGT: return Boolean.valueOf(x > y);
+                case IF_ICMPLE: return Boolean.valueOf(x <= y);
+                case IF_ICMPULT: return Boolean.valueOf((x & 0xFFFFFFFFL) < (y & 0xFFFFFFFFL));
+                case IF_ICMPULE: return Boolean.valueOf((x & 0xFFFFFFFFL) <= (y & 0xFFFFFFFFL));
+                case IF_ICMPUGT: return Boolean.valueOf((x & 0xFFFFFFFFL) > (y & 0xFFFFFFFFL));
+                case IF_ICMPUGE: return Boolean.valueOf((x & 0xFFFFFFFFL) >= (y & 0xFFFFFFFFL));
+                default: return null;
+            }
+        } else {
+            if (cond == BranchCondition.IFNULL) {
+                return constRefIsNull(refs[0]);
+            }
+            if (cond == BranchCondition.IFNONNULL) {
+                final Boolean n = constRefIsNull(refs[0]);
+                return n == null ? null : Boolean.valueOf(!n.booleanValue());
+            }
+            final Integer a = constInt(refs[0]);
+            if (a == null) {
+                return null;
+            }
+            final int x = a.intValue();
+            switch (cond) {
+                case IFEQ: return Boolean.valueOf(x == 0);
+                case IFNE: return Boolean.valueOf(x != 0);
+                case IFLT: return Boolean.valueOf(x < 0);
+                case IFGE: return Boolean.valueOf(x >= 0);
+                case IFGT: return Boolean.valueOf(x > 0);
+                case IFLE: return Boolean.valueOf(x <= 0);
+                default: return null;
+            }
+        }
+    }
+
+    /**
+     * The integer value of an operand if it is an {@link IntConstant} or a
+     * variable whose definition is (a short copy chain ending in) one.
+     */
+    private Integer constInt(Operand<T> op) {
+        if (op instanceof IntConstant) {
+            return Integer.valueOf(((IntConstant<T>) op).getValue());
+        }
+        if (!(op instanceof Variable)) {
+            return null;
+        }
+        Variable<T> v = (Variable<T>) op;
+        for (int depth = 0; depth < 8; depth++) {
+            final Quad<T> a = v.getAssignQuad();
+            if (a instanceof ConstantRefAssignQuad) {
+                final Operand<T> rhs = ((ConstantRefAssignQuad<T>) a).getRHS();
+                if (rhs instanceof IntConstant) {
+                    return Integer.valueOf(((IntConstant<T>) rhs).getValue());
+                }
+                return null;
+            }
+            if (a instanceof VariableRefAssignQuad) {
+                final Operand<T> rhs = ((VariableRefAssignQuad<T>) a).getRHS();
+                if (rhs instanceof Variable) {
+                    v = (Variable<T>) rhs;
+                    continue;
+                }
+            }
+            return null;
+        }
+        return null;
+    }
+
+    /**
+     * TRUE if the operand is provably a null reference, FALSE if it is
+     * provably non-null, null when unknown. A null reference is an
+     * {@code IntConstant(0)} (the aconst_null shape); any other constant is a
+     * non-null reference.
+     */
+    private Boolean constRefIsNull(Operand<T> op) {
+        if (op instanceof IntConstant) {
+            return Boolean.valueOf(((IntConstant<T>) op).getValue() == 0);
+        }
+        if (op instanceof Constant) {
+            return Boolean.FALSE;
+        }
+        if (!(op instanceof Variable)) {
+            return null;
+        }
+        Variable<T> v = (Variable<T>) op;
+        for (int depth = 0; depth < 8; depth++) {
+            final Quad<T> a = v.getAssignQuad();
+            if (a instanceof ConstantRefAssignQuad) {
+                final Operand<T> rhs = ((ConstantRefAssignQuad<T>) a).getRHS();
+                if (rhs instanceof IntConstant) {
+                    return Boolean.valueOf(((IntConstant<T>) rhs).getValue() == 0);
+                }
+                if (rhs instanceof Constant) {
+                    return Boolean.FALSE;
+                }
+                return null;
+            }
+            if (a instanceof VariableRefAssignQuad) {
+                final Operand<T> rhs = ((VariableRefAssignQuad<T>) a).getRHS();
+                if (rhs instanceof Variable) {
+                    v = (Variable<T>) rhs;
+                    continue;
+                }
+            }
+            return null;
+        }
+        return null;
     }
 
     public void fixupAddresses() {

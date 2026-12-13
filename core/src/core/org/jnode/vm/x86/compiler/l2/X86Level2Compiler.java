@@ -509,6 +509,12 @@ public class X86Level2Compiler extends AbstractX86Compiler {
         foldConstantCompares(cfg);
         cfg.removeUnusedVars();
         cfg.removeDefUseChains();
+        // ANCHOR-L2-255 (SCCP-lite): fold constant branches and sweep
+        // unreachable blocks BEFORE the dense renumbering, so the range
+        // analysis sees addresses that match the surviving quads.
+        if (!"false".equals(CompilerFlags.L2_BRANCHFOLD)) {
+            cfg.foldConstantBranchesAndSweepUnreachable();
+        }
         cfg.fixupAddresses();
     }
 

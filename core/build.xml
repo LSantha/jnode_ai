@@ -164,6 +164,7 @@
         <token name="@jnode.l2.bcedbg@" value="${jnode.l2.bcedbg}"/>
         <token name="@jnode.l2.trapreg@" value="${jnode.l2.trapreg}"/>
         <token name="@jnode.l2.arrayforce@" value="${jnode.l2.arrayforce}"/>
+        <token name="@jnode.l2.branchfold@" value="${jnode.l2.branchfold}"/>
         <token name="@jnode.dump.methodmap@" value="${jnode.dump.methodmap}"/>
     </template>
   </target>

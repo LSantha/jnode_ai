@@ -1687,6 +1687,114 @@ public class L2PipelineTest {
         assertLongDivideIsRealCall("localAcrossLongRem", BinaryOperation.LREM);
     }
 
+    /**
+     * ANCHOR-L2-255 (SCCP-lite): constant-true branches become unconditional
+     * gotos and their dead arm is swept; constant-false branches are dropped
+     * and the fall-through is kept; a non-constant branch is left alone; an
+     * exception-handler entry always survives the unreachable sweep. Red
+     * proof: with {@code jnode.l2.branchfold=false} the conditional branch
+     * stays and no dead arm is swept.
+     */
+    @Test
+    public void testConstantBranchFolding() throws Exception {
+        final String defaultFlag = org.jnode.vm.compiler.CompilerFlags.L2_BRANCHFOLD;
+        try {
+            IRControlFlowGraph on = runToPostDessa(findMethod("constBranchTrue"));
+            assertEquals("constant-true branch must fold to a goto", 0,
+                countLiveConditionalBranches(on));
+            // javac emits `if (2<=1) goto else` for constBranchTrue, which is
+            // constant-FALSE, so the branch is dropped and execution falls
+            // through to the then-block: no goto is created for this shape.
+            assertFalse("constant-false must fall through, not create a goto",
+                hasUnconditionalGoto(on));
+            final int onBlocks = countCfgBlocks(on);
+
+            IRControlFlowGraph onFalse = runToPostDessa(findMethod("constBranchFalse"));
+            assertEquals("constant-false branch must be dropped", 0,
+                countLiveConditionalBranches(onFalse));
+            // constBranchFalse's `if (2>=1) goto else` is constant-TRUE, so it
+            // is rewritten to an explicit goto to the else block.
+            assertTrue("constant-true must leave an unconditional goto",
+                hasUnconditionalGoto(onFalse));
+            final int onFalseBlocks = countCfgBlocks(onFalse);
+
+            IRControlFlowGraph onNc = runToPostDessa(findMethod("constBranchNonConst"));
+            assertTrue("non-constant branch must remain",
+                countLiveConditionalBranches(onNc) >= 1);
+
+            IRControlFlowGraph onHandler = runToPostDessa(findMethod("constBranchWithHandler"));
+            assertTrue("exception handler entry must survive the sweep",
+                hasHandlerBlock(onHandler));
+            assertEquals("constant-true in try must fold", 0,
+                countLiveConditionalBranches(onHandler));
+
+            // Red proof: the pass is disabled, so nothing is folded or swept.
+            org.jnode.vm.compiler.CompilerFlags.L2_BRANCHFOLD = "false";
+            IRControlFlowGraph off = runToPostDessa(findMethod("constBranchTrue"));
+            assertTrue("with the pass disabled the conditional branch remains",
+                countLiveConditionalBranches(off) >= 1);
+            assertTrue("with the pass disabled the dead arm is NOT swept",
+                countCfgBlocks(off) > onBlocks);
+
+            IRControlFlowGraph offFalse = runToPostDessa(findMethod("constBranchFalse"));
+            assertTrue("with the pass disabled the constant-false branch remains",
+                countLiveConditionalBranches(offFalse) >= 1);
+            assertTrue("with the pass disabled the dead then-block is NOT swept",
+                countCfgBlocks(offFalse) > onFalseBlocks);
+        } finally {
+            org.jnode.vm.compiler.CompilerFlags.L2_BRANCHFOLD = defaultFlag;
+        }
+    }
+
+    private static IRControlFlowGraph runToPostDessa(VmMethod m) throws Exception {
+        IRControlFlowGraph cfg = runToPostDce(m);
+        X86Level2Compiler.deSSAAndFixup(cfg);
+        return cfg;
+    }
+
+    private static int countBlocks(IRControlFlowGraph cfg) {
+        int n = 0;
+        for (Object b0 : (Iterable<?>) cfg) {
+            n++;
+        }
+        return n;
+    }
+
+    private static int countLiveConditionalBranches(IRControlFlowGraph cfg) {
+        int n = 0;
+        for (Object b0 : (Iterable<?>) cfg) {
+            final IRBasicBlock b = (IRBasicBlock) b0;
+            for (Object q0 : b.getQuads()) {
+                final Quad q = (Quad) q0;
+                if (q instanceof ConditionalBranchQuad && !q.isDeadCode()) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
+    private static boolean hasHandlerBlock(IRControlFlowGraph cfg) {
+        for (Object b0 : (Iterable<?>) cfg) {
+            if (((IRBasicBlock) b0).isStartOfExceptionHandler()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasUnconditionalGoto(IRControlFlowGraph cfg) {
+        for (Object b0 : (Iterable<?>) cfg) {
+            final IRBasicBlock b = (IRBasicBlock) b0;
+            for (Object q0 : b.getQuads()) {
+                if (q0 instanceof UnconditionalBranchQuad && !((Quad) q0).isDeadCode()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static void assertLongDivideIsRealCall(String name, BinaryOperation op)
         throws Exception {
         CompileResult r = compileMethod(findMethod(name));
@@ -3933,7 +4041,7 @@ public class L2PipelineTest {
         }
     }
 
-    private static int countBlocks(IRControlFlowGraph cfg) {
+    private static int countCfgBlocks(IRControlFlowGraph cfg) {
         int n = 0;
         Iterator it = cfg.iterator();
         while (it.hasNext()) {

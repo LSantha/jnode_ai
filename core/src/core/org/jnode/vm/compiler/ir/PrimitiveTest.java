@@ -1654,4 +1654,48 @@ public class PrimitiveTest {
     public static void opt14RegRefStore(int i, int v) {
         opt14StaticArr[i] = v;
     }
+
+    /**
+     * ANCHOR-L2-255 (SCCP-lite) fixtures: constant-true, constant-false, a
+     * non-constant branch, and a constant-true branch inside a try whose
+     * handler must survive the unreachable sweep.
+     */
+    public static int constBranchTrue(int x) {
+        int a = 2;
+        if (a > 1) {
+            return x + 1;
+        } else {
+            return x + 2;
+        }
+    }
+
+    public static int constBranchFalse(int x) {
+        int a = 2;
+        if (a < 1) {
+            return x + 1;
+        } else {
+            return x + 2;
+        }
+    }
+
+    public static int constBranchNonConst(int x) {
+        if (x > 1) {
+            return x + 1;
+        } else {
+            return x + 2;
+        }
+    }
+
+    public static int constBranchWithHandler(int x) {
+        int a = 2;
+        try {
+            if (a > 1) {
+                return x + 1;
+            } else {
+                return x + 2;
+            }
+        } catch (RuntimeException e) {
+            return -1;
+        }
+    }
 }

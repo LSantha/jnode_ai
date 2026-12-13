@@ -6,7 +6,10 @@
 # (8.3-mangled names -- copy+rename on guest, then javac). This kills the
 # per-line echo push, which reliably OOMs the guest heap (~440 lines).
 set -e
-ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# Resolve $0 through the local/mk-ox-iso.sh symlink, so the tracked location
+# (tests/l2oracle/mk-ox-iso.sh) and the compatibility symlink both compute
+# the same repository root.
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 cd "$ROOT"
 
 # Per-machine overrides (JDK, VM, instance): gitignored env.sh.
