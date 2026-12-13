@@ -23,9 +23,13 @@ package org.jnode.awt.swingpeers;
 import java.awt.AWTEvent;
 import java.awt.Dimension;
 import java.awt.List;
+import java.awt.event.ItemEvent;
 import java.awt.peer.ListPeer;
 import javax.swing.AbstractListModel;
 import javax.swing.JList;
+import javax.swing.ListSelectionModel;
+import javax.swing.event.ListSelectionEvent;
+import javax.swing.event.ListSelectionListener;
 
 /**
  * AWT list peer implemented as a {@link javax.swing.JList}.
@@ -39,24 +43,77 @@ final class SwingListPeer extends SwingComponentPeer<List, SwingList> implements
     // Construction
     //
 
+    // Selection last synchronised to the AWT component, and a guard
+    // against feedback while the peer itself drives the JList
+    // selection (programmatic List.select/deselect do not fire
+    // ItemEvents; user selection changes in the JList do).
+    private int[] syncedSelection = new int[0];
+    private boolean syncing;
+
     public SwingListPeer(SwingToolkit toolkit, final List list) {
         super(toolkit, list, new SwingList(list));
-        SwingToolkit.add(list, peerComponent);
+        // Wrap in a scroll pane: an AWT List scrolls when items
+        // exceed the visible rows, a bare JList cannot.
+        SwingToolkit.add(list, new javax.swing.JScrollPane(peerComponent));
         SwingToolkit.copyAwtProperties(list, peerComponent);
-        peerComponent.setModel(new AbstractListModel() {
-            private static final long serialVersionUID = 1L;
-            public Object getElementAt(int idx) {
-                return list.getItem(idx);
+        setMultipleMode(list.isMultipleMode());
+        // Items (and a selection) may already exist before the peer
+        // is created; the peer field is not assigned yet, so this
+        // still reads the AWT component's own selection array.
+        final int[] initial = list.getSelectedIndexes();
+        syncing = true;
+        for (int i = 0; i < initial.length; i++) {
+            if (initial[i] >= 0 && initial[i] < list.getItemCount()) {
+                peerComponent.addSelectionInterval(initial[i], initial[i]);
             }
-
-            public int getSize() {
-                return list.getItemCount();
+        }
+        syncing = false;
+        syncedSelection = initial;
+        peerComponent.addListSelectionListener(new ListSelectionListener() {
+            public void valueChanged(ListSelectionEvent e) {
+                if (syncing) {
+                    return;
+                }
+                final int[] now = peerComponent.getSelectedIndices();
+                fireSelectionDiff(syncedSelection, now);
+                syncedSelection = now;
             }
         });
     }
 
-    public void add(String item, int index) {
+    private void fireSelectionDiff(int[] before, int[] now) {
+        for (int i = 0; i < before.length; i++) {
+            if (!contains(now, before[i])) {
+                fireItemEvent(before[i], false);
+            }
+        }
+        for (int i = 0; i < now.length; i++) {
+            if (!contains(before, now[i])) {
+                fireItemEvent(now[i], true);
+            }
+        }
+    }
 
+    private static boolean contains(int[] a, int v) {
+        for (int i = 0; i < a.length; i++) {
+            if (a[i] == v) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void fireItemEvent(int index, boolean selected) {
+        if (index < 0 || index >= targetComponent.getItemCount()) {
+            return;
+        }
+        targetComponent.dispatchEvent(new ItemEvent(targetComponent,
+            ItemEvent.ITEM_STATE_CHANGED, targetComponent.getItem(index),
+            selected ? ItemEvent.SELECTED : ItemEvent.DESELECTED));
+    }
+
+    public void add(String item, int index) {
+        peerComponent.model.fireAdded(index);
     }
 
     // Deprecated
@@ -70,28 +127,51 @@ final class SwingListPeer extends SwingComponentPeer<List, SwingList> implements
     }
 
     public void removeAll() {
-
+        syncing = true;
+        peerComponent.model.fireContents();
+        syncing = false;
+        syncedSelection = new int[0];
     }
 
     public int[] getSelectedIndexes() {
-        return null;
+        return peerComponent.getSelectedIndices();
     }
 
     public void makeVisible(int index) {
+        peerComponent.ensureIndexIsVisible(index);
     }
 
     public Dimension minimumSize(int rows) {
-        return getMinimumSize(rows);
+        peerComponent.setVisibleRowCount(rows);
+        return getMinimumSize();
     }
 
     public Dimension preferredSize(int rows) {
-        return getPreferredSize(rows);
+        peerComponent.setVisibleRowCount(rows);
+        return getPreferredSize();
     }
 
     public void select(int index) {
+        if (index < 0 || index >= peerComponent.getModel().getSize()) {
+            return;
+        }
+        syncing = true;
+        if (targetComponent.isMultipleMode()) {
+            peerComponent.addSelectionInterval(index, index);
+        } else {
+            peerComponent.setSelectedIndex(index);
+        }
+        syncing = false;
+        syncedSelection = peerComponent.getSelectedIndices();
     }
 
     public void setMultipleMode(boolean b) {
+        syncing = true;
+        peerComponent.setSelectionMode(b
+            ? ListSelectionModel.MULTIPLE_INTERVAL_SELECTION
+            : ListSelectionModel.SINGLE_SELECTION);
+        syncing = false;
+        syncedSelection = peerComponent.getSelectedIndices();
     }
 
     public void setMultipleSelections(boolean v) {
@@ -99,11 +179,20 @@ final class SwingListPeer extends SwingComponentPeer<List, SwingList> implements
     }
 
     public void delItems(int start_index, int end_index) {
-
+        syncing = true;
+        peerComponent.model.fireRemoved(start_index, end_index);
+        syncing = false;
+        syncedSelection = peerComponent.getSelectedIndices();
     }
 
     public void deselect(int index) {
-
+        if (index < 0 || index >= peerComponent.getModel().getSize()) {
+            return;
+        }
+        syncing = true;
+        peerComponent.removeSelectionInterval(index, index);
+        syncing = false;
+        syncedSelection = peerComponent.getSelectedIndices();
     }
 
     public Dimension getMinimumSize(int s) {
@@ -120,9 +209,39 @@ final class SwingListPeer extends SwingComponentPeer<List, SwingList> implements
 final class SwingList extends JList implements ISwingPeer<List> {
     private static final long serialVersionUID = 1L;
     private final List awtComponent;
+    final Model model;
 
     public SwingList(List awtComponent) {
         this.awtComponent = awtComponent;
+        this.model = new Model();
+        setModel(model);
+        setVisibleRowCount(awtComponent.getRows());
+    }
+
+    // Live model over the AWT component's items (the AWT List owns
+    // the data; the peer only reports changes so the JList re-reads).
+    final class Model extends AbstractListModel {
+        private static final long serialVersionUID = 1L;
+
+        public Object getElementAt(int idx) {
+            return awtComponent.getItem(idx);
+        }
+
+        public int getSize() {
+            return awtComponent.getItemCount();
+        }
+
+        void fireAdded(int index) {
+            fireIntervalAdded(this, index, index);
+        }
+
+        void fireRemoved(int start, int end) {
+            fireIntervalRemoved(this, start, end);
+        }
+
+        void fireContents() {
+            fireContentsChanged(this, 0, Integer.MAX_VALUE);
+        }
     }
 
     /**
@@ -138,6 +257,11 @@ final class SwingList extends JList implements ISwingPeer<List> {
      * @see java.awt.Component#processEvent(java.awt.AWTEvent)
      */
     protected final void processEvent(AWTEvent event) {
+        // Let the JList handle the event itself first (mouse
+        // selection, arrow-key navigation); forwarding alone
+        // left the JList unresponsive to keys. Then forward to
+        // the AWT component for listener/state sync.
+        super.processEvent(event);
         awtComponent.dispatchEvent(SwingToolkit.convertEvent(event, awtComponent));
     }
 
@@ -147,6 +271,13 @@ final class SwingList extends JList implements ISwingPeer<List> {
      * @param event
      */
     public final void processAWTEvent(AWTEvent event) {
+        if (event.getID() == java.awt.event.MouseEvent.MOUSE_PRESSED) {
+            // A click must also move keyboard focus to the list
+            // (the mouse path reaches the peer component directly,
+            // bypassing lightweight focus transfer), otherwise
+            // arrow-key navigation never reaches the list.
+            awtComponent.requestFocusInWindow();
+        }
         super.processEvent(event);
     }
 
