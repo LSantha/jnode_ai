@@ -256,7 +256,7 @@ public final class SwingToolkit extends JNodeToolkit {
     }
 
     protected FileDialogPeer createFileDialog(FileDialog target) {
-        return null;
+        return new SwingFileDialogPeer(this, target);
     }
 
     protected FramePeer createFrame(final Frame target) {

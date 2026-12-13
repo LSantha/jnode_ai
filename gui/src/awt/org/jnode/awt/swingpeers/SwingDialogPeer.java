@@ -31,7 +31,7 @@ import java.util.List;
  * @author Levente S\u00e1ntha
  * @author Ewout Prangsma (epr@users.sourceforge.net)
  */
-final class SwingDialogPeer extends SwingBaseWindowPeer<Dialog, SwingDialog>
+class SwingDialogPeer extends SwingBaseWindowPeer<Dialog, SwingDialog>
     implements DialogPeer, ISwingContainerPeer {
 
     public SwingDialogPeer(SwingToolkit toolkit, Dialog target) {
