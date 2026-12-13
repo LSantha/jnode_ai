@@ -218,15 +218,22 @@ jobs:
           # the whole classlib during boot, and at 1024MB the guest thrashes
           # in <oom/><mark/><sweep/> loops instead of finishing (CI run
           # 49100565064). 2048MB is the size the L2/L2 boot was verified with.
-          qemu-system-x86_64 -cdrom /tmp/jnode-ci-l2.iso -m 2048 -M pc -cpu pentium -boot once=d,menu=off -net none -serial file:/tmp/com1-l2.txt -display none &
+          # accel=kvm:tcg uses KVM when the runner offers it (the L2/L2 boot
+          # takes ~2min there) and falls back to TCG otherwise, where the same
+          # boot takes >10min (CI run 49103829361 timed out at 600s).
+          qemu-system-x86_64 -cdrom /tmp/jnode-ci-l2.iso -m 2048 -M pc,accel=kvm:tcg -cpu pentium -boot once=d,menu=off -net none -serial file:/tmp/com1-l2.txt -display none &
           qemu_pid=$!
           sleep 1
 
           tail -f /tmp/com1-l2.txt &
           tail_pid=$!
 
-          # L2 JIT-compiles far more code during boot than L1A, so allow 600s.
-          if timeout 600s bash -c 'until grep -q -i "System has finished" /tmp/com1-l2.txt; do sleep 1; done'; then
+          # L2 JIT-compiles far more code during boot than L1A: the whole
+          # classlib is L2-compiled, which takes minutes under TCG (measured
+          # >10min in CI run 49103829361, where the guest was still making
+          # progress -- CD mounted, IDE devices found -- when the 600s timeout
+          # killed it). 1800s covers the TCG case; with KVM it finishes in ~2min.
+          if timeout 1800s bash -c 'until grep -q -i "System has finished" /tmp/com1-l2.txt; do sleep 1; done'; then
             echo "Successfully booted JNode 32-bit L2/L2!"
             # A boot that reaches the shell is not enough for L2: also fail on
             # compiler errors/panics (the boot-l2.sh scoring), not just on the
