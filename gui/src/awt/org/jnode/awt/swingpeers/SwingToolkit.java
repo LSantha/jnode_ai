@@ -617,9 +617,47 @@ public final class SwingToolkit extends JNodeToolkit {
             }
         } else {
             comp = super.getTopComponentAt(x, y);
+            if (comp instanceof SwingWindow) {
+                // findComponentAt stopped at the popup window
+                // itself (its peer-container descent misses the
+                // items when the peer reports insets the AWT
+                // coordinate conversion does not expect, e.g.
+                // after a look & feel switch): descend manually
+                // with the point relative to the window's screen
+                // origin. The ancestor search below starts at the
+                // parent, so it would never find this window.
+                final Point loc = comp.getLocationOnScreen();
+                final int qx = x - loc.x;
+                final int qy = y - loc.y;
+                if (qx >= 0 && qy >= 0 && qx < comp.getWidth() && qy < comp.getHeight()) {
+                    Component c = ((SwingWindow) comp).getAWTComponent().findComponentAt(qx, qy);
+                    if (c != null) {
+                        comp = c;
+                    }
+                }
+            }
             SwingBaseWindow<?, ?> window = (SwingBaseWindow<?, ?>) SwingUtilities.
                 getAncestorOfClass(SwingBaseWindow.class, comp);
             if (window != null) {
+              if (window instanceof SwingWindow) {
+                // Popup window (menu/tooltip): descend into its
+                // contents with the point relative to the window's
+                // unadjusted bounds. The inset-adjusted rect used
+                // for regular frames below wrongly excludes points
+                // near the top of the popup whenever the peer
+                // reports non-zero insets (e.g. after a look & feel
+                // switch installs a titled internal-frame border):
+                // the press then landed on the popup window itself
+                // instead of the menu item, so menu actions never
+                // fired after an L&F switch.
+                final Rectangle wr = window.getBounds();
+                if (wr.contains(x, y)) {
+                    Component c = window.getAWTComponent().findComponentAt(x - wr.x, y - wr.y);
+                    if (c != null) {
+                        comp = c;
+                    }
+                }
+              } else {
                 Rectangle r = window.getBounds();
                 Insets ins = window.getSwingPeer().getInsets();
                 r.x = r.x + ins.left;
@@ -632,6 +670,7 @@ public final class SwingToolkit extends JNodeToolkit {
                         comp = c;
                     }
                 }
+              }
             }
         }
         return comp;

@@ -371,17 +371,20 @@ public class TaskBar extends JPanel {
                         final Method main = cls.getMethod("main", mainTypes);
                         final Object[] args = {new String[0]};
                         main.invoke(null, args);
+                    } catch (Throwable ex) {
+                        // Catch Throwable (not just Exception): an
+                        // Error from class loading/static init used
+                        // to kill this thread with the menu item left
+                        // disabled forever -- after any failed launch
+                        // (e.g. the first one after an L&F switch)
+                        // every later click on that launcher did
+                        // nothing.
+                        Throwable cause = (ex instanceof InvocationTargetException)
+                                ? ex.getCause() : ex;
+                        log.error("Error in starting class " + className,
+                                cause != null ? cause : ex);
+                    } finally {
                         mi.setEnabled(true);
-                    } catch (SecurityException ex) {
-                        log.error("Security exception in starting class " + className, ex);
-                    } catch (ClassNotFoundException ex) {
-                        log.error("Cannot find class " + className);
-                    } catch (NoSuchMethodException ex) {
-                        log.error("Cannot find main method in " + className);
-                    } catch (IllegalAccessException ex) {
-                        log.error("Cannot access main method in " + className);
-                    } catch (InvocationTargetException ex) {
-                        log.error("Error in " + className, ex.getTargetException());
                     }
                 }
             };
