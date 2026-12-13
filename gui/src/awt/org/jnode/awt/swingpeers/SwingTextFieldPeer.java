@@ -25,6 +25,8 @@ import java.awt.Dimension;
 import java.awt.TextField;
 import java.awt.peer.TextFieldPeer;
 import javax.swing.JTextField;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.PlainDocument;
 
 /**
  * AWT text field peer implemented as a {@link javax.swing.JTextField}.
@@ -84,8 +86,19 @@ final class SwingTextFieldPeer extends
      * @see java.awt.peer.TextFieldPeer#setEchoCharacter(char)
      */
     public void setEchoCharacter(char echo_char) {
-        // TODO Auto-generated method stub
+        // This classlib's JTextField has no echo-char support, so
+        // masking is done by the peer component's document (see
+        // SwingTextField.MaskingDocument).
+        ((SwingTextField.MaskingDocument) peerComponent.getDocument())
+                .setEchoChar(echo_char);
+        peerComponent.repaint();
+    }
 
+    @Override
+    public String getText() {
+        // Return the real text, not the masked rendering.
+        return ((SwingTextField.MaskingDocument) peerComponent.getDocument())
+                .getRealText();
     }
 
 }
@@ -96,6 +109,58 @@ final class SwingTextField extends JTextField implements ISwingPeer<TextField> {
 
     public SwingTextField(TextField awtComponent) {
         this.awtComponent = awtComponent;
+        setDocument(new MaskingDocument());
+    }
+
+    /**
+     * Document that masks its content on read when an echo char is
+     * set (the classlib JTextField has no setEchoChar support).
+     * The real text is stored unmodified; views paint via
+     * getText(), so they see the mask, while getRealText() returns
+     * the actual content for TextField.getText().
+     */
+    static final class MaskingDocument extends PlainDocument {
+        private static final long serialVersionUID = 1L;
+        private char echoChar;
+
+        void setEchoChar(char c) {
+            echoChar = c;
+        }
+
+        @Override
+        public String getText(int offset, int length) throws BadLocationException {
+            final String s = super.getText(offset, length);
+            if (echoChar == 0) {
+                return s;
+            }
+            final char[] masked = new char[s.length()];
+            for (int i = 0; i < masked.length; i++) {
+                masked[i] = echoChar;
+            }
+            return new String(masked);
+        }
+
+        @Override
+        public void getText(int offset, int length,
+                            javax.swing.text.Segment text)
+                throws BadLocationException {
+            // Views paint via Segment reads, bypassing the String
+            // overload above: mask the copied segment in place.
+            super.getText(offset, length, text);
+            if (echoChar != 0) {
+                for (int i = 0; i < text.count; i++) {
+                    text.array[text.offset + i] = echoChar;
+                }
+            }
+        }
+
+        String getRealText() {
+            try {
+                return super.getText(0, getLength());
+            } catch (BadLocationException ex) {
+                return "";
+            }
+        }
     }
 
     /**
@@ -111,6 +176,12 @@ final class SwingTextField extends JTextField implements ISwingPeer<TextField> {
      * @see java.awt.Component#processEvent(java.awt.AWTEvent)
      */
     protected final void processEvent(AWTEvent event) {
+        // Let the JTextField handle the event itself first (mouse:
+        // focus/caret; keys: insert/caret movement/Enter action);
+        // forwarding alone left the AWT TextField unfocused and
+        // untypeable. Then forward to the AWT component so its
+        // listeners and state stay in sync.
+        super.processEvent(event);
         awtComponent.dispatchEvent(SwingToolkit.convertEvent(event, awtComponent));
     }
 
@@ -120,6 +191,15 @@ final class SwingTextField extends JTextField implements ISwingPeer<TextField> {
      * @param event
      */
     public final void processAWTEvent(AWTEvent event) {
+        if (event.getID() == java.awt.event.MouseEvent.MOUSE_PRESSED) {
+            // Clicking the field must move keyboard focus to it:
+            // the mouse path reaches the peer component directly,
+            // bypassing the lightweight-dispatcher focus transfer
+            // a native peer container would do, so without this the
+            // focus owner stayed on the window and every key event
+            // was delivered to the window instead of the field.
+            awtComponent.requestFocusInWindow();
+        }
         super.processEvent(event);
     }
 

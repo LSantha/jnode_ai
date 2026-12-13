@@ -46,8 +46,10 @@ abstract class SwingTextComponentPeer<awtT extends TextComponent, peerT extends 
      * @see java.awt.peer.TextComponentPeer#filterEvents(long)
      */
     public long filterEvents(long filter) {
-        // TODO Auto-generated method stub
-        return 0;
+        // Accept all requested events: they are forwarded to the
+        // AWT component by the peer component's processEvent.
+        // Returning 0 here cleared the component's event mask.
+        return filter;
     }
 
     /**

@@ -162,6 +162,11 @@ final class SwingTextArea extends JTextArea implements ISwingPeer<TextArea> {
      * @see java.awt.Component#processEvent(java.awt.AWTEvent)
      */
     protected final void processEvent(AWTEvent event) {
+        // Let the JTextArea handle the event itself first (mouse:
+        // focus/caret; keys: insert/caret movement); forwarding
+        // alone left the AWT TextArea unfocused and untypeable.
+        // Then forward to the AWT component for listener/state sync.
+        super.processEvent(event);
         awtComponent.dispatchEvent(SwingToolkit.convertEvent(event, awtComponent));
     }
 
@@ -171,6 +176,12 @@ final class SwingTextArea extends JTextArea implements ISwingPeer<TextArea> {
      * @param event
      */
     public final void processAWTEvent(AWTEvent event) {
+        if (event.getID() == java.awt.event.MouseEvent.MOUSE_PRESSED) {
+            // See SwingTextField.processAWTEvent: a click must move
+            // keyboard focus to the area, otherwise key events go
+            // to the window and the area stays untypeable.
+            awtComponent.requestFocusInWindow();
+        }
         super.processEvent(event);
     }
 
