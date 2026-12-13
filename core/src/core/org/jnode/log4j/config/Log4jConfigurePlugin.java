@@ -100,17 +100,33 @@ public class Log4jConfigurePlugin extends Plugin {
                 }
             }
             // lkd - bootloader flag sends logging data to serial port
+            boolean serialAdded = false;
             if (VmSystem.getCmdLine().indexOf(" lkd") > 0) {
                 try {
                     SerialAppender serialApp = new SerialAppender(new PatternLayout(LAYOUT));
                     serialApp.setThreshold(Level.DEBUG);
                     root.addAppender(serialApp);
+                    serialAdded = true;
                 } catch (RuntimeException e) {
                     Unsafe.debug("SerialAppender failed: " + e.toString() + "\n");
                     UnsafeDebugAppender kdbApp = new UnsafeDebugAppender(new PatternLayout(LAYOUT));
                     kdbApp.setThreshold(Level.DEBUG);
                     root.addAppender(kdbApp);
+                    serialAdded = true;
                 }
+            }
+            if (!serialAdded) {
+                // Always mirror logging to the kernel debug stream
+                // (UART1 boot log): the virtual-console appenders
+                // above are invisible from a headless/serial
+                // session, which left the boot log frozen at
+                // whatever was logged before this plugin swapped
+                // the appenders (the pre-plugin CONSOLE appender
+                // wrote to System.out == the debug stream).
+                final UnsafeDebugAppender kdbApp =
+                    new UnsafeDebugAppender(new PatternLayout(LAYOUT));
+                kdbApp.setThreshold(Level.DEBUG);
+                root.addAppender(kdbApp);
             }
         } catch (NameNotFoundException ex) {
             root.error("ConsoleManager not found", ex);
