@@ -177,14 +177,24 @@ jobs:
 
     - name: Build pure L2/L2 ISO (32-bit)
       run: |
-        # Reuse the main build's classlib artifacts, but compile the whole
-        # bootimage AND the runtime JIT with L2 (no L1A fallback anywhere).
-        # mk-ox-iso drops the bootimage dir + both kernel blobs first, so the
-        # L1A image from the main build cannot be reused by accident.
-        OX_ISO_OUT=/tmp/jnode-l2-base.iso \
-        OX_CONF_DIR="$PWD/tests/l2oracle/conf-x86" \
-        OX_COMPILER_FLAGS="-Djnode.compiler=L2 -Djnode.jit.compiler=L2 -Dbuild.properties.file=../.github/qemu/jnode.properties" \
-          bash tests/l2oracle/mk-ox-iso.sh
+        set -o pipefail
+        # Force an L2/L2 bootimage: drop the bootimage dir and both kernel
+        # blobs so the L1A image from the main build cannot be reused by
+        # accident (ANCHOR-L2-160/173). Then build directly with build.sh --
+        # deliberately NOT mk-ox-iso.sh, whose ox/ probe staging compiles
+        # mauve-dependent probes against a per-machine /tmp/jars/mauve path
+        # that does not exist on CI runners. A boot smoke test needs no ox/.
+        rm -rf all/build/x86/32bits/bootimage
+        rm -f all/build/x86/jnode32.gz all/build/x86/jnode64.gz
+        ./build.sh -Dbuild.properties.file=../.github/qemu/jnode.properties \
+          -Djnode.compiler=L2 -Djnode.jit.compiler=L2 \
+          -Djnode-x86-lite.iso=/tmp/jnode-l2-base.iso \
+          -Dmy-conf.dir="$PWD/tests/l2oracle/conf-x86" \
+          cd-x86-lite | tee /tmp/l2-build.log
+        # Prove the image really is pure L2/L2 (no L1A fallback): the
+        # bootimage builder logs the compiler union it compiled with.
+        grep -q "Compiling using X86-Stub and X86-L2 compilers" /tmp/l2-build.log
+        grep -q "Compiler union X86-Stub X86-L2" /tmp/l2-build.log
 
     - name: Build CI ISO (32-bit, L2/L2)
       run: |
