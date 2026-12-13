@@ -119,6 +119,10 @@ public class TaskBar extends JPanel {
                 }
             });
 
+        JMenu guiTestsMenu = new JMenu("GUI Tests");
+        startMenu.add(guiTestsMenu);
+        guiTestsMenu.add(createMenuItem("AWT Compendium", "org.jnode.test.gui.AwtCompendium"));
+
         JMenu awtMenu = new JMenu("AWT tests");
         startMenu.add(awtMenu);
         awtMenu.add(createMenuItem("AWTDemo", "org.jnode.test.gui.AWTDemo"));
