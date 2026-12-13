@@ -624,11 +624,14 @@ public class AWTDemo {
             URL imageurl;
             imageurl = this.getClass().getResource(
                 "/gnu/classpath/examples/icons/big-warning.png");
-            img = Toolkit.getDefaultToolkit().createImage(imageurl);
+            img = (imageurl == null) ? null
+                    : Toolkit.getDefaultToolkit().createImage(imageurl);
 
             final Canvas ch = new Canvas() {
                 public void paint(Graphics g) {
-                    g.drawImage(img, xs + 25, ys + 25, this);
+                    if (img != null) {
+                        g.drawImage(img, xs + 25, ys + 25, this);
+                    }
 
                     Font font = new Font("Serif", Font.PLAIN, 18);
                     g.setFont(font);

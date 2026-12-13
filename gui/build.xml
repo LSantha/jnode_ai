@@ -56,6 +56,14 @@
 	  <src path="${my-src.dir}/test"/>
       <classpath refid="my-cp"/>
     </jnode.compile.test>
+
+    <!-- copy test resources (e.g. gnu/classpath/examples/icons/*.png
+         loaded via getResource by AWTDemo) into the test classes dir -->
+    <copy todir="${my-testclasses.dir}">
+      <fileset dir="${my-src.dir}/test">
+        <include name="**/*.png"/>
+      </fileset>
+    </copy>
     
 	<!-- copy properties files -->
     <copy todir="${my-classes.dir}/org/jnode/font/bdf/">
