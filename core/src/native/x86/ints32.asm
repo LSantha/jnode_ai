@@ -132,19 +132,19 @@ int_die:
 	; (which clobbers eax/ebx/ecx) and PRINT_STR, then print it. The chain
 	; is what a deadlock/assert panic has to show: the register dump only
 	; says where the interrupt landed, not what the thread was doing.
-	mov ESI,[ebp+OLD_EBP]
-	mov EBX,[ebp+OLD_ESP]
+	mov esi,[ebp+OLD_EBP]
+	mov ebx,[ebp+OLD_ESP]
 	push ebp
-	push ESI
-	push EBX
+	push esi
+	push ebx
 	call sys_print_intregs
-	pop EBX
-	pop ESI
-	push ESI
-	push EBX
+	pop ebx
+	pop esi
+	push esi
+	push ebx
 	PRINT_STR die_chain_msg
-	pop EBX
-	pop ESI
+	pop ebx
+	pop esi
 	call printEbpChain
 	pop ebp
 	;ret
@@ -238,14 +238,14 @@ idm_eip:    db 0xd,0xa,'EIP  : ',0
 idm_cs:     db        ' CS   : ',0
 idm_eflags: db        ' FLAGS: ',0
 idm_cr0:	db        ' CR0  : ',0
-idm_eax:    db 0xd,0xa,'EAX  : ',0
-idm_ebx:    db        ' EBX  : ',0
-idm_ecx:    db        ' ECX  : ',0
-idm_edx:    db        ' EDX  : ',0
-idm_ebp:    db 0xd,0xa,'EBP  : ',0
-idm_esp:    db        ' ESP  : ',0
-idm_edi:    db        ' EDI  : ',0
-idm_esi:    db        ' ESI  : ',0
+idm_eax:    db 0xd,0xa,'eax  : ',0
+idm_ebx:    db        ' ebx  : ',0
+idm_ecx:    db        ' ecx  : ',0
+idm_edx:    db        ' edx  : ',0
+idm_ebp:    db 0xd,0xa,'ebp  : ',0
+idm_esp:    db        ' esp  : ',0
+idm_edi:    db        ' edi  : ',0
+idm_esi:    db        ' esi  : ',0
 idm_ds:     db 0xd,0xa,'DS   : ',0
 idm_es:     db        ' ES   : ',0
 idm_fs:     db        ' FS   : ',0

@@ -503,8 +503,8 @@ int_stack_overflow:
 	; 0x08000000, so a corrupt chain stops instead of faulting here.
 	; Diagnostic only; remove together with ANCHOR-L2-190.
 	PRINT_STR so_chain_msg
-	mov ESI,[ABP+OLD_EBP]
-	mov EBX,[ABP+OLD_ESP]
+	mov esi,[ABP+OLD_EBP]
+	mov ebx,[ABP+OLD_ESP]
 	call printEbpChain
 	cmp GET_OLD_CS,USER_CS
 	jne doFatal_stack_overflow
@@ -557,34 +557,34 @@ die_chain_msg:	db 0xd,0xa,'dieChain(ebp,codeId):',0
 ; Diagnostic only; remove together with ANCHOR-L2-190.
 ; -----------------------------------------------
 printEbpChain:
-	push EDX
-	xor EDX,EDX
+	push edx
+	xor edx,edx
 epc_loop:
-	cmp EDX,200
+	cmp edx,200
 	jae epc_done
-	cmp ESI,EBX
+	cmp esi,ebx
 	jb epc_done
-	cmp ESI,0x08000000
+	cmp esi,0x08000000
 	ja epc_done
-	push ESI
-	push EBX
-	push EDX
-	PRINT_WORD ESI
-	pop EDX
-	pop EBX
-	pop ESI
-	push ESI
-	push EBX
-	push EDX
-	PRINT_WORD dword [ESI]
-	pop EDX
-	pop EBX
-	pop ESI
-	mov EBX,ESI
-	mov ESI,dword [ESI+4]
-	inc EDX
+	push esi
+	push ebx
+	push edx
+	PRINT_WORD esi
+	pop edx
+	pop ebx
+	pop esi
+	push esi
+	push ebx
+	push edx
+	PRINT_WORD dword [esi]
+	pop edx
+	pop ebx
+	pop esi
+	mov ebx,esi
+	mov esi,dword [esi+4]
+	inc edx
 	jmp epc_loop
 epc_done:
-	pop EDX
+	pop edx
 	ret
 
