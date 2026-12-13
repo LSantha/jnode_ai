@@ -571,7 +571,7 @@ public class Tetris extends JComponent implements KeyListener, MouseListener {
                     // ignore
                 }
                 JFrame frame = new JFrame("Tetris");
-                frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+                frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
                 final Tetris tetris = new Tetris();
                 tetris.delay = delay;
                 frame.add(tetris, BorderLayout.CENTER);
