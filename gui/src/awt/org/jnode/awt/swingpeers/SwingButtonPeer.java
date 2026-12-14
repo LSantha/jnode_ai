@@ -62,6 +62,30 @@ final class SwingButton extends JButton implements ISwingPeer<Button> {
         this.awtComponent = awtComponent;
     }
 
+    // AWT focus in this peer stack is simulated on the target
+    // (the KFM owner is the AWT Button, never this peer
+    // component), so L&F focus painting keyed off
+    // isFocusOwner() never triggered - keyboard-focused buttons
+    // showed no focus indication at all. Track the target's
+    // focus state from the forwarded FocusEvents and paint the
+    // focus rect ourselves. (Overriding isFocusOwner() to call
+    // the target during every paint broke startup painting.)
+    private boolean awtFocused;
+
+    public void paint(java.awt.Graphics g) {
+        super.paint(g);
+        if (awtFocused) {
+            final java.awt.Graphics2D g2 = (java.awt.Graphics2D) g;
+            final java.awt.Stroke old = g2.getStroke();
+            g2.setStroke(new java.awt.BasicStroke(1f,
+                java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_BEVEL,
+                0f, new float[] {2f, 2f}, 0f));
+            g2.setColor(java.awt.Color.BLACK);
+            g2.drawRect(2, 2, getWidth() - 5, getHeight() - 5);
+            g2.setStroke(old);
+        }
+    }
+
     @Override
     protected void fireActionPerformed(ActionEvent event) {
         super.fireActionPerformed(event);
@@ -88,6 +112,19 @@ final class SwingButton extends JButton implements ISwingPeer<Button> {
      */
     protected final void processEvent(AWTEvent event) {
         awtComponent.dispatchEvent(SwingToolkit.convertEvent(event, awtComponent));
+    }
+
+    // FocusEvents reach this component through
+    // Component.processEvent's type dispatch (processAWTEvent's
+    // super call bypasses the processEvent override above), so
+    // track the target's focus state here.
+    protected void processFocusEvent(java.awt.event.FocusEvent event) {
+        super.processFocusEvent(event);
+        final boolean gained = event.getID() == java.awt.event.FocusEvent.FOCUS_GAINED;
+        if (gained != awtFocused) {
+            awtFocused = gained;
+            repaint();
+        }
     }
 
     /**

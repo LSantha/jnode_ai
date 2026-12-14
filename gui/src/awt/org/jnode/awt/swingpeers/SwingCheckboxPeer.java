@@ -83,6 +83,26 @@ final class SwingCheckBox extends JCheckBox implements ISwingPeer<Checkbox> {
         this.awtComponent = awtComponent;
     }
 
+    // See SwingButton: track the AWT target's focus from the
+    // forwarded FocusEvents and paint the focus rect ourselves;
+    // the L&F painting keyed off isFocusOwner() never triggers
+    // because simulated AWT focus never reaches this component.
+    private boolean awtFocused;
+
+    public void paint(java.awt.Graphics g) {
+        super.paint(g);
+        if (awtFocused) {
+            final java.awt.Graphics2D g2 = (java.awt.Graphics2D) g;
+            final java.awt.Stroke old = g2.getStroke();
+            g2.setStroke(new java.awt.BasicStroke(1f,
+                java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_BEVEL,
+                0f, new float[] {2f, 2f}, 0f));
+            g2.setColor(java.awt.Color.BLACK);
+            g2.drawRect(1, 1, getWidth() - 3, getHeight() - 3);
+            g2.setStroke(old);
+        }
+    }
+
     public void setPeer(SwingCheckboxPeer peer) {
         this.peer = peer;
     }
@@ -114,6 +134,16 @@ final class SwingCheckBox extends JCheckBox implements ISwingPeer<Checkbox> {
      */
     protected final void processEvent(AWTEvent event) {
         awtComponent.dispatchEvent(SwingToolkit.convertEvent(event, awtComponent));
+    }
+
+    // See SwingButton.processFocusEvent.
+    protected void processFocusEvent(java.awt.event.FocusEvent event) {
+        super.processFocusEvent(event);
+        final boolean gained = event.getID() == java.awt.event.FocusEvent.FOCUS_GAINED;
+        if (gained != awtFocused) {
+            awtFocused = gained;
+            repaint();
+        }
     }
 
     /**
