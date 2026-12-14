@@ -263,36 +263,13 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
         return peerComponent.getPreferredSize();
     }
 
-    // Paint an AWT Canvas target whose paint() the component
-    // dispatch will not invoke. This classlib's
-    // Component.eventTypeEnabled has no PaintEvent case, so once a
-    // component has any listener (newEventsOnly) the dispatch
-    // never delivers the paint event to processEvent and a custom
-    // Canvas.paint() would never run at all; listenerless canvases
-    // are painted by the legacy-event path instead. Paint the
-    // target here (same origin and size as the peer component)
-    // only when listeners are registered, i.e. the legacy path
-    // will not paint it, to avoid painting twice (which would
-    // cancel XOR-mode drawing).
-    private void paintTargetCanvas(PaintEvent event, Graphics g, boolean paint) {
-        if (targetComponent instanceof java.awt.Canvas) {
-            final java.awt.Canvas canvas = (java.awt.Canvas) targetComponent;
-            final boolean hasListeners =
-                canvas.getMouseListeners().length > 0
-                || canvas.getMouseMotionListeners().length > 0
-                || canvas.getMouseWheelListeners().length > 0
-                || canvas.getComponentListeners().length > 0
-                || canvas.getFocusListeners().length > 0
-                || canvas.getKeyListeners().length > 0;
-            if (hasListeners) {
-                if (paint) {
-                    canvas.paint(g);
-                } else {
-                    canvas.update(g);
-                }
-            }
-        }
-    }
+    // An AWT Canvas target with listeners is painted by its
+    // SwingCanvas peer component (see SwingCanvas.paint/update),
+    // which runs on every paint of the peer component - peer
+    // direct paints here as well as ancestor Swing repaints.
+    // Painting the target here too would paint it twice (which
+    // would cancel XOR-mode drawing), and listenerless canvases
+    // are handled by the legacy paint dispatch as before.
 
     // Mouse coordinates are in the source component's local
     // space, but the AWT component and its peer component sit at
@@ -343,7 +320,6 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
             if (event.getID() == PaintEvent.PAINT) {
                 if (!(targetComponent instanceof java.awt.Window))
                     peerComponent.paint(g);
-                paintTargetCanvas(event, g, true);
                 //todo isolates related
                 //if(targetComponent instanceof RootPaneContainer) {
                 //      JRootPane jRootPane = ((RootPaneContainer) targetComponent).getRootPane();
@@ -352,7 +328,6 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
             } else {
                 if (!(targetComponent instanceof java.awt.Window))
                     peerComponent.update(g);
-                paintTargetCanvas(event, g, false);
                 //todo isolates related
                 //if(targetComponent instanceof RootPaneContainer)
                 //  ((RootPaneContainer) targetComponent).getRootPane().update(g);
@@ -436,7 +411,14 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
     public final void paint(Graphics g) {
         if (!(targetComponent instanceof java.awt.Window)) {
             peerComponent.paint(g);
-            targetComponent.paint(g);
+            // A listener-bearing Canvas target was already painted
+            // by SwingCanvas.paint above; painting it again here
+            // would double-paint (cancelling XOR-mode drawing).
+            if (!(targetComponent instanceof java.awt.Canvas)
+                    || !SwingCanvasPeer.canvasHasListeners(
+                        (java.awt.Canvas) targetComponent)) {
+                targetComponent.paint(g);
+            }
         } else
             toolkit.postEvent(new PaintEvent(targetComponent, PaintEvent.PAINT, targetComponent.getBounds()));
     }
