@@ -427,3 +427,81 @@ after 900 s. The previous kdb_mux had died with the old VM. Starting
 (boot messages flowed from 00:00:03,893). Always have the mux running
 before a --kdb boot, or use the default file boot log.
 
+2026-12-14 ANCHOR-L2-257, CONSERVATIVE CROSS-BLOCK COPY COALESCING (S2)
+=====================================================================
+IMPLEMENTATION: coalesceCrossBlockCopies rewrites x=y's uses to y only when
+(1) y has one live definition in a different block dominating the copy,
+(2) x has one live definition (the copy itself), and (3) the copy dominates
+every use, with same-block uses ordered after it. Methods with exception
+handlers or jsr/ret subroutines are excluded: ordinary dominance does not
+model their exceptional/resume edges. A def/use index avoids the original
+candidate-per-CFG rescanning; copy-free methods return before indexing.
+The pass runs before removeDefUseChains and is gated by jnode.l2.coalesce
+(default on). The first global-use-rewrite attempt failed handler, SSA
+corpus and jsr tests; those existing guards plus the new dominance checks
+are part of the final safety argument.
+
+GUARD: L2PipelineTest#testCrossBlockCopyCoalescing. smallArrayLoop has two
+variable copies with coalescing off (loop-carried index + dominating array
+copy) and exactly one with it on; noCoalesceMultiDef keeps its edge copy in
+both modes. Red proof with only the pipeline call disabled:
+  only the dominating single-def array copy is removed expected:<1> but was:<2>
+Restored: L2PipelineTest OK (70 tests).
+
+HOST: regress.sh host --label 257b PASS. alljunit 458 tests, 0 failures,
+0 errors; core census FAILED=0, lints=0, labelcensus=0 and every other
+census gate 0. git diff --check clean.
+
+COMPILEREVAL (same-artifact off/on, final run, 702 real-corpus methods):
+  metric         S2 off   S2 on    delta       L2/L1A on
+  quality_instrs 45364     45212    -152       1.1883x
+  code_bytes     273568    273056   -512       1.2356x
+  mem_refs       28198     28095    -103       1.4691x
+  stores         11330     11235    -95        2.4928x
+  pushes         7960      7930     -30        1.3361x
+  pops           2881      2851     -30        4.5182x
+  cond_jumps     4520      4520     0          1.0897x
+Small corpus: -8 instructions, -32 bytes, -8 memrefs and -8 stores; L2
+stays ahead of L1A (0.828x instructions, 0.971x bytes, 0.853x memrefs).
+JIT medians were retained as a secondary/noisy metric; generated-code
+quality is the acceptance priority for this stage.
+
+GUEST VALIDATION -- ALL GREEN:
+- regress.sh bootl2 --label 257boot3: pure L2/L2 image and compiler-union
+  policy PASS; TWO TCG boots to agent shell, serial console after 251s and
+  282s, four GC rounds per boot, exception hits=0 for both.
+- regress.sh oracle --label 257live4: 923-line complete result ending in
+  done; force|132, per-method/type force proofs and all repeat rows valid;
+  host diff contains only retired div_iii MIN/-1 and classLiteral_i 4/5.
+- regress.sh aotoracle --label 257aot: pure L2/L2 ISO policy PASS, 273-line
+  result ending in done, force|-1/mode|aot/aotproof|ok, retired-set only;
+  serial exception hits=0.
+- regress.sh mauve --label 257mauve: v1 noforce and force both DONE,
+  62 and 102 rows, mauve_diff base=20 forced=20 with no force-only
+  regressions or missing testlets.
+
+VALIDATION-HARNESS FIXES (not L2 codegen changes):
+- start_qemu.sh ignored QEMU_ACCEL=tcg and always emitted accel=kvm:tcg, so
+  the supposed TCG fallback retried the same failed KVM path and produced
+  empty 420s logs. It now honors the override. Red proof: pre-fix dry-run
+  printed accel=kvm:tcg; boot-l2's new dry-run selftest fails rc=2 before
+  boot when the fix is reverted. Both subsequent bootl2 attempts passed.
+- mk-ox-iso.sh could inherit a newer stale menu.lst (default 0) even when
+  asked for conf-x86-tests (default 4), yielding guests with no javac or
+  mauve plugin. It now installs the selected menu unconditionally and
+  compares the re-mastered ISO menu byte-for-byte with the requested conf.
+  Red proof: pre-fix ISO differed at default 0 vs default 4; fixed builds
+  pass for both conf-x86-tests and conf-x86 (AOT).
+- The agent prompt can precede a Java proclet's result-file completion, and
+  a full-file cat can wedge the serial console. An early gate fetched a
+  truncated 283-row oracle with repeatcheck|NONE; a manual no-poweroff run
+  later proved 923 rows + done. regress.sh now waits for done/mauve|DONE
+  and fetches <=150-line chunks; boot-l2's AOT path uses the same protocol
+  (100-line chunks). Corrected force/AOT/mauve gates are all green.
+- Per-machine gotcha: JNode-L2OC was initially still attached to the S6 ISO
+  rather than the verified live ISO. Both IDE DVD devices were pointed at
+  all/build/cdroms/jnode-x86-lite.iso and the path was rechecked before the
+  successful live legs. This was configuration, not a source defect.
+
+Nothing committed without explicit request.
+

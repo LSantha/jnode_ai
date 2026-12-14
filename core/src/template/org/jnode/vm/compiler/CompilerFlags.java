@@ -124,6 +124,13 @@ public final class CompilerFlags {
      * Default 64. Methods at or above this size always get the analysis. */
     public static String L2_COLDFAST_BYTES = "@jnode.l2.coldfast.bytes@";
 
+    /** jnode.l2.coalesce: "false" disables cross-block copy coalescing
+     * (ANCHOR-L2-257): a copy x = y is NOT rewritten to use y directly when
+     * y has exactly one def in the whole CFG and that def's block dominates
+     * the copy's block. Used to bisect the optimization. "true" (default)
+     * coalesces such copies and removes their traffic. */
+    public static String L2_COALESCE = "@jnode.l2.coalesce@";
+
     /** jnode.dump.methodmap: "true" logs the bootstrap method map. */
     public static String L2_DUMP_METHODMAP = "@jnode.dump.methodmap@";
 }

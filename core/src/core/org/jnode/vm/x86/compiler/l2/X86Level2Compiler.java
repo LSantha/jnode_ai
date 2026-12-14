@@ -532,6 +532,11 @@ public class X86Level2Compiler extends AbstractX86Compiler {
         removeSelfCopies(cfg);
         foldConstantCompares(cfg);
         cfg.removeUnusedVars();
+        // ANCHOR-L2-257: cross-block copy coalescing before the same-block
+        // collapse, so the copies it feeds are shrunk first.
+        if (!"false".equals(CompilerFlags.L2_COALESCE)) {
+            cfg.coalesceCrossBlockCopies();
+        }
         cfg.removeDefUseChains();
         // ANCHOR-L2-255 (SCCP-lite): fold constant branches and sweep
         // unreachable blocks BEFORE the dense renumbering, so the range

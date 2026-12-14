@@ -1772,6 +1772,49 @@ public class L2PipelineTest {
         }
     }
 
+    /**
+     * ANCHOR-L2-257 (cross-block copy coalescing): smallArrayLoop has two
+     * live copies after deSSA: a loop-carried index copy whose latch def does
+     * NOT dominate the header, and an array copy whose allocation in B0 does
+     * dominate the header and all its uses. Only the latter may be coalesced.
+     * Red proof: with jnode.l2.coalesce=false both copies stay; with it
+     * enabled exactly one remains. A multi-definition local is never
+     * coalesced in either mode.
+     */
+    @Test
+    public void testCrossBlockCopyCoalescing() throws Exception {
+        final String defaultFlag = org.jnode.vm.compiler.CompilerFlags.L2_COALESCE;
+        try {
+            org.jnode.vm.compiler.CompilerFlags.L2_COALESCE = "false";
+            assertEquals("with coalescing disabled both cross-block copies stay",
+                2, countVariableRefAssignQuads(runToPostDessa(findMethod("smallArrayLoop"))));
+            assertEquals("multi-def baseline keeps its edge copy",
+                1, countVariableRefAssignQuads(runToPostDessa(findMethod("noCoalesceMultiDef"))));
+
+            org.jnode.vm.compiler.CompilerFlags.L2_COALESCE = "true";
+            assertEquals("only the dominating single-def array copy is removed",
+                1, countVariableRefAssignQuads(runToPostDessa(findMethod("smallArrayLoop"))));
+            assertEquals("multi-def variables are NOT coalesced",
+                1, countVariableRefAssignQuads(runToPostDessa(findMethod("noCoalesceMultiDef"))));
+        } finally {
+            org.jnode.vm.compiler.CompilerFlags.L2_COALESCE = defaultFlag;
+        }
+    }
+
+    private static int countVariableRefAssignQuads(IRControlFlowGraph cfg) {
+        int n = 0;
+        for (Object b0 : (Iterable<?>) cfg) {
+            final IRBasicBlock b = (IRBasicBlock) b0;
+            for (Object q0 : b.getQuads()) {
+                if (q0 instanceof VariableRefAssignQuad && !((Quad) q0).isDeadCode()
+                    && ((VariableRefAssignQuad) q0).getRHS() instanceof Variable) {
+                    n++;
+                }
+            }
+        }
+        return n;
+    }
+
     private static IRControlFlowGraph runToPostDessa(VmMethod m) throws Exception {
         IRControlFlowGraph cfg = runToPostDce(m);
         X86Level2Compiler.deSSAAndFixup(cfg);

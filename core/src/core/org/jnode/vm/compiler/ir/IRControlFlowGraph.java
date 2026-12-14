@@ -3259,6 +3259,216 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
         return null;
     }
 
+    /**
+     * ANCHOR-L2-257 (cross-block copy coalescing): for a copy quad
+     * {@code x = y} in block B, replace every use of x with y and mark the
+     * copy dead, but only when all of these hold:
+     * <ul>
+     *   <li>y has exactly one live definition, in a different block that
+     *       dominates B;</li>
+     *   <li>x has exactly one live definition (this copy);</li>
+     *   <li>B dominates every use of x, with same-block uses after the copy.</li>
+     * </ul>
+     * These conditions make the substitution a rename of one SSA value, not
+     * a rewrite of unrelated values on paths that did not execute the copy.
+     * Methods with exception handlers or subroutines are deliberately left
+     * untouched: their exceptional/resume edges need the dedicated always-
+     * executed-def reasoning in deSSA, which plain block dominance does not
+     * express.
+     *
+     * <p>The substitution is only a variable rename; the copy's traffic
+     * disappears when the dead quad is collected by removeUnusedVars, and the
+     * deSSA phi-copy traffic it feeds shrinks with it (E1's residual bucket).
+     */
+    public void coalesceCrossBlockCopies() {
+        boolean hasVariableCopy = false;
+        for (IRBasicBlock<T> b : bblocks) {
+            if (b.isStartOfExceptionHandler()) {
+                return;
+            }
+            for (Object q0 : b.getQuads()) {
+                final Quad<T> q = (Quad<T>) q0;
+                if (q instanceof RetQuad || q instanceof JsrQuad) {
+                    return;
+                }
+                if (!hasVariableCopy && !q.isDeadCode()
+                    && q instanceof VariableRefAssignQuad
+                    && ((VariableRefAssignQuad<T>) q).getRHS() instanceof Variable) {
+                    hasVariableCopy = true;
+                }
+            }
+        }
+        if (!hasVariableCopy) {
+            return;
+        }
+
+        // Index once instead of rescanning the whole CFG for every copy.
+        // A null definition value means zero or multiple live definitions.
+        final Map<Variable<T>, AssignQuad<T>> defs =
+            new HashMap<Variable<T>, AssignQuad<T>>();
+        final Map<Variable<T>, List<Quad<T>>> uses =
+            new HashMap<Variable<T>, List<Quad<T>>>();
+        for (IRBasicBlock<T> b : bblocks) {
+            for (Object q0 : b.getQuads()) {
+                final Quad<T> q = (Quad<T>) q0;
+                if (q.isDeadCode()) {
+                    continue;
+                }
+                final Operand<T> def = q.getDefinedOp();
+                if (def instanceof Variable) {
+                    final Variable<T> v = (Variable<T>) def;
+                    if (defs.containsKey(v)) {
+                        defs.put(v, null);
+                    } else {
+                        defs.put(v, q instanceof AssignQuad
+                            ? (AssignQuad<T>) q : null);
+                    }
+                }
+                final Operand<T>[] refs = q.getReferencedOps();
+                if (refs != null) {
+                    for (int i = 0; i < refs.length; i++) {
+                        if (refs[i] instanceof Variable) {
+                            addUse(uses, (Variable<T>) refs[i], q);
+                        }
+                    }
+                }
+            }
+        }
+
+        for (IRBasicBlock<T> b : bblocks) {
+            for (Object q0 : b.getQuads()) {
+                final Quad<T> q = (Quad<T>) q0;
+                if (!(q instanceof VariableRefAssignQuad) || q.isDeadCode()) {
+                    continue;
+                }
+                final VariableRefAssignQuad<T> vq = (VariableRefAssignQuad<T>) q;
+                final Operand<T> rhs = vq.getRHS();
+                if (!(rhs instanceof Variable)) {
+                    continue;
+                }
+                final Variable<T> src = (Variable<T>) rhs;
+                final Variable<T> dst = vq.getLHS();
+                if (src.equals(dst) || defs.get(dst) != vq) {
+                    continue;
+                }
+                final AssignQuad<T> srcDef = defs.get(src);
+                if (srcDef == null || srcDef.getBasicBlock() == b
+                    || !dominates(srcDef.getBasicBlock(), b)
+                    || !usesDominatedByCopy(dst, vq, uses.get(dst))) {
+                    continue;
+                }
+                replaceUses(dst, src, uses);
+                vq.setDeadCode(true);
+                defs.put(dst, null);
+            }
+        }
+    }
+
+    /**
+     * Add q to v's use index. Consecutive duplicates (a quad referencing v
+     * more than once) are suppressed in O(1). A later copy-chain redirect may
+     * append an already indexed quad out of order; that harmless duplicate is
+     * preferable to a quadratic contains() scan on widely used variables.
+     */
+    private void addUse(Map<Variable<T>, List<Quad<T>>> uses,
+        Variable<T> v, Quad<T> q) {
+        List<Quad<T>> list = uses.get(v);
+        if (list == null) {
+            list = new ArrayList<Quad<T>>();
+            uses.put(v, list);
+        }
+        if (list.isEmpty() || list.get(list.size() - 1) != q) {
+            list.add(q);
+        }
+    }
+
+    /** True when every live use of {@code v} is dominated by {@code copy}. */
+    private boolean usesDominatedByCopy(Variable<T> v,
+        VariableRefAssignQuad<T> copy, List<Quad<T>> useQuads) {
+        if (useQuads == null) {
+            return false;
+        }
+        final IRBasicBlock<T> copyBlock = copy.getBasicBlock();
+        boolean found = false;
+        for (Quad<T> q : useQuads) {
+            if (q.isDeadCode()) {
+                continue;
+            }
+            final Operand<T>[] refs = q.getReferencedOps();
+            if (refs == null) {
+                continue;
+            }
+            for (int i = 0; i < refs.length; i++) {
+                if (v.equals(refs[i])) {
+                    if (q.getBasicBlock() == copyBlock) {
+                        if (!afterInBlock(copy, q)) {
+                            return false;
+                        }
+                    } else if (!dominates(copyBlock, q.getBasicBlock())) {
+                        return false;
+                    }
+                    found = true;
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
+    /** True when {@code use} follows {@code def} in their shared block. */
+    private boolean afterInBlock(Quad<T> def, Quad<T> use) {
+        boolean afterDef = false;
+        for (Object q0 : def.getBasicBlock().getQuads()) {
+            if (q0 == def) {
+                afterDef = true;
+            } else if (q0 == use) {
+                return afterDef;
+            }
+        }
+        return false;
+    }
+
+    /** Replace every live use of {@code from} with {@code to}. */
+    private void replaceUses(Variable<T> from, Variable<T> to,
+        Map<Variable<T>, List<Quad<T>>> uses) {
+        final List<Quad<T>> fromUses = uses.get(from);
+        if (fromUses == null) {
+            return;
+        }
+        for (Quad<T> q : fromUses) {
+            if (q.isDeadCode()) {
+                continue;
+            }
+            final Operand<T>[] refs = q.getReferencedOps();
+            if (refs == null) {
+                continue;
+            }
+            boolean changed = false;
+            for (int i = 0; i < refs.length; i++) {
+                if (from.equals(refs[i])) {
+                    refs[i] = to;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                // A later copy in a chain may use this quad as its source.
+                addUse(uses, to, q);
+            }
+        }
+    }
+
+    /** True when {@code d} is {@code b} or an immediate-dominator ancestor of it. */
+    private boolean dominates(IRBasicBlock<T> d, IRBasicBlock<T> b) {
+        IRBasicBlock<T> cur = b;
+        while (cur != null) {
+            if (cur == d) {
+                return true;
+            }
+            cur = cur.getIDominator();
+        }
+        return false;
+    }
+
     public void fixupAddresses() {
         int address = 0;
         bcQuadAddresses = new IdentityHashMap<Quad<T>, Integer>();

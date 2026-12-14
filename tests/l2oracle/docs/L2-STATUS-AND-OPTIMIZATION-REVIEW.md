@@ -1,6 +1,6 @@
 # L2 Compiler — Status, Gaps, and Optimization Roadmap
 
-**Date:** 2026-12-13 (branch: `master`, post L2-SpaceBunny merge)
+**Date:** 2026-12-13; updated 2026-12-14 (branch: `master`, post L2-SpaceBunny merge)
 **Author:** Kimi K3.1 Pro (nvidia/moonshotai/kimi-k3.1-pro)
 **Scope:** the x86 32-bit L2 (SSA) compiler backend — where it is today, what is
 inconsistent or incomplete, which optimizations exist and how complete they are,
@@ -11,7 +11,7 @@ and what to do next to reach L2's architectural performance goals.
 ## 1. Executive summary
 
 L2 has crossed the correctness threshold: it is merged on `master`, the host
-gate is green (455 JUnit tests, census `FAILED=0`), and a **pure L2/L2 boot is
+gate is green (458 JUnit tests, census `FAILED=0`), and a **pure L2/L2 boot is
 validated on every push** by the new `boot32-L2` CI job (L2 compiles the entire
 bootimage *and* the runtime JIT — no L1A anywhere). Mauve v1–v5 results are
 **identical to the L1A baseline** in both noforce and force modes, and the
@@ -50,12 +50,12 @@ optimization) start to show up on real code, not just on benchmarks crafted for 
 | Area | State |
 |---|---|
 | Merge | L2-SpaceBunny merged into `master`; branch deleted. All L2 work is on master. |
-| Host gate | `regress.sh host` green: build/anchors/t0/t3/t1/alljunit/census. **455 tests / 0 failures / 0 errors**, census `FAILED=0`, all lints 0. |
+| Host gate | `regress.sh host` green: build/anchors/t0/t3/t1/alljunit/census. **458 tests / 0 failures / 0 errors**, census `FAILED=0`, all lints 0. |
 | CI | `build`, `test`, `boot32`, `boot64`, `mauve32` green; **`boot32-L2` green** (added this week: pure L2/L2 ISO build + QEMU boot + failure scan). |
 | Pure L2/L2 boot | Boots to a working shell and halts cleanly with no `CompileError`/panic. CD mounts (`ANCHOR-L2-253` fixed). |
 | Oracle | Force and AOT runs match the host JDK reference except the documented retired-set rows (`div_iii\|-2147483648,-1` → `EX:ArithmeticException`, `classLiteral_i\|4/|5` = 1). |
 | Mauve | v1–v5 noforce + force: every testlet's result rows **identical to L1A** (except a code address inside a pre-existing `SimpleDateFormat.regress` divide-by-zero message). The `Double.parseDouble` hang is fixed (`ANCHOR-L2-254`). |
-| Guards | Every L2 fix has a red-proofed regression guard (per `tests/l2oracle/AGENTS.md`). 168 `ANCHOR-L2-XXX` entries are indexed in `tests/l2oracle/ANCHORS.md`. |
+| Guards | Every L2 fix has a red-proofed regression guard (per `tests/l2oracle/AGENTS.md`). 171 `ANCHOR-L2-XXX` entries are indexed in `tests/l2oracle/ANCHORS.md`. |
 | Documentation | Methodology is fully tracked: `tests/l2oracle/{docs,tools,conf-x86*,baselines}`, `ANCHORS.md` + generator, environment-neutral harness with optional gitignored `env.sh`. |
 
 So: **correctness is no longer the blocker.** L2 is a viable compiler for the
@@ -124,6 +124,31 @@ is *stack data movement*, not calls.
   `IRRangeAnalysis.buildInState` shows up in guest KDB stacks during long
   compiles). Boot-time JIT cost is user-visible (L2/L2 boot is minutes under TCG).
 
+### 3.5 S2 cross-block coalescing ablation (2026-12-14)
+
+Same-artifact off/on ablation of ANCHOR-L2-257 (`jnode.l2.coalesce=false` vs
+`true`), using the §3.1 class set. The current classlib/test corpus discovers
+702 methods rather than the 695 in the historical table above, so these numbers
+must be compared with their own coalescing-off column, not mixed into §3.1.
+Generated-code metrics are identical across repeated runs.
+
+| Metric | S2 off | S2 on | Delta | L2/L1A (S2 on) |
+|---|---:|---:|---:|---:|
+| quality_instrs | 45,364 | 45,212 | **−152 (−0.335%)** | 1.188× |
+| code_bytes | 273,568 | 273,056 | **−512 (−0.187%)** | 1.236× |
+| mem_refs | 28,198 | 28,095 | **−103 (−0.365%)** | 1.469× |
+| stores | 11,330 | 11,235 | **−95 (−0.838%)** | 2.493× |
+| pushes | 7,960 | 7,930 | −30 | 1.336× |
+| pops | 2,881 | 2,851 | −30 | 4.518× |
+| cond_jumps | 4,520 | 4,520 | 0 | 1.090× |
+
+The §3.2 small corpus improves by 8 instructions, 32 bytes, 8 memory
+references, and 8 stores; L2 remains ahead of L1A there (0.828× instructions,
+0.971× bytes, 0.853× memory references). JIT timing is retained as a secondary
+metric: separate-process medians are noisy, but the indexed implementation
+avoids the original candidate-per-CFG rescanning and has a no-copy early exit.
+Generated-code quality is the acceptance priority for this stage.
+
 ---
 
 ## 4. What is implemented, and how complete it is
@@ -132,9 +157,9 @@ is *stack data movement*, not calls.
 
 | Optimization | Where | Completeness |
 |---|---|---|
-| Constant folding + copy/constant propagation (`doPass2`) | `BinaryQuad.foldConstants`, `VariableRefAssignQuad.propagate`, `PhiAssignQuad.doPass2` | Works for fully-constant quads and copy chains. **Not** sparse-conditional (no branch folding, no unreachable-region elimination) — that is OPT-01. |
-| Use-count DCE | `IRControlFlowGraph.removeUnusedVars` | Iterative, conservative (keeps all calls/news). No reachability sweep. |
-| Same-block copy collapse | `removeDefUseChains` | Single-use, same-block only. Cross-block coalescing (OPT-04) is not done. |
+| Constant folding + copy/constant propagation (`doPass2`) | `BinaryQuad.foldConstants`, `VariableRefAssignQuad.propagate`, `PhiAssignQuad.doPass2` | Works for fully-constant quads and copy chains. ANCHOR-L2-255 adds the first SCCP-lite slice: constant conditional-branch folding plus an unreachable-block sweep. Full sparse conditional propagation remains open. |
+| Use-count DCE | `IRControlFlowGraph.removeUnusedVars` | Iterative, conservative (keeps all calls/news). ANCHOR-L2-255 supplies the separate unreachable-block sweep. |
+| Copy coalescing | `removeDefUseChains`, `coalesceCrossBlockCopies` | Same-block single-use collapse, plus conservative cross-block renaming (ANCHOR-L2-257): single source/destination defs, source and use dominance, no handlers or subroutines. General interference-based coalescing remains open. |
 | deSSA phi lowering | `deconstrucSSA` + `splitCriticalEdges` + `fixupAddresses` | Works, heavily guarded (B1/B2/B3 anchors). Produces the phi-copy traffic that dominates memrefs. |
 | Range analysis / bounds-check elision | `IRRangeAnalysis.markElidableGuards` | Implemented and sound, incl. the dynamic-length fix (E8, ANCHOR-L2-226/E8 landed 2026-10-29). Elides the `arr.length` bound shape and constant lengths; does not yet do induction-variable range proofs. |
 | Spill tuning | `forcedSpills` rules (a)(b)(c)(d), `ANCHOR-L2-235` call-preserve removal, `jnode.l2.arrayforce` switch (OPT-14 rule d) | Partial. Call-preserve traffic removed; array-operand spans still force-homed by default because rule-(d)-off was not boot-green until the array-store clobber was fixed (`ANCHOR-L2-252`). Live-range splitting and true callee-saved usage are **not** done. |
@@ -146,10 +171,10 @@ is *stack data movement*, not calls.
 
 | OPT | Idea | Status |
 |---|---|---|
-| OPT-01 | SCCP-lite (sparse conditional constant propagation + branch folding + unreachable sweep) | Not started. High DCE multiplier. |
+| OPT-01 | SCCP-lite (sparse conditional constant propagation + branch folding + unreachable sweep) | First slice implemented (ANCHOR-L2-255): constant branch folding + unreachable sweep. Full SCCP remains open. |
 | OPT-02 | GVN (redundant expression elimination) | Not started. Directly attacks redundant arithmetic on real code (`terniary22`-style). |
 | OPT-03 | Pruned SSA | Refuted as specified (§10B.6); merged into OPT-11 liveness work. |
-| OPT-04 | Copy coalescing (cross-block) | Not started. Big memref lever (phi-copies). |
+| OPT-04 | Copy coalescing (cross-block) | Conservative single-def/dominance slice implemented (ANCHOR-L2-257); measured in §3.5. Full interference-based coalescing remains open. |
 | OPT-05 | Branch & comparison optimization | Not started. |
 | OPT-06 | Switch lowering (density + binary search) | Not started. |
 | OPT-07 | **Peephole + addressing-mode selection** | Not started. **Highest leverage for the spill/move bucket.** |
@@ -289,18 +314,18 @@ Effort ratings reuse the deep-dive's scale (XS <0.5d, S 0.5–1.5d, M 2–5d, L 
 | # | Action | Why (measured bucket) | Effort |
 |---|---|---|---|
 | S1 | **Peephole pass over emitted quads** (OPT-07): kill redundant `mov reg,[home]` reloads, duplicate stores to the same home, `push/pop` pairs around a quad that never needed a scratch, and use 2-address forms + `lea` for address arithmetic instead of move+add. | Spills (1.65×), stores (2.52×), memrefs (1.48×) — this is the single biggest bucket and is purely mechanical. | M |
-| S2 | **deSSA phi-copy coalescing (OPT-04):** extend the same-block single-use collapse to cross-block copies when the source dominates and there is no interference. | Phi-copies are a named residual bucket in E1. Fewer copies ⇒ fewer stores and fewer live ranges. | M (needs OPT-11 liveness first for safety) |
+| S2 | **deSSA phi-copy coalescing (OPT-04): DONE, conservative slice (ANCHOR-L2-257).** Single-def source/destination plus source/use dominance; handlers and subroutines excluded. | §3.5: −152 instructions, −103 memory references, −95 stores on the real corpus. General interference-based coalescing still needs OPT-11. | M |
 | S3 | **Spill-store elimination (dirty-bit tracking):** remember that a value is already in its stack home; do not re-store on every def, and do not reload a home that has not been clobbered since the last load. | Stores are **2.52×** L1A. Most are redundant re-stores of an already-homed value. | S–M |
 | S4 | **Call-argument traffic reduction:** stop staging arguments through scratch registers and remove the extra push/pop around calls where the target register is already correct; remove the remaining unconditional ECX brackets when `isRegisterFreeAt` is false-positive-free. | Calls are only −6% today, but call-adjacent moves are part of the store/pushpop overhead. | S |
-| S5 | **Compile-time tiering:** a cheap "cold" path that skips the expensive passes (`IRRangeAnalysis` full `buildInState`, full SSA optimize) for methods compiled once, and the full path for hot methods. Boot-time JIT is user-visible (minutes under TCG). | Compile time is **1.92×**. Biggest *perceived* L2 slowness (boot time, first-use latency). | M |
-| S6 | **Branch folding (SCCP-lite, OPT-01):** constant-propagate through copies/phis and rewrite constant branches to `goto`, then sweep unreachable blocks. | Multiplies DCE; removes whole regions instead of expressions. Unlocks OPT-05/06. | M (3–4d per the roadmap) |
+| S5 | **Compile-time tiering: DONE, first cold threshold (ANCHOR-L2-256).** Methods below `jnode.l2.coldfast.bytes` (default 64) skip `IRRangeAnalysis`; larger methods keep it. | Reduces per-method analysis cost on tiny methods. Invocation-count tiering and skipping additional passes remain open. | M |
+| S6 | **Branch folding (SCCP-lite, OPT-01): DONE, first slice (ANCHOR-L2-255).** Fold constant conditional branches and sweep unreachable blocks before dense quad renumbering. | Removes unreachable regions and multiplies DCE. Full sparse conditional propagation through phis remains open. | M |
 
 ### 7.2 Mid term (weeks)
 
 | # | Action | Why |
 |---|---|---|
 | M1 | **GVN-lite (OPT-02):** dominance-based value numbering for binary/unary quads with commutativity normalization and a barrier at calls/monitors/volatile loads. | Directly removes redundant arithmetic on real code (`terniary22`-style repeated sums). M |
-| M2 | **Liveness fixpoint + interference (OPT-11):** proper live-in/out sets and an interference query, used to make S2 (coalescing) and better allocation safe. | Prerequisite for coalescing, live-range splitting, and pruned SSA (OPT-03). L |
+| M2 | **Liveness fixpoint + interference (OPT-11):** proper live-in/out sets and an interference query, used to generalize S2 beyond the conservative single-def slice and to improve allocation. | Prerequisite for general coalescing, live-range splitting, and pruned SSA (OPT-03). L |
 | M3 | **Live-range splitting + better home reuse (OPT-14 continued):** split ranges at calls/loops instead of forcing whole-range stack homes; reuse a home only when the split makes it legal. | Cuts forcedSpills-driven stores further without breaking the call invariants. M–L |
 | M4 | **Block layout / fall-through maximization (OPT-12):** order blocks to make the common successor the fall-through, removing unconditional jumps and some conditional-jump polarity flips. | cond_jumps are +9%; jumps are already −5%, so this is a small but cheap win. S–M |
 | M5 | **Switch lowering (OPT-06):** density check + binary search for sparse switches; table for dense ones. | Only helps switch-heavy code; do after S1–S6. M |
@@ -333,7 +358,7 @@ were guarded. Concretely:
    sum checksum) and `MiniRun` on the pure L2/L2 guest *and* the L1A baseline
    guest. These catch "the metric improved but the machine got slower" effects
    that host-side counts miss (branch layout, cache behavior).
-3. **Correctness gates stay green.** `regress.sh host` (455 tests, census
+3. **Correctness gates stay green.** `regress.sh host` (458 tests, census
    `FAILED=0`), oracle force + AOT (retired-set only), mauve v1–v5 identical to
    L1A, and the `boot32-L2` CI job. A performance change that trades a guard for
    speed is not accepted — the OPT-14 rule-(d) episode is the standing lesson:
@@ -347,8 +372,9 @@ were guarded. Concretely:
 
 ## 9. Low-hanging fruit (concrete first actions)
 
-If only a few items are done first, do these — they are cheap, measurable, and
-directly attack the buckets in §3:
+S6 (ANCHOR-L2-255), S5 (ANCHOR-L2-256), and the conservative S2 slice
+(ANCHOR-L2-257) are now implemented and measured. The next generated-code
+actions, in order, are:
 
 1. **S3 — stop re-storing already-homed values.** Add a per-variable "home is
    current" flag in the emitter: a def into a stack home that is already current
@@ -360,21 +386,14 @@ directly attack the buckets in §3:
    when `r` already holds that value, and duplicate `mov` chains. Mechanical,
    big instruction-count win, and it makes L2 code *look* like L1A code instead
    of spill soup.
-3. **S5 — a cold-compile fast path.** Skip the full `IRRangeAnalysis` and the
-   second optimize/DCE pair for methods below a size/hotness threshold, and keep
-   the full pipeline for hot code. Boot-time JIT is the most visible L2 cost.
-4. **S2 — coalesce deSSA copies where safe (start with same-block and trivially
-   dominating edges).** Fewer phi-copies, fewer stores, less pressure. Use the
-   existing liveness data first; generalize once OPT-11 exists.
-5. **S6 — constant branch folding + unreachable sweep.** Cheap, big DCE
-   multiplier, and it makes every later pass cheaper (fewer quads to allocate
-   and emit).
+3. **S4 — reduce call-adjacent traffic.** Remove scratch staging and avoidable
+   ECX brackets only where the existing register-freedom proof is exact.
 
 Do **not** start with inlining, SSE FP, or 64-bit: they are the largest wins on
 paper but the least measurable per unit of effort, and they are where a
-correctness slip is most likely. The first four items turn L2's biggest
-measured weakness (data movement) into a strength, and they are exactly the
-kind of work the existing guard infrastructure can protect.
+correctness slip is most likely. S1–S4 turn L2's biggest measured weakness
+(data movement) into a strength, and they are exactly the kind of work the
+existing guard infrastructure can protect.
 
 ---
 
@@ -398,7 +417,7 @@ for (S6 → M1/M2 → L1–L3).**
   (`/tmp/ceval-real`, `/tmp/ceval-fresh`).
 - `tests/l2oracle/docs/L2_COMPILER_DEEP_DIVE.md` (pipeline, OPT-01…OPT-14
   roadmap and effort estimates), `tests/l2oracle/OPEN-BUGS.md` (E1/E2/F5/F6/F7),
-  `tests/l2oracle/ANCHORS.md` (168 anchors), `tests/l2oracle/AGENTS.md`
+  `tests/l2oracle/ANCHORS.md` (171 anchors), `tests/l2oracle/AGENTS.md`
   (guard requirements), `tests/l2oracle/docs/PROGRESS.md` (validation log).
 - Guest evidence: pure L2/L2 boot + `boot32-L2` CI run 49107441599, oracle
   force/AOT, mauve v1–v5 vs the L1A baseline, `MiniSieve`/`MiniRun` outputs.

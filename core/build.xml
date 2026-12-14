@@ -167,6 +167,7 @@
         <token name="@jnode.l2.branchfold@" value="${jnode.l2.branchfold}"/>
         <token name="@jnode.l2.coldfast@" value="${jnode.l2.coldfast}"/>
         <token name="@jnode.l2.coldfast.bytes@" value="${jnode.l2.coldfast.bytes}"/>
+        <token name="@jnode.l2.coalesce@" value="${jnode.l2.coalesce}"/>
         <token name="@jnode.dump.methodmap@" value="${jnode.dump.methodmap}"/>
     </template>
   </target>

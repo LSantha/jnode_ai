@@ -1729,4 +1729,15 @@ public class PrimitiveTest {
         }
         return s;
     }
+
+    /** ANCHOR-L2-257 fixture: a multi-definition variable that must NOT be
+     * coalesced. smallArrayLoop above supplies the safe cross-block copy. */
+    public static int noCoalesceMultiDef(int x) {
+        int a = x + 1;
+        if (x > 0) {
+            a = x + 2;
+        }
+        int b = a;
+        return b;
+    }
 }
