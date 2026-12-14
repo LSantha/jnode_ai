@@ -257,6 +257,23 @@ final class SwingList extends JList implements ISwingPeer<List> {
         return awtComponent;
     }
 
+    // The JList view is as tall as its full content (all items),
+    // taller than the JScrollPane viewport. On some paint paths
+    // (peer direct paint, viewport tile paint) the clip reaching
+    // this component is its full bounds rather than the
+    // viewport's, so every row painted - including the ones
+    // below the viewport, over whatever is under the list (the
+    // event log in the compendium). Intersect the clip with the
+    // visible rect (this component's bounds intersected with all
+    // ancestors, viewport included) on every paint.
+    public void paint(java.awt.Graphics g) {
+        final java.awt.Rectangle vr = getVisibleRect();
+        final java.awt.Graphics cg = g.create();
+        cg.clipRect(vr.x, vr.y, vr.width, vr.height);
+        super.paint(cg);
+        cg.dispose();
+    }
+
 
     /**
      * Pass an event onto the AWT component.
