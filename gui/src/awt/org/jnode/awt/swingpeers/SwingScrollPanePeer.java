@@ -151,13 +151,19 @@ final class SwingScrollPane extends JScrollPane implements ISwingPeer<ScrollPane
         setComponentOrientation(java.awt.ComponentOrientation.LEFT_TO_RIGHT);
     }
 
-    // Paint the viewport (and with it the view) clipped to the
-    // viewport bounds. JComponent.paintChildren does not clip
-    // per child, and the peer paint path paints this whole
-    // scroll pane directly, so a view taller than the viewport
-    // would paint over the scroll pane's bottom border (and,
-    // with lagging wrapper bounds, over whatever is below the
-    // pane). Other children (scroll bars) paint unclipped.
+    // Paint each child with graphics translated to the child's
+    // bounds and clipped to them, exactly as
+    // JComponent.paintChildren does (create(x, y, w, h) copies the
+    // graphics, translates by (x, y) and intersects the clip with
+    // (0, 0, w, h)). The peer paint path paints this whole scroll
+    // pane directly in one go, and the previous version painted
+    // the scroll bars with the untranslated graphics - so they
+    // appeared at the pane's (0, 0) corner (vertical bar down the
+    // LEFT edge, horizontal bar across the TOP) instead of at
+    // their bounds on the right/bottom, covering the view's
+    // first glyphs - and setClip (replace, not intersect) on the
+    // viewport let a view taller than the viewport paint over
+    // the pane's bottom border and whatever is below the pane.
     protected void paintChildren(java.awt.Graphics g) {
         final java.awt.Component[] children = getComponents();
         for (int i = 0; i < children.length; i++) {
@@ -165,15 +171,10 @@ final class SwingScrollPane extends JScrollPane implements ISwingPeer<ScrollPane
             if (!child.isVisible()) {
                 continue;
             }
-            if (child == getViewport()) {
-                final java.awt.Graphics cg = g.create();
-                cg.translate(child.getX(), child.getY());
-                cg.setClip(0, 0, child.getWidth(), child.getHeight());
-                child.paint(cg);
-                cg.dispose();
-            } else {
-                child.paint(g);
-            }
+            final java.awt.Graphics cg = g.create(child.getX(), child.getY(),
+                child.getWidth(), child.getHeight());
+            child.paint(cg);
+            cg.dispose();
         }
     }
 
