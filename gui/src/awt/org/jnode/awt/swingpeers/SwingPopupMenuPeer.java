@@ -51,8 +51,14 @@ final class SwingPopupMenuPeer extends SwingBaseMenuPeer<PopupMenu, JPopupMenu>
         ((JPopupMenu) jComponent).setLabel(text);
     }
 
+    // This classlib's PopupMenu.show(Component, int, int) calls
+    // peer.show(Event) with the origin and coordinates packed
+    // into the legacy Event - not show(Component, int, int) as
+    // OpenJDK does - so this overload is the one that must work.
     public void show(Event e) {
-        //TODO implement it
+        if (e != null && e.target instanceof Component) {
+            show((Component) e.target, e.x, e.y);
+        }
     }
 
     @SuppressWarnings("deprecation")
