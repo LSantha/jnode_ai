@@ -317,6 +317,22 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
             // (e.g. a scrolling list with more rows than fit)
             // paints over whatever is below it.
             g.setClip(0, 0, peerComponent.getWidth(), peerComponent.getHeight());
+            // Also intersect with the visible rect (bounds
+            // intersected with all ancestors): a peer component
+            // that is the view of a scroll pane (list, text
+            // area, scroll pane content panel) is sized to its
+            // full content, so the bounds clip above still lets
+            // the parts below/right of the viewport paint over
+            // neighbouring components - e.g. a partially visible
+            // label row crossing the scroll pane's bottom
+            // border. The visible rect is the bounds for normal
+            // components fully contained in their ancestors, so
+            // this only affects such scroll views.
+            if (peerComponent instanceof javax.swing.JComponent) {
+                final Rectangle vr = ((javax.swing.JComponent) peerComponent)
+                    .getVisibleRect();
+                g.clipRect(vr.x, vr.y, vr.width, vr.height);
+            }
             if (event.getID() == PaintEvent.PAINT) {
                 if (!(targetComponent instanceof java.awt.Window))
                     peerComponent.paint(g);
