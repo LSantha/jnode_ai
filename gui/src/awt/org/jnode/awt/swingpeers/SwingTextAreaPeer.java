@@ -150,6 +150,24 @@ final class SwingTextArea extends JTextArea implements ISwingPeer<TextArea> {
         this.awtComponent = awtComponent;
     }
 
+    // The JTextArea view is sized to its full content (longest
+    // line width, all lines height), taller/wider than the
+    // JScrollPane viewport and the AWT bounds. On peer-direct
+    // paint paths the clip reaching this component is its full
+    // bounds, so clicking/focusing the area repainted the
+    // whole content rectangle over whatever is right of and
+    // below the AWT bounds (the compendium TextAreas page and
+    // its event-log area). Intersect the clip with the visible
+    // rect (bounds intersected with all ancestors, viewport
+    // included) on every paint, as SwingList does.
+    public void paint(java.awt.Graphics g) {
+        final java.awt.Rectangle vr = getVisibleRect();
+        final java.awt.Graphics cg = g.create();
+        cg.clipRect(vr.x, vr.y, vr.width, vr.height);
+        super.paint(cg);
+        cg.dispose();
+    }
+
     /**
      * @see org.jnode.awt.swingpeers.ISwingPeer#getAWTComponent()
      */
