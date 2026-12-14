@@ -90,6 +90,17 @@ final class SwingContainerLayout implements LayoutManager {
                 final Component awtComp = ((ISwingPeer<?>) child)
                     .getAWTComponent();
                 child.setLocation(awtComp.getX() - dx, awtComp.getY() - dy);
+                // Also sync the size: peer reshape() can be left
+                // at an intermediate cascade size (its re-entrant
+                // calls are coalesced, but AWT never re-calls
+                // reshape once its own bounds are final), e.g. a
+                // scroll pane peer keeping its pre-maximise
+                // 266x456 bounds while its AWT bounds are
+                // 287x297, hiding its bottom border and scroll
+                // bar arrow behind neighbours. This layout runs
+                // after awtContainer.doLayout() above, so the
+                // AWT bounds read here are final for this pass.
+                child.setSize(awtComp.getWidth(), awtComp.getHeight());
             } else {
                 // Wrapper child (e.g. the JScrollPane around a
                 // TextArea or List peer component): the peer's

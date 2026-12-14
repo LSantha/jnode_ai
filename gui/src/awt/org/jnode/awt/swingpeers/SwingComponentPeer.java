@@ -545,27 +545,61 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
     }
 
     boolean isReshapeInProgress = false;
+    private boolean reshapePending;
+    private int pendingX;
+    private int pendingY;
+    private int pendingW;
+    private int pendingH;
 
     public final void reshape(int x, int y, int width, int height) {
         if (isReshapeInProgress) {
+            // Coalesce instead of dropping: a layout cascade
+            // triggered by our own setBounds re-enters with the
+            // final bounds, and dropping them left the peer
+            // component stuck at an intermediate cascade size
+            // (e.g. on window maximise the Fonts scroll pane
+            // peer kept 266x456 while its AWT bounds became
+            // 287x280, hiding its bottom border and scroll bar
+            // down arrow behind neighbouring components; AWT
+            // never re-calls reshape because its own bounds are
+            // already final). Apply the latest pending bounds
+            // when the outer reshape finishes.
+            pendingX = x;
+            pendingY = y;
+            pendingW = width;
+            pendingH = height;
+            reshapePending = true;
             return;
         }
         final int oldWidth = peerComponent.getWidth();
         final int oldHeight = peerComponent.getHeight();
         isReshapeInProgress = true;
-        peerComponent.setBounds(x, y, width, height);
-        // If this component is the view of a JScrollPane wrapper
-        // (TextArea/List peers), resize the wrapper with it: the
-        // container layout only sets the wrapper's location (and
-        // size only when it next validates), so wrapper bounds
-        // otherwise lag behind AWT bounds changes.
-        final java.awt.Container parent = peerComponent.getParent();
-        if (parent instanceof javax.swing.JViewport
-                && ((javax.swing.JViewport) parent).getView() == peerComponent
-                && parent.getParent() != null) {
-            parent.getParent().setBounds(x, y, width, height);
+        try {
+            while (true) {
+                reshapePending = false;
+                peerComponent.setBounds(x, y, width, height);
+                // If this component is the view of a JScrollPane wrapper
+                // (TextArea/List peers), resize the wrapper with it: the
+                // container layout only sets the wrapper's location (and
+                // size only when it next validates), so wrapper bounds
+                // otherwise lag behind AWT bounds changes.
+                final java.awt.Container parent = peerComponent.getParent();
+                if (parent instanceof javax.swing.JViewport
+                        && ((javax.swing.JViewport) parent).getView() == peerComponent
+                        && parent.getParent() != null) {
+                    parent.getParent().setBounds(x, y, width, height);
+                }
+                if (!reshapePending) {
+                    break;
+                }
+                x = pendingX;
+                y = pendingY;
+                width = pendingW;
+                height = pendingH;
+            }
+        } finally {
+            isReshapeInProgress = false;
         }
-        isReshapeInProgress = false;
         fireComponentEvent(oldWidth, width, oldHeight, height);
     }
 
