@@ -107,8 +107,14 @@ final class SwingListPeer extends SwingComponentPeer<List, SwingList> implements
         if (index < 0 || index >= targetComponent.getItemCount()) {
             return;
         }
+        // Standard OpenJDK (XListPeer) payload for a List item
+        // event is the affected row's Integer index, not the item
+        // String (that is Choice's payload). Sending the String
+        // made portable listeners - and this system's own test
+        // apps running on a stock host JVM - fail with
+        // ClassCastException on real clicks.
         targetComponent.dispatchEvent(new ItemEvent(targetComponent,
-            ItemEvent.ITEM_STATE_CHANGED, targetComponent.getItem(index),
+            ItemEvent.ITEM_STATE_CHANGED, Integer.valueOf(index),
             selected ? ItemEvent.SELECTED : ItemEvent.DESELECTED));
     }
 
@@ -250,6 +256,7 @@ final class SwingList extends JList implements ISwingPeer<List> {
     public List getAWTComponent() {
         return awtComponent;
     }
+
 
     /**
      * Pass an event onto the AWT component.

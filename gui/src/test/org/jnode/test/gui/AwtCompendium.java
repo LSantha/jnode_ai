@@ -245,26 +245,13 @@ public class AwtCompendium extends Frame {
         navList.addItemListener(new ItemListener() {
             public void itemStateChanged(ItemEvent e) {
                 if (e.getStateChange() == ItemEvent.SELECTED) {
-                    // The item event's payload is not portable: the
-                    // JNode peer sends the item String, the stock
-                    // JDK GTK peer (e.g. JDK 21 on Linux) sends the
-                    // selected Integer index. Casting blindly threw
-                    // ClassCastException on the host JVM before the
-                    // card switch/log below could run - the row
-                    // highlighted but nothing ever happened.
-                    final Object item = e.getItem();
-                    String name = null;
-                    if (item instanceof Integer) {
-                        final int idx = ((Integer) item).intValue();
-                        if (idx >= 0 && idx < cats.length) {
-                            name = cats[idx];
-                        }
-                    } else if (item instanceof String) {
-                        name = (String) item;
-                    }
-                    if (name != null) {
-                        cards.show(cardPanel, name);
-                        log("category: " + name);
+                    // Standard List item-event payload is the
+                    // Integer index of the affected row (unlike
+                    // Choice, whose payload is the item String).
+                    final int idx = ((Integer) e.getItem()).intValue();
+                    if (idx >= 0 && idx < cats.length) {
+                        cards.show(cardPanel, cats[idx]);
+                        log("category: " + cats[idx]);
                     }
                 }
             }
