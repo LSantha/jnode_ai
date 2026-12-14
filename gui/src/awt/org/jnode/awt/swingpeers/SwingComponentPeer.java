@@ -332,6 +332,14 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
 
         final Graphics g = peerComponent.getGraphics();
         if (g != null) {
+            // Clip to the peer component's own bounds: this path
+            // paints the whole component directly to the screen
+            // graphics, bypassing the hierarchy clipping the
+            // repaint-manager path applies, so without a clip a
+            // component whose content is taller than its bounds
+            // (e.g. a scrolling list with more rows than fit)
+            // paints over whatever is below it.
+            g.setClip(0, 0, peerComponent.getWidth(), peerComponent.getHeight());
             if (event.getID() == PaintEvent.PAINT) {
                 if (!(targetComponent instanceof java.awt.Window))
                     peerComponent.paint(g);
