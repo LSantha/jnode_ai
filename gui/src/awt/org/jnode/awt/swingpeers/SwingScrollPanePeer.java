@@ -144,6 +144,37 @@ final class SwingScrollPane extends JScrollPane implements ISwingPeer<ScrollPane
 
     public SwingScrollPane(ScrollPane awtComponent) {
         this.awtComponent = awtComponent;
+        // AWT scroll panes always place the vertical bar on the
+        // right; an RTL component orientation inherited through
+        // the peer hierarchy would move it to the left edge,
+        // covering the content's first glyphs.
+        setComponentOrientation(java.awt.ComponentOrientation.LEFT_TO_RIGHT);
+    }
+
+    // Paint the viewport (and with it the view) clipped to the
+    // viewport bounds. JComponent.paintChildren does not clip
+    // per child, and the peer paint path paints this whole
+    // scroll pane directly, so a view taller than the viewport
+    // would paint over the scroll pane's bottom border (and,
+    // with lagging wrapper bounds, over whatever is below the
+    // pane). Other children (scroll bars) paint unclipped.
+    protected void paintChildren(java.awt.Graphics g) {
+        final java.awt.Component[] children = getComponents();
+        for (int i = 0; i < children.length; i++) {
+            final java.awt.Component child = children[i];
+            if (!child.isVisible()) {
+                continue;
+            }
+            if (child == getViewport()) {
+                final java.awt.Graphics cg = g.create();
+                cg.translate(child.getX(), child.getY());
+                cg.setClip(0, 0, child.getWidth(), child.getHeight());
+                child.paint(cg);
+                cg.dispose();
+            } else {
+                child.paint(g);
+            }
+        }
     }
 
     /**
