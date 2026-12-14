@@ -1419,7 +1419,11 @@ public class AwtCompendium extends Frame {
             "stop logs focus gained/lost, mouse click focuses text fields.",
             "The label at the bottom always shows the current focus owner."), "North");
         final Label owner = lbl("focus owner: (none yet - Tab through the controls)");
-        Panel grid = new Panel(new GridLayout(0, 2, 8, 8));
+        // One BorderLayout row per stop (label West at preferred
+        // width, control Center): a GridLayout(0, 2) here gave
+        // the label column half the panel width, leaving a huge
+        // empty gap in front of every field/button.
+        Panel grid = new Panel(new GridLayout(0, 1, 8, 8));
         FocusListener fl = new FocusListener() {
             public void focusGained(FocusEvent e) {
                 owner.setText("focus owner: " + e.getComponent().getClass().getSimpleName()
@@ -1440,18 +1444,12 @@ public class AwtCompendium extends Frame {
         for (int i = 0; i < stops.length; i++) {
             stops[i].addFocusListener(fl);
         }
-        grid.add(lbl("1:"));
-        grid.add(f1);
-        grid.add(lbl("2:"));
-        grid.add(b1);
-        grid.add(lbl("3:"));
-        grid.add(f2);
-        grid.add(lbl("4:"));
-        grid.add(c1);
-        grid.add(lbl("5:"));
-        grid.add(b2);
-        grid.add(lbl("6:"));
-        grid.add(f3);
+        for (int i = 0; i < stops.length; i++) {
+            Panel row = new Panel(new BorderLayout(8, 0));
+            row.add(lbl((i + 1) + ":"), "West");
+            row.add(stops[i], "Center");
+            grid.add(row);
+        }
         body.add(grid, "Center");
         body.add(owner, "South");
         return titled("Focus & Keyboard Traversal", body);
