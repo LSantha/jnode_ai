@@ -130,8 +130,22 @@ final class SwingFileDialogPeer extends SwingDialogPeer implements FileDialogPee
         }
         fd.add(chooser);
         final java.awt.Dimension pref = chooser.getPreferredSize();
-        chooser.setBounds(0, 0, pref.width, pref.height);
-        fd.setSize(chooser.getPreferredSize());
         super.setVisible(true);
+        // The chooser is not laid out by the dialog's AWT layout
+        // (fd.validate() marks the tree valid without ever moving
+        // it - it stays 0x0), so position it explicitly, as
+        // BorderLayout-center would: at the peer insets, at
+        // preferred size. Bounds-setting it at the origin instead
+        // (the previous behaviour) left it under the title bar,
+        // covering the chooser's top toolbar row; and the dialog
+        // must be sized including the insets or the interior is
+        // title-height too short for the chooser.
+        peerComponent.validate();
+        final java.awt.Insets ins = getInsets();
+        fd.setSize(pref.width + ins.left + ins.right,
+            pref.height + ins.top + ins.bottom);
+        chooser.setBounds(ins.left, ins.top, pref.width, pref.height);
+        chooser.validate();
     }
+
 }
