@@ -323,6 +323,15 @@ public class TaskBar extends JPanel {
             } catch (Exception x) {
                 log.error("", x);
             }
+            try {
+                // Peer preferred sizes depend on the L&F (fonts and
+                // metrics): re-run the AWT layout so components get
+                // bounds for the new look & feel instead of keeping
+                // bounds computed under the old one (clipped text).
+                desktop.desktopFrame.getAwtRoot().validate();
+            } catch (Exception x) {
+                log.error("", x);
+            }
             // No save/restore of the desktop background colour here:
             // DesktopFrame installs it as a ColorUIResource by
             // default, so installDefaults follows the new L&F's
