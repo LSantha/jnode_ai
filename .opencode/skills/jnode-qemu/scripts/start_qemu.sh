@@ -211,7 +211,10 @@ if [ ! -f "$ISO" ]; then
 fi
 
 # ------------------------------------------------------------------- boot
-ARGS=(-machine accel=kvm:tcg -m "${JNODE_QEMU_MEM:-1024}"
+# QEMU_ACCEL=tcg is used by the L2 boot gate when host KVM fails after
+# startup. Keep the default KVM-with-TCG-fallback, but honor an explicit
+# accelerator instead of silently retrying the same failed KVM path.
+ARGS=(-machine "accel=${QEMU_ACCEL:-kvm:tcg}" -m "${JNODE_QEMU_MEM:-1024}"
       -name "$QEMU_NAME" -cdrom "$ISO" -no-reboot -display none)
 
 if [ "$MODE" = "full" ]; then

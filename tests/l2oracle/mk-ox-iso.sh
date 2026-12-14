@@ -94,8 +94,15 @@ echo "== build (local conf: $OX_CONF_DIR, hands-off boots)"
 sh build.sh $OX_COMPILER_FLAGS -Djnode-x86-lite.iso="$OX_ISO_OUT" \
   "-Dmy-conf.dir=$OX_CONF_DIR" cd-x86-lite
 
-echo "== stage ox/"
 STAGE=all/build/x86/cdrom-lite
+# The ISO task can leave an existing, newer menu.lst untouched when the
+# requested conf directory changes. That produced a default-0 ISO from a
+# conf-x86-tests build (no javac/mauve plugins) on 2026-12-14. Install the
+# selected menu unconditionally before the re-master below.
+cp "$OX_CONF_DIR/menu-cdrom.lst" "$STAGE/boot/grub/menu.lst"
+cmp "$OX_CONF_DIR/menu-cdrom.lst" "$STAGE/boot/grub/menu.lst"
+
+echo "== stage ox/"
 mkdir -p "$STAGE/ox"
 cp tests/l2oracle/Probes.java tests/l2oracle/OracleDriver.java \
    tests/l2oracle/MiniProbes.java tests/l2oracle/MiniRun.java \
@@ -184,6 +191,15 @@ if command -v isoinfo >/dev/null 2>&1; then
     echo "== staged ox/ MISSING from ISO -- probes would not be visible to the guest"
     exit 1
   fi
+  MENU_EXTRACT=/tmp/mk-ox-iso-menu.$$.lst
+  isoinfo -i "$OX_ISO_OUT" -x '/BOOT/GRUB/MENU.LST;1' > "$MENU_EXTRACT" 2>/dev/null
+  if ! cmp -s "$OX_CONF_DIR/menu-cdrom.lst" "$MENU_EXTRACT"; then
+    echo "== GRUB menu MISMATCH: ISO does not carry $OX_CONF_DIR/menu-cdrom.lst"
+    diff -u "$OX_CONF_DIR/menu-cdrom.lst" "$MENU_EXTRACT" | head -n 40
+    exit 1
+  fi
+  rm -f "$MENU_EXTRACT"
+  echo "== GRUB menu matches $OX_CONF_DIR/menu-cdrom.lst"
 else
   echo "== isoinfo unavailable; cannot assert staged ox/ (checked on the host instead)"
   [ -f "$STAGE/ox/Probes.java" ] || { echo "staging dir has no Probes.java"; exit 1; }

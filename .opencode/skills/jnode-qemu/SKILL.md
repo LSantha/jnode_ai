@@ -46,7 +46,9 @@ full              UART1 -> KDB socket + boot log, UART2 -> agent console
 ```
 
 Extra QEMU args: set `JNODE_QEMU_ARGS`; memory: `JNODE_QEMU_MEM`
-(default 1024). KVM is used when available (`accel=kvm:tcg`).
+(default 1024). KVM is used when available (`accel=kvm:tcg`). Set
+`QEMU_ACCEL=tcg` to force emulation (used by the L2 boot gate after a host-KVM
+failure), or another QEMU accelerator string to override the default.
 
 A start refuses (exit 1) when the instance already has a live VM, and
 also when something holds the agent socket **without** a registry

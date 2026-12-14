@@ -204,6 +204,24 @@ if [ ! -f "$ISO" ]; then
   exit 2
 fi
 
+# The TCG fallback must really change QEMU's accelerator. The launcher used
+# to ignore QEMU_ACCEL and always emit accel=kvm:tcg, so a host-KVM failure
+# led to a second KVM boot and two empty 420s logs (2026-12-14). This dry-run
+# guard fails before any guest boot if that regression returns.
+_accel_probe="${INST:-default}-accel-$$"
+_accel_out=$(QEMU_ACCEL=tcg bash "$QSKILL/start_qemu.sh" \
+  --instance "$_accel_probe" --dry-run simple "$ISO" 0 2>&1) || {
+  echo "boot-l2: accelerator selftest could not dry-run the launcher:"
+  printf '%s\n' "$_accel_out"
+  exit 2
+}
+rm -rf "${JNODE_STATE_DIR:-/tmp/jnode}/$_accel_probe"
+if ! printf '%s\n' "$_accel_out" | grep -q -- '-machine accel=tcg '; then
+  echo "boot-l2: accelerator selftest FAILED -- QEMU_ACCEL=tcg was ignored:"
+  printf '%s\n' "$_accel_out" | grep '^qemu:' || true
+  exit 2
+fi
+
 # ANCHOR-L2-205 (pre-boot half): /tmp/jnode.serial2 carries ONE client.
 # QEMU starts it as `-serial unix:...,server,nowait`, which serves a single
 # connection and leaves every further connect queued until it overflows and
@@ -378,6 +396,45 @@ if [ "$MODE" = aot ]; then
     _cap=$1; shift
     guest_cmd "${BOOTL2_AOT_TIMEOUT:-600}" "$@" > "$_cap" 2>&1
   }
+  # As in regress.sh, the agent prompt is not the Java proclet's completion
+  # proof. Wait for the driver's done row, then fetch small chunks so a long
+  # serial cat cannot truncate the result or wedge the console.
+  aot_wait_done() {
+    _begin=$(date +%s)
+    while [ $(( $(date +%s) - _begin )) -lt "${BOOTL2_AOT_WAIT:-2400}" ]; do
+      if guest_cmd 20 "tail -n 1 /jnode/tmp/ox/out-aot.txt" \
+          > /tmp/bootl2-aot-tail.out 2>&1; then
+        _last=$(grep -avE '^\[batch|still running' /tmp/bootl2-aot-tail.out |
+          tr -d '\r' | tail -n 1)
+        [ "$_last" = done ] && return 0
+      fi
+      sleep 2
+    done
+    return 1
+  }
+  aot_fetch() {
+    : > "$AOT_OUT"
+    _start=1
+    _any=0
+    while :; do
+      _cap=/tmp/bootl2-aot-chunk-$_start.out
+      if ! guest_cmd 60 "tail -n +$_start /jnode/tmp/ox/out-aot.txt | head -n 100" \
+          > "$_cap" 2>&1; then
+        return 1
+      fi
+      grep -avE '^\[batch|still running' "$_cap" | tr -d '\r' > "$_cap.txt"
+      _n=$(wc -l < "$_cap.txt")
+      if [ "$_n" -eq 0 ]; then
+        [ "$_any" -eq 1 ] && break
+        return 1
+      fi
+      cat "$_cap.txt" >> "$AOT_OUT"
+      _any=1
+      [ "$_n" -lt 100 ] && break
+      _start=$((_start + 100))
+    done
+    return 0
+  }
   aot_run /tmp/bootl2-aot-mkdir.out "mkdir -p /jnode/tmp/ox" ||
     { echo "boot-l2: aot mkdir FAILED"; tail -n 4 /tmp/bootl2-aot-mkdir.out; aot_rc=1; }
   aot_run /tmp/bootl2-aot-javac.out \
@@ -398,17 +455,18 @@ if [ "$MODE" = aot ]; then
       { echo "boot-l2: aot cd FAILED"; aot_rc=1; }
     aot_run /tmp/bootl2-aot-run.out "java OracleDriver out-aot.txt aot" ||
       { echo "boot-l2: aot oracle run client FAILED"; tail -n 6 /tmp/bootl2-aot-run.out; aot_rc=1; }
-    if aot_run /tmp/bootl2-aot-cat.out "cat /jnode/tmp/ox/out-aot.txt"; then
-      grep -avE '^\[batch|still running' /tmp/bootl2-aot-cat.out | tr -d '\r' > "$AOT_OUT"
-      if ! grep -qa '^mode|aot' "$AOT_OUT" || ! grep -qa '^force|-1' "$AOT_OUT"; then
-        echo "boot-l2: aot result lacks mode|aot / force|-1 markers:"
-        head -n 5 "$AOT_OUT"
-        aot_rc=1
-      else
-        echo "boot-l2: aot oracle rows=$(grep -c '|' "$AOT_OUT" 2>/dev/null) file=$AOT_OUT"
-      fi
+    if ! aot_wait_done; then
+      echo "boot-l2: aot oracle produced no done marker"
+      aot_rc=1
+    elif ! aot_fetch; then
+      echo "boot-l2: aot chunked result fetch FAILED"
+      aot_rc=1
+    elif ! grep -qa '^mode|aot' "$AOT_OUT" || ! grep -qa '^force|-1' "$AOT_OUT"; then
+      echo "boot-l2: aot result lacks mode|aot / force|-1 markers:"
+      head -n 5 "$AOT_OUT"
+      aot_rc=1
     else
-      echo "boot-l2: aot cat FAILED"; tail -n 4 /tmp/bootl2-aot-cat.out; aot_rc=1
+      echo "boot-l2: aot oracle rows=$(grep -c '|' "$AOT_OUT" 2>/dev/null) file=$AOT_OUT"
     fi
   fi
   [ "$aot_rc" -eq 0 ] || rc=1

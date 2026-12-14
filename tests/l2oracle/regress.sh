@@ -107,6 +107,7 @@ LOG=tests/l2oracle/regress-$LABEL.log
 BASE=tests/l2oracle/baselines
 # Committed tooling lives next to this script; per-machine bits are env vars.
 TOOLS=$SELF_DIR
+SERIAL_SCRIPTS=${JNODE_SERIAL_SCRIPTS:-$ROOT/.opencode/skills/jnode-serial/scripts}
 VM=${JNODE_VM:-JNode}
 # ANCHOR-L2-243 (instance legs, VBox): with JNODE_L2_INSTANCE set, all
 # serial endpoints and the mux follow the jnode-serial instance namespace
@@ -428,7 +429,70 @@ boot() {
   fi
   return 0
 }
-fetch() { g 90 "$1" "cat $2" 2>/dev/null | grep -avE '^\[batch|still running' | tr -d '\r' > "$3"; wc -l < "$3"; }
+# Raw guest command, without gsh's poweroff-on-timeout policy. Java commands
+# can return to the agent shell while their proclet is still writing the result
+# file, so completion must come from the file itself rather than the prompt.
+rawg() {
+  local _t=$1
+  shift
+  if [ -n "$VSI" ]; then
+    python3 "$SERIAL_SCRIPTS/serial_cmd.py" --instance "$VSI" --timeout "$_t" "$@"
+  else
+    python3 "$SERIAL_SCRIPTS/serial_cmd.py" --timeout "$_t" "$@"
+  fi
+}
+
+# Wait until a guest result file proves that its writer finished. Polling uses
+# a one-line tail, never a full cat (which can wedge the serial console).
+wait_done() {
+  local _lbl=$1 _file=$2 _cap=$3
+  local _begin _now _last_report _last
+  _begin=$(date +%s)
+  _last_report=$_begin
+  while :; do
+    _last=$(rawg 60 "tail -n 1 $_file" 2>/dev/null | tr -d '\r' |
+      grep -avE '^\[batch|still running' | tail -n 1)
+    case "$_last" in
+      done|mauve\|DONE) return 0 ;;
+    esac
+    _now=$(date +%s)
+    if [ $((_now - _begin)) -ge "$_cap" ]; then
+      return 1
+    fi
+    if [ $((_now - _last_report)) -ge 60 ]; then
+      say "LIVE  $_lbl: waiting for done ($((_now - _begin))s)"
+      _last_report=$_now
+    fi
+    sleep 2
+  done
+}
+
+# Fetch at most 150 lines per command. A single cat of the 923-line oracle
+# file can exceed the serial console's reliable output window; chunks also
+# make a timeout fail the phase instead of silently accepting a partial file.
+fetch() {
+  local _lbl=$1 _file=$2 _dest=$3
+  local _start=1 _any=0 _n _raw _chunk
+  : > "$_dest"
+  while :; do
+    _raw="$WORK/fetch-$_lbl-$_start.raw"
+    _chunk="$WORK/fetch-$_lbl-$_start.txt"
+    if ! rawg 120 "tail -n +$_start $_file | head -n 150" > "$_raw" 2>&1; then
+      return 1
+    fi
+    grep -avE '^\[batch|still running' "$_raw" | tr -d '\r' > "$_chunk"
+    _n=$(wc -l < "$_chunk")
+    if [ "$_n" -eq 0 ]; then
+      [ "$_any" -eq 1 ] && break
+      return 1
+    fi
+    cat "$_chunk" >> "$_dest"
+    _any=1
+    [ "$_n" -lt 150 ] && break
+    _start=$((_start + 150))
+  done
+  wc -l < "$_dest"
+}
 CP=core/build/testclasses:core/build/classes:local/classlib:core/lib/junit-4.5.jar
 
 say "=== regress start label=$LABEL mode=$MODE phases=[$PHASES ] mauve=[$MAUVE_SUBS ] stall=${STALL}s"
@@ -948,8 +1012,14 @@ if want oracle; then
     g 600 ojavac "mkdir /jnode/tmp/ox" "javac -d /jnode/tmp/ox /devices/sg0/ox/Probes.java /devices/sg0/ox/OracleDriver.java" >/dev/null 2>&1 \
       && say "LIVE  oracle: probes compiled" || fail "LIVE  oracle: javac FAILED"
     g 2400 orun "cd /jnode/tmp/ox" "java OracleDriver out-l2.txt" >/dev/null 2>&1 \
-      && say "LIVE  oracle: run ok" || fail "LIVE  oracle: run FAILED/STALLED"
-    fetch oout /jnode/tmp/ox/out-l2.txt /tmp/oracle-$LABEL.txt >/dev/null
+      && say "LIVE  oracle: command accepted" || fail "LIVE  oracle: run FAILED/STALLED"
+    if wait_done owait /jnode/tmp/ox/out-l2.txt 2400; then
+      say "LIVE  oracle: result complete"
+    else
+      fail "LIVE  oracle: no done marker after 2400s"
+    fi
+    fetch oout /jnode/tmp/ox/out-l2.txt /tmp/oracle-$LABEL.txt >/dev/null \
+      || fail "LIVE  oracle: result fetch failed"
     vboxmanage controlvm "$VM" poweroff >/dev/null 2>&1
     say "LIVE  oracle rows=$(grep -c '|' /tmp/oracle-$LABEL.txt 2>/dev/null) head=$(head -n 1 /tmp/oracle-$LABEL.txt 2>/dev/null)"
     # ANCHOR-L2-171: reporting only `tail -n 4` of compare.sh hid a real
@@ -1052,7 +1122,13 @@ if want mauve; then
       if boot "mv$v$m"; then
         g 1500 "mv$v$m" "mkdir /jnode/tmp/mv" "cd /devices/sg0/ox/mauve" \
           "java MauveDriver $m $LIST /jnode/tmp/mv/$m.txt" >/dev/null 2>&1
-        fetch "fv$v$m" /jnode/tmp/mv/$m.txt /tmp/mv-v$v-$m-$LABEL.txt >/dev/null
+        if wait_done "mv$v$m-wait" /jnode/tmp/mv/$m.txt 1500; then
+          say "LIVE  mauve v$v $m: result complete"
+        else
+          fail "LIVE  mauve v$v $m: no DONE marker after 1500s"
+        fi
+        fetch "fv$v$m" /jnode/tmp/mv/$m.txt /tmp/mv-v$v-$m-$LABEL.txt >/dev/null \
+          || fail "LIVE  mauve v$v $m: result fetch failed"
         say "LIVE  mauve v$v $m: rows=$(grep -c '^mauve|' /tmp/mv-v$v-$m-$LABEL.txt 2>/dev/null) done=$(grep -c DONE /tmp/mv-v$v-$m-$LABEL.txt 2>/dev/null)"
       else
         fail "LIVE  mauve v$v $m: BOOT FAILED"
