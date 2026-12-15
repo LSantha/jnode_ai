@@ -94,19 +94,72 @@ final class SwingRepaintManager extends RepaintManager {
     }
 
     /**
+     * Dirty regions grouped by the paint root for their subtree:
+     * the enclosing internal frame (or the child of the AWT root
+     * when the dirty component is not in a frame). Painting from
+     * the desktop root for every flush traversed the whole
+     * desktop tree (taskbar, all internal frames) even for a
+     * 10x10 hover repaint; painting per group does that work
+     * only inside the affected frame.
+     */
+    private final java.util.Map<Component, Rectangle> dirtyByGroup =
+        new java.util.LinkedHashMap<Component, Rectangle>();
+    private final Object dirtyLock = new Object();
+
+    private static Component paintGroupOf(Component component, JComponent root) {
+        Component g = component;
+        while (g != null && g != root) {
+            if (g instanceof javax.swing.JInternalFrame) {
+                return g;
+            }
+            final Component p = g.getParent();
+            if (p == null || p == root) {
+                return g;
+            }
+            g = p;
+        }
+        return root;
+    }
+
+    /**
      * @see javax.swing.RepaintManager#addDirtyRegion(javax.swing.JComponent, int, int, int, int)
      */
     public void addDirtyRegion(JComponent component, int x, int y, int w, int h) {
         if ((!shutdown) && (w > 0) && (h > 0)) {
             checkThread();
             final JComponent root = context.getAwtRoot();
+            boolean grouped = false;
             if (root != null) {
-                final Point p = SwingUtilities.convertPoint(component, x, y, root);
-                dirtyRegion.add(p);
-                dirtyRegion.add(p.x + w, p.y + h);
-            } else {
-                dirtyRegion.add(x, y);
-                dirtyRegion.add(x + w, y + h);
+                try {
+                    final Component group = paintGroupOf(component, root);
+                    if (!(group instanceof JComponent)) {
+                        throw new IllegalArgumentException("group not paintable");
+                    }
+                    final Rectangle local = SwingUtilities.convertRectangle(
+                        component, new Rectangle(x, y, w, h), group);
+                    synchronized (dirtyLock) {
+                        Rectangle r = dirtyByGroup.get(group);
+                        if (r == null) {
+                            dirtyByGroup.put(group, local);
+                        } else {
+                            r.add(local);
+                        }
+                    }
+                    grouped = true;
+                } catch (RuntimeException ex) {
+                    // Detached/not-yet-showing component: fall
+                    // through to the global root region below.
+                }
+            }
+            if (!grouped) {
+                if (root != null) {
+                    final Point p = SwingUtilities.convertPoint(component, x, y, root);
+                    dirtyRegion.add(p);
+                    dirtyRegion.add(p.x + w, p.y + h);
+                } else {
+                    dirtyRegion.add(x, y);
+                    dirtyRegion.add(x + w, y + h);
+                }
             }
             super.addDirtyRegion(component, x, y, w, h);
         }
@@ -133,12 +186,23 @@ final class SwingRepaintManager extends RepaintManager {
            - this port has no native window to blit them through, so those
            buffers end up visible as grey flicker (Tetris board, desktop) while
            the rest of the screen keeps the last painted content. */
-        if ((!shutdown) && !dirtyRegion.isEmpty()) {
-            final JComponent root = context.getAwtRoot();
-            if (root != null) {
-                final Rectangle r = new Rectangle(dirtyRegion);
+        if (!shutdown) {
+            final java.util.Map<Component, Rectangle> groups;
+            final Rectangle fallback;
+            synchronized (dirtyLock) {
+                groups = new java.util.LinkedHashMap<Component, Rectangle>(dirtyByGroup);
+                dirtyByGroup.clear();
+                fallback = new Rectangle(dirtyRegion);
                 dirtyRegion.setRect(0, 0, 0, 0);
-                root.paintImmediately(r);
+            }
+            for (java.util.Map.Entry<Component, Rectangle> e : groups.entrySet()) {
+                ((JComponent) e.getKey()).paintImmediately(e.getValue());
+            }
+            if (!fallback.isEmpty()) {
+                final JComponent root = context.getAwtRoot();
+                if (root != null) {
+                    root.paintImmediately(fallback);
+                }
             }
         }
     }
