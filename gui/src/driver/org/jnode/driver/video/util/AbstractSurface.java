@@ -119,6 +119,24 @@ public abstract class AbstractSurface implements Surface {
                 fillRect(bounds.x, bounds.y, bounds.width, bounds.height, c, mode);
             }
         } else {
+            // Prune the iteration to the clip bounds (in the same
+            // coordinates the per-pixel clip test below uses):
+            // previously every pixel of the full shape bounds was
+            // visited with contains() tests even for a tiny damage
+            // repaint - e.g. hovering a 18x18 internal-frame title
+            // button repainted the whole 780x560 frame background
+            // shape pixel by pixel (~600ms on the guest).
+            if (txClip != null) {
+                final Rectangle cb = txClip.getBounds();
+                final int x0 = Math.max(bounds.x, cb.x);
+                final int y0 = Math.max(bounds.y, cb.y);
+                final int x1 = Math.min(bounds.x + bounds.width, cb.x + cb.width);
+                final int y1 = Math.min(bounds.y + bounds.height, cb.y + cb.height);
+                if ((x1 <= x0) || (y1 <= y0)) {
+                    return;
+                }
+                bounds = new Rectangle(x0, y0, x1 - x0, y1 - y0);
+            }
             // todo optimize for the ellipse
             // Sample at pixel centres (x+0.5, y+0.5), not integer
             // corners: with corner sampling, 1px features whose edges

@@ -321,7 +321,25 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
     private void processPaintEvent(PaintEvent event) {
         if (!targetComponent.isVisible() || !peerComponent.isVisible())
             return;
-
+        {
+            final Integer postedSeq;
+            synchronized (peerPaintPostedSeq) {
+                postedSeq = peerPaintPostedSeq.remove(event);
+            }
+            if (postedSeq != null) {
+                final javax.swing.RepaintManager rm =
+                    javax.swing.RepaintManager.currentManager(peerComponent);
+                if (rm instanceof SwingRepaintManager) {
+                    final Rectangle vr = (peerComponent instanceof javax.swing.JComponent)
+                        ? ((javax.swing.JComponent) peerComponent).getVisibleRect()
+                        : new Rectangle(0, 0, peerComponent.getWidth(), peerComponent.getHeight());
+                    if (((SwingRepaintManager) rm).wasPaintedByFlushAfter(
+                            peerComponent, vr, postedSeq.intValue())) {
+                        return;
+                    }
+                }
+            }
+        }
         final Graphics g = peerComponent.getGraphics();
         if (g != null) {
             // Clip to the peer component's own bounds: this path
@@ -421,9 +439,23 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
     /**
      * Post a paint event for the AWT component on the event queue.
      */
+    // Flush sequence at post time per PaintEvent, for skipping
+    // peer paints already covered by a later RM flush (see
+    // processPaintEvent).
+    private static final java.util.Map<PaintEvent, Integer> peerPaintPostedSeq =
+        new java.util.IdentityHashMap<PaintEvent, Integer>();
+
     protected final void postPaintEvent() {
         if (targetComponent != null) {
             final PaintEvent event = new PaintEvent(targetComponent, PaintEvent.PAINT, targetComponent.getBounds());
+            final javax.swing.RepaintManager rm =
+                javax.swing.RepaintManager.currentManager(peerComponent);
+            if (rm instanceof SwingRepaintManager) {
+                synchronized (peerPaintPostedSeq) {
+                    peerPaintPostedSeq.put(event,
+                        Integer.valueOf(((SwingRepaintManager) rm).getFlushSeq()));
+                }
+            }
             JNodeToolkit.postToTarget(event, targetComponent);
         }
     }
@@ -681,7 +713,42 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
 
     public void setVisible(boolean b) {
         final boolean wasVisible = peerComponent.isVisible();
-        peerComponent.setVisible(b);
+        // JComponent.setVisible issues a full-bounds repaint
+        // through the RM for the peer component. When the AWT
+        // parent is a CardLayout, the sibling card being hidden
+        // (and, on show, this card's own peer PaintEvent posted
+        // below) paints the same area directly, so that RM
+        // repaint is a duplicate full-area paint (measured
+        // ~1s at Nimbus speeds on every card switch, visible
+        // as draw-flash-draw). Suppress it for CardLayout
+        // children only; other visibility changes keep it.
+        SwingRepaintManager suppressRm = null;
+        boolean inCardLayout = false;
+        Container cardAncestor = targetComponent.getParent();
+        for (int depth = 0; depth < 3 && cardAncestor != null; depth++) {
+            if (cardAncestor.getLayout() instanceof java.awt.CardLayout) {
+                inCardLayout = true;
+                break;
+            }
+            cardAncestor = cardAncestor.getParent();
+        }
+        if (inCardLayout) {
+            final javax.swing.RepaintManager rm =
+                javax.swing.RepaintManager.currentManager(peerComponent);
+            if (rm instanceof SwingRepaintManager) {
+                suppressRm = (SwingRepaintManager) rm;
+                suppressRm.suppressFullRepaintOf(peerComponent);
+                suppressRm.enterCardSwitch();
+            }
+        }
+        try {
+            peerComponent.setVisible(b);
+        } finally {
+            if (suppressRm != null) {
+                suppressRm.exitCardSwitch();
+                suppressRm.clearSuppressFullRepaintOf(peerComponent);
+            }
+        }
         if (b && !wasVisible) {
             // Repaint the newly shown component through the peer
             // paint path. The Swing repaint-manager path alone

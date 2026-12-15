@@ -106,15 +106,128 @@ final class SwingRepaintManager extends RepaintManager {
         new java.util.LinkedHashMap<Component, Rectangle>();
     private final Object dirtyLock = new Object();
 
+    // One-shot suppression of the full-bounds repaint that
+    // JComponent.setVisible issues for a peer component (see
+    // SwingComponentPeer.setVisible): the peer PaintEvent path
+    // paints the same subtree directly, so the RM repaint is
+    // a duplicate full-area paint (measured ~1s at Nimbus
+    // speeds on every CardLayout switch).
+    private Component suppressFullRepaintOf;
+
+    void suppressFullRepaintOf(Component c) {
+        suppressFullRepaintOf = c;
+    }
+
+    // Depth of nested CardLayout-child setVisible cascades:
+    // full-bounds repaints of peer components issued anywhere
+    // inside the cascade are duplicates of the peer PaintEvent
+    // paint (and of the sibling card's paint on hide).
+    private int cardSwitchDepth;
+
+    void enterCardSwitch() {
+        cardSwitchDepth++;
+    }
+
+    void exitCardSwitch() {
+        cardSwitchDepth--;
+    }
+
+    void clearSuppressFullRepaintOf(Component c) {
+        if (suppressFullRepaintOf == c) {
+            suppressFullRepaintOf = null;
+        }
+    }
+
+    private static boolean isDescendantOrSelf(Component c, Component ancestor) {
+        for (Component p = c; p != null; p = p.getParent()) {
+            if (p == ancestor) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Recent flush history for peer-paint deduplication: a peer
+    // PaintEvent posted before a flush that already painted the
+    // same area (e.g. CardLayout switch: RM flush paints the
+    // new card, then the queued peer PaintEvent repaints it
+    // again - the visible draw-flash-draw) can be skipped.
+    private static final class FlushRect {
+        final int seq;
+        final Component group;
+        final Rectangle rect;
+        FlushRect(int seq, Component group, Rectangle rect) {
+            this.seq = seq;
+            this.group = group;
+            this.rect = rect;
+        }
+    }
+
+    private final java.util.List<FlushRect> flushHistory = new java.util.ArrayList<FlushRect>();
+    private int flushSeq;
+
+    int getFlushSeq() {
+        synchronized (dirtyLock) {
+            return flushSeq;
+        }
+    }
+
+    private void recordFlush(int seq, Component group, Rectangle rect) {
+        synchronized (dirtyLock) {
+            flushHistory.add(new FlushRect(seq, group, new Rectangle(rect)));
+            while (!flushHistory.isEmpty() && flushHistory.get(0).seq < seq - 3) {
+                flushHistory.remove(0);
+            }
+        }
+    }
+
+    boolean wasPaintedByFlushAfter(Component peerComponent, Rectangle visibleRect, int sinceSeq) {
+        final JComponent root = context.getAwtRoot();
+        if (root == null) {
+            return false;
+        }
+        final Component group = paintGroupOf((Component) peerComponent, root);
+        final Rectangle local;
+        try {
+            local = SwingUtilities.convertRectangle(
+                (Component) peerComponent, visibleRect, group);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        synchronized (dirtyLock) {
+            for (FlushRect fr : flushHistory) {
+                if ((fr.seq > sinceSeq) && (fr.group == group) && fr.rect.contains(local)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static Component paintGroupOf(Component component, JComponent root) {
+        Component lastJComponent = null;
         Component g = component;
         while (g != null && g != root) {
+            if (g instanceof JComponent) {
+                lastJComponent = g;
+            }
             if (g instanceof javax.swing.JInternalFrame) {
                 return g;
             }
             final Component p = g.getParent();
-            if (p == null || p == root) {
+            if (p == null) {
+                return (lastJComponent != null) ? lastJComponent : g;
+            }
+            if (p == root) {
                 return g;
+            }
+            if (p instanceof java.awt.Window) {
+                // Foreign top-level window below the desktop root
+                // (popups, tooltips, standalone Swing windows):
+                // group by the last JComponent below it (its root
+                // pane), which paintImmediately can paint directly
+                // instead of falling back to a whole-root paint.
+                return (lastJComponent != null) ? lastJComponent : g;
             }
             g = p;
         }
@@ -125,7 +238,27 @@ final class SwingRepaintManager extends RepaintManager {
      * @see javax.swing.RepaintManager#addDirtyRegion(javax.swing.JComponent, int, int, int, int)
      */
     public void addDirtyRegion(JComponent component, int x, int y, int w, int h) {
+        if ((cardSwitchDepth > 0) && (x == 0) && (y == 0)
+                && (w == component.getWidth()) && (h == component.getHeight())) {
+            super.addDirtyRegion(component, x, y, w, h);
+            return;
+        }
+        if ((suppressFullRepaintOf != null) && (x == 0) && (y == 0)
+                && (w == component.getWidth()) && (h == component.getHeight())
+                && isDescendantOrSelf(component, suppressFullRepaintOf)) {
+            super.addDirtyRegion(component, x, y, w, h);
+            return;
+        }
         if ((!shutdown) && (w > 0) && (h > 0)) {
+            if (!component.isShowing()) {
+                // Adds from not-yet/never-showing components
+                // (hidden card subtrees during layout cascades)
+                // only pollute the flush union/fallback rect and
+                // cost a full extra paint; they repaint for real
+                // when shown. Keep the upstream table updated.
+                super.addDirtyRegion(component, x, y, w, h);
+                return;
+            }
             checkThread();
             final JComponent root = context.getAwtRoot();
             boolean grouped = false;
@@ -175,10 +308,13 @@ final class SwingRepaintManager extends RepaintManager {
         }
     }
 
+    private static int rmSeq;
+
     /**
      * @see javax.swing.RepaintManager#paintDirtyRegions()
      */
     public void paintDirtyRegions() {
+        final int seq = ++rmSeq;
         /* jnode: paint the accumulated dirty region straight through the AWT
            root into the desktop peer's screen graphics, which is what the
            pre-7 JNode repaint manager did. Upstream's implementation paints
@@ -195,8 +331,12 @@ final class SwingRepaintManager extends RepaintManager {
                 fallback = new Rectangle(dirtyRegion);
                 dirtyRegion.setRect(0, 0, 0, 0);
             }
+            synchronized (dirtyLock) {
+                flushSeq = seq;
+            }
             for (java.util.Map.Entry<Component, Rectangle> e : groups.entrySet()) {
                 ((JComponent) e.getKey()).paintImmediately(e.getValue());
+                recordFlush(seq, e.getKey(), e.getValue());
             }
             if (!fallback.isEmpty()) {
                 final JComponent root = context.getAwtRoot();
