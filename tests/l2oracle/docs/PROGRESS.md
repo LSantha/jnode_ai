@@ -496,7 +496,7 @@ VALIDATION-HARNESS FIXES (not L2 codegen changes):
   a full-file cat can wedge the serial console. An early gate fetched a
   truncated 283-row oracle with repeatcheck|NONE; a manual no-poweroff run
   later proved 923 rows + done. regress.sh now waits for done/mauve|DONE
-  and fetches <=150-line chunks; boot-l2's AOT path uses the same protocol
+  and fetches <=100-line chunks; boot-l2's AOT path uses the same protocol
   (100-line chunks). Corrected force/AOT/mauve gates are all green.
 - Per-machine gotcha: JNode-L2OC was initially still attached to the S6 ISO
   rather than the verified live ISO. Both IDE DVD devices were pointed at
@@ -504,4 +504,28 @@ VALIDATION-HARNESS FIXES (not L2 codegen changes):
   successful live legs. This was configuration, not a source defect.
 
 Nothing committed without explicit request.
+
+2026-12-15 ALL MAUVE CYCLES, FINAL CONSOLIDATED GATE
+===================================================
+The initial S2 validation ran mauve v1 only; v2-v5 were still outstanding.
+regress.sh mauve 1 2 3 4 5 --label 257mauve-final2 is now GREEN with zero
+failures, all ten noforce/force runs complete and ending in DONE:
+  v1 base=20 forced=20; v2 base=52 forced=52; v3 base=17 forced=17;
+  v4 base=19 forced=19; v5 base=63 forced=63.
+No force-only regressions and no testlets missing from force. v5's only
+reported delta is FIXED-UNDER-FORCE Double.DoubleTest base fail=1 -> force
+fail=0 (an improvement, not a regression).
+
+The full cycles exposed three collector/environment issues, not L2 codegen
+regressions:
+- /tmp/jnode/vbl2 was absent on the first attempt, so VirtualBox could not
+  create boot.log and no test ran; recreate it with jnode_paths.py --mkdir.
+- Mauve console output can block the serial console and trigger mux resends;
+  Java stdout is now redirected to a guest diagnostic file. Structured
+  result rows continue to go to their original noforce/force files.
+- A 150-line fetch can hit the console's ~10KB output boundary; chunks are
+  now 100 lines. Also wait for MauveDriver.class on the staged CD before
+  starting, because the agent shell can be ready before the ISO mount.
+Final proof: 62/102, 158/262, 53/87, 59/97 and 191/317 rows for v1-v5
+noforce/force respectively, with one DONE per file and gate failures=0.
 

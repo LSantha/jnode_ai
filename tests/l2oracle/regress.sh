@@ -467,9 +467,29 @@ wait_done() {
   done
 }
 
-# Fetch at most 150 lines per command. A single cat of the 923-line oracle
-# file can exceed the serial console's reliable output window; chunks also
-# make a timeout fail the phase instead of silently accepting a partial file.
+# Wait for staged CD content as well as the agent shell. On slower boots the
+# serial console can become ready before the ISO mount exposes ox/mauve.
+wait_path() {
+  local _lbl=$1 _dir=$2 _marker=$3 _cap=$4
+  local _begin _out
+  _begin=$(date +%s)
+  while :; do
+    _out=$(rawg 30 "ls $_dir" 2>/dev/null | tr -d '\r')
+    if printf '%s\n' "$_out" | grep -qF "$_marker"; then
+      return 0
+    fi
+    if [ $(( $(date +%s) - _begin )) -ge "$_cap" ]; then
+      say "LIVE  $_lbl: $_dir/$_marker not ready after ${_cap}s"
+      return 1
+    fi
+    sleep 2
+  done
+}
+
+# Fetch at most 100 lines per command. A single cat of the 923-line oracle
+# file can exceed the serial console's reliable output window; even 150-line
+# mauve chunks can hit its roughly 10KB boundary. Chunks also make a timeout
+# fail the phase instead of silently accepting a partial file.
 fetch() {
   local _lbl=$1 _file=$2 _dest=$3
   local _start=1 _any=0 _n _raw _chunk
@@ -477,7 +497,7 @@ fetch() {
   while :; do
     _raw="$WORK/fetch-$_lbl-$_start.raw"
     _chunk="$WORK/fetch-$_lbl-$_start.txt"
-    if ! rawg 120 "tail -n +$_start $_file | head -n 150" > "$_raw" 2>&1; then
+    if ! rawg 120 "tail -n +$_start $_file | head -n 100" > "$_raw" 2>&1; then
       return 1
     fi
     grep -avE '^\[batch|still running' "$_raw" | tr -d '\r' > "$_chunk"
@@ -488,8 +508,8 @@ fetch() {
     fi
     cat "$_chunk" >> "$_dest"
     _any=1
-    [ "$_n" -lt 150 ] && break
-    _start=$((_start + 150))
+    [ "$_n" -lt 100 ] && break
+    _start=$((_start + 100))
   done
   wc -l < "$_dest"
 }
@@ -1120,8 +1140,17 @@ if want mauve; then
     [ "$v" != 1 ] && LIST=/devices/sg0/ox/mauve/list$v.txt
     for m in noforce force; do
       if boot "mv$v$m"; then
+        if ! wait_path "mv$v$m-cd" /devices/sg0/ox/mauve MauveDriver.class 180; then
+          fail "LIVE  mauve v$v $m: staged CD not ready"
+          vboxmanage controlvm "$VM" poweroff >/dev/null 2>&1
+          continue
+        fi
+        # Keep testlet chatter off the serial console. v2/v5 noforce can
+        # otherwise block on back-pressure, causing mux resends and a second
+        # writer for the same result file. The structured rows already go to
+        # $m.txt; the console log is diagnostic only.
         g 1500 "mv$v$m" "mkdir /jnode/tmp/mv" "cd /devices/sg0/ox/mauve" \
-          "java MauveDriver $m $LIST /jnode/tmp/mv/$m.txt" >/dev/null 2>&1
+          "java MauveDriver $m $LIST /jnode/tmp/mv/$m.txt > /jnode/tmp/mv/$m-console.txt" >/dev/null 2>&1
         if wait_done "mv$v$m-wait" /jnode/tmp/mv/$m.txt 1500; then
           say "LIVE  mauve v$v $m: result complete"
         else
