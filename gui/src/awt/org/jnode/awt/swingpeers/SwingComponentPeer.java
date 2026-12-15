@@ -384,6 +384,19 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
                         }
                     }
                 }
+                if (id == MouseEvent.MOUSE_PRESSED
+                        && targetComponent.isFocusable()
+                        && !targetComponent.isFocusOwner()) {
+                    // A mouse press on a focusable AWT component
+                    // transfers AWT focus to it (standard AWT
+                    // dispatch behaviour). Our dispatch reaches
+                    // the peer component directly, bypassing that
+                    // transfer, so do it here - previously only
+                    // list/text peers did this explicitly, leaving
+                    // button/checkbox clicks unfocused (no AWT
+                    // focus owner, no focus indication).
+                    targetComponent.requestFocusInWindow();
+                }
                 ((ISwingPeer<?>) peerComponent).processAWTEvent(event);
                 break;
             }
