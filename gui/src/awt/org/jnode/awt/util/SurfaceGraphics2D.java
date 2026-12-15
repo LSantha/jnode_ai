@@ -65,6 +65,7 @@ import java.awt.image.RenderedImage;
 import java.awt.image.SinglePixelPackedSampleModel;
 import java.awt.image.WritableRaster;
 import org.jnode.awt.image.BufferedImageSurface;
+import org.jnode.awt.image.JNodeVolatileImage;
 import java.awt.image.renderable.RenderableImage;
 import java.text.AttributedCharacterIterator;
 import java.util.HashMap;
@@ -346,6 +347,20 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
      * current clip. Used for transformed blits such as the Nimbus
      * painter cache (ImageScalingHelper).
      */
+    // Live raster without the copy getData() makes: painter-cache
+    // slice blits called this twice per drawImage (impl + bulk),
+    // copying the whole source image each time. Safe here: the
+    // raster is read immediately on the EDT by the blit loops.
+    private static Raster liveRaster(RenderedImage ri) {
+        if (ri instanceof BufferedImage) {
+            return ((BufferedImage) ri).getRaster();
+        }
+        if (ri instanceof JNodeVolatileImage) {
+            return ((JNodeVolatileImage) ri).getRaster();
+        }
+        return ri.getData();
+    }
+
     private boolean drawRenderedImageImpl(RenderedImage ri, AffineTransform xform) {
         if (ri == null) {
             return true;
@@ -357,16 +372,45 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
         if (xform != null) {
             dev.concatenate(xform);
         }
-        final AffineTransform inv;
-        try {
-            inv = dev.createInverse();
-        } catch (NoninvertibleTransformException ex) {
-            return true;
-        }
+        final double[] dm = new double[6];
+        dev.getMatrix(dm);
         final double[] m = new double[6];
-        inv.getMatrix(m);
-        Rectangle bounds = dev.createTransformedShape(
-            new Rectangle(ri.getMinX(), ri.getMinY(), ri.getWidth(), ri.getHeight())).getBounds();
+        Rectangle bounds;
+        {
+            if ((dm[1] == 0.0) && (dm[2] == 0.0)) {
+                if ((dm[0] == 0.0) || (dm[3] == 0.0)) {
+                    return true;
+                }
+                // Axis-aligned inverse directly (the generic
+                // createInverse allocates and inverts the full
+                // matrix on every slice blit).
+                m[0] = 1.0 / dm[0];
+                m[3] = 1.0 / dm[3];
+                m[4] = -dm[4] / dm[0];
+                m[5] = -dm[5] / dm[3];
+                // Axis-aligned: bounds from transformed corners
+                // without building an Area shape (per-slice blits
+                // in the Nimbus painter cache hit this constantly).
+                final double x0 = dm[0] * ri.getMinX() + dm[4];
+                final double x1 = dm[0] * (ri.getMinX() + ri.getWidth()) + dm[4];
+                final double y0 = dm[3] * ri.getMinY() + dm[5];
+                final double y1 = dm[3] * (ri.getMinY() + ri.getHeight()) + dm[5];
+                bounds = new Rectangle(
+                    (int) Math.floor(Math.min(x0, x1)), (int) Math.floor(Math.min(y0, y1)),
+                    (int) Math.ceil(Math.max(x0, x1)) - (int) Math.floor(Math.min(x0, x1)),
+                    (int) Math.ceil(Math.max(y0, y1)) - (int) Math.floor(Math.min(y0, y1)));
+            } else {
+                final AffineTransform inv;
+                try {
+                    inv = dev.createInverse();
+                } catch (NoninvertibleTransformException ex) {
+                    return true;
+                }
+                inv.getMatrix(m);
+                bounds = dev.createTransformedShape(
+                    new Rectangle(ri.getMinX(), ri.getMinY(), ri.getWidth(), ri.getHeight())).getBounds();
+            }
+        }
         // The clip is expressed in user space, so it must be taken to
         // device space by the user-to-device transform only. Using dev
         // here would apply the image-to-user xform a second time
@@ -382,7 +426,7 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
             return true;
         }
         final ColorModel scm = ri.getColorModel();
-        final Raster src = ri.getData();
+        final Raster src = liveRaster(ri);
         final boolean premultiplied = scm.isAlphaPremultiplied();
         final float compAlpha;
         final boolean srcRule;
@@ -530,7 +574,28 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
      * null if either side is not a packed int raster on a
      * BufferedImageSurface (the generic per-pixel path is used then).
      */
+    // Single-entry BulkAccess cache: the Nimbus painter cache
+    // issues 9-slice drawImage calls on the same graphics and
+    // source raster within one paint; rebuilding masks/strides
+    // per call dominated small-clip repaints.
+    private Raster lastBulkSrc;
+    private Object lastBulkSurface;
+    private BulkAccess lastBulk;
+    private boolean lastBulkComputed;
+
     private BulkAccess bulkAccess(Raster src, ColorModel srcCM) {
+        if (lastBulkComputed && (src == lastBulkSrc) && (surface == lastBulkSurface)) {
+            return lastBulk;
+        }
+        final BulkAccess result = computeBulkAccess(src, srcCM);
+        lastBulkSrc = src;
+        lastBulkSurface = surface;
+        lastBulk = result;
+        lastBulkComputed = true;
+        return result;
+    }
+
+    private BulkAccess computeBulkAccess(Raster src, ColorModel srcCM) {
         if (!(src.getDataBuffer() instanceof DataBufferInt)
                 || !(src.getSampleModel() instanceof SinglePixelPackedSampleModel)
                 || !(srcCM instanceof DirectColorModel)) {
@@ -593,7 +658,7 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
     private void drawRenderedImageBulk(RenderedImage ri, Rectangle bounds, double[] m,
                                        boolean premultiplied, float compAlpha, boolean srcRule,
                                        BulkAccess bulk, Rectangle deviceClip) {
-        final Raster src = ri.getData();
+        final Raster src = liveRaster(ri);
         final int srcMinX = ri.getMinX();
         final int srcMinY = ri.getMinY();
         final int srcW = ri.getWidth();
@@ -604,7 +669,6 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
         final boolean exactInteger = (m[0] == 1.0) && (m[3] == 1.0)
                 && (m[1] == 0.0) && (m[2] == 0.0)
                 && (m[4] == Math.rint(m[4])) && (m[5] == Math.rint(m[5]));
-        final boolean hasPaint = simpleGraphics.hasPaintClip();
         try {
             for (int py = bounds.y; py < bounds.y + bounds.height; py++) {
                 if ((py < bulk.dstMinY) || (py >= bulk.dstMaxY)) {
@@ -625,12 +689,10 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
                     if ((px < bulk.dstMinX) || (px >= bulk.dstMaxX)) {
                         continue;
                     }
-                    if ((deviceClip != null) && !deviceClip.contains(px, py)) {
-                        continue;
-                    }
-                    if (hasPaint && !simpleGraphics.paintClipContains(px, py)) {
-                        continue;
-                    }
+                    // No per-pixel deviceClip/paint-region checks:
+                    // bounds here is the caller's paintBounds,
+                    // already intersected with the device clip
+                    // and with a single paint region.
                     final double sx = exactInteger
                             ? (m[0] * px + m[2] * py + m[4])
                             : (m[0] * (px + 0.5) + m[2] * (py + 0.5) + m[4]);
@@ -909,11 +971,18 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
         if (bounds.isEmpty()) {
             return;
         }
+        final Rectangle deviceClip = getDeviceClipBounds(dev);
+        if ((deviceClip != null) && !bounds.intersects(deviceClip)) {
+            // Clip misses the shape entirely (e.g. a 10x10 damage
+            // repaint of a large gradient-filled component):
+            // skip filler generation and blending altogether.
+            return;
+        }
         Rectangle userBounds = s.getBounds();
         Rectangle deviceRect = dev.createTransformedShape(userBounds).getBounds();
         BufferedImage img = getFillerImage(userBounds.x, userBounds.y, userBounds.width,
                 userBounds.height, dev);
-        blendImage(img, deviceRect.x, deviceRect.y, deviceShape, getDeviceClipBounds(dev));
+        blendImage(img, deviceRect.x, deviceRect.y, deviceShape, deviceClip);
     }
 
     /**
@@ -1720,31 +1789,46 @@ todo attempt to fix metal ocean slider painting
         final int[] srcData = ((DataBufferInt) sr.getDataBuffer()).getData();
         final int srcStride = ((SinglePixelPackedSampleModel) sr.getSampleModel()).getScanlineStride();
         final boolean hasPaint = simpleGraphics.hasPaintClip();
-        for (int j = 0; j < img.getHeight(); j++) {
+        // Bound the iteration by the effective clip intersect destination
+        // intersect shape bounds up front: previously every pixel of the
+        // full filler image was visited (with per-pixel clip and
+        // shape contains checks) even for a 10x10 damage repaint
+        // of a large gradient-filled component.
+        int effX0 = Math.max(dx, dstMinX);
+        int effY0 = Math.max(dy, dstMinY);
+        int effX1 = Math.min(dx + img.getWidth(), dstMaxX);
+        int effY1 = Math.min(dy + img.getHeight(), dstMaxY);
+        if (deviceClip != null) {
+            effX0 = Math.max(effX0, deviceClip.x);
+            effY0 = Math.max(effY0, deviceClip.y);
+            effX1 = Math.min(effX1, deviceClip.x + deviceClip.width);
+            effY1 = Math.min(effY1, deviceClip.y + deviceClip.height);
+        }
+        if (clipShape != null) {
+            final Rectangle cb = clipShape.getBounds();
+            effX0 = Math.max(effX0, cb.x);
+            effY0 = Math.max(effY0, cb.y);
+            effX1 = Math.min(effX1, cb.x + cb.width);
+            effY1 = Math.min(effY1, cb.y + cb.height);
+        }
+        if ((effX1 <= effX0) || (effY1 <= effY0)) {
+            return true;
+        }
+        for (int j = effY0 - dy; j < effY1 - dy; j++) {
             final int py = dy + j;
-            if ((py < dstMinY) || (py >= dstMaxY)) {
-                continue;
-            }
             final int dstRow = (py - dstMinY) * dstStride - dstMinX;
             final int srcRow = j * srcStride;
             int[] screenRow = null;
             int screenRowX = 0;
             if (screenBulk) {
-                final int rx0 = Math.max(dx, dstMinX);
-                final int rx1 = Math.min(dx + img.getWidth(), dstMaxX);
-                if (rx1 > rx0) {
-                    screenRowX = rx0;
-                    screenRow = surface.getRGBPixels(new Rectangle(rx0, py, rx1 - rx0, 1));
-                }
+                screenRowX = effX0;
+                screenRow = surface.getRGBPixels(new Rectangle(effX0, py, effX1 - effX0, 1));
             }
-            for (int i = 0; i < img.getWidth(); i++) {
+            for (int i = effX0 - dx; i < effX1 - dx; i++) {
                 final int px = dx + i;
-                if ((px < dstMinX) || (px >= dstMaxX)) {
-                    continue;
-                }
-                if ((deviceClip != null) && !deviceClip.contains(px, py)) {
-                    continue;
-                }
+                // Destination and device-clip bounds are already
+                // folded into effX0/effX1 above; only the paint
+                // regions and the exact shape test remain.
                 if (hasPaint && !simpleGraphics.paintClipContains(px, py)) {
                     continue;
                 }
@@ -1854,9 +1938,30 @@ todo attempt to fix metal ocean slider painting
         final boolean hasPaint = simpleGraphics.hasPaintClip();
         Object de = null;
         boolean blendFailed = false;
-        outer: for (int j = 0; j < img.getHeight(); j++) {
+        // Same bounds clamp as the bulk path (see there).
+        int effX0 = dx;
+        int effY0 = dy;
+        int effX1 = dx + img.getWidth();
+        int effY1 = dy + img.getHeight();
+        if (deviceClip != null) {
+            effX0 = Math.max(effX0, deviceClip.x);
+            effY0 = Math.max(effY0, deviceClip.y);
+            effX1 = Math.min(effX1, deviceClip.x + deviceClip.width);
+            effY1 = Math.min(effY1, deviceClip.y + deviceClip.height);
+        }
+        if (clipShape != null) {
+            final Rectangle cb = clipShape.getBounds();
+            effX0 = Math.max(effX0, cb.x);
+            effY0 = Math.max(effY0, cb.y);
+            effX1 = Math.min(effX1, cb.x + cb.width);
+            effY1 = Math.min(effY1, cb.y + cb.height);
+        }
+        if ((effX1 <= effX0) || (effY1 <= effY0)) {
+            return;
+        }
+        outer: for (int j = effY0 - dy; j < effY1 - dy; j++) {
             final int py = dy + j;
-            for (int i = 0; i < img.getWidth(); i++) {
+            for (int i = effX0 - dx; i < effX1 - dx; i++) {
                 final int px = dx + i;
                 // clip2D is in device coordinates in this implementation;
                 // do not use simpleGraphics.getClipBounds() here, it is
@@ -2023,8 +2128,11 @@ todo attempt to fix metal ocean slider painting
         appendLong(sb, Double.doubleToLongBits(t.getShearY()));
         appendLong(sb, Double.doubleToLongBits(t.getShearX()));
         appendLong(sb, Double.doubleToLongBits(t.getScaleY()));
-        appendLong(sb, Double.doubleToLongBits(t.getTranslateX()));
-        appendLong(sb, Double.doubleToLongBits(t.getTranslateY()));
+        // No translate in the key: with the user-space rect as
+        // the key's bounds (see getFillerImage caller), the
+        // raster content depends only on the linear part - the
+        // same gradient fill at a different device position
+        // reuses the cached filler instead of regenerating it.
         sb.append('|');
         appendLong(sb, hints.hashCode());
         appendLong(sb, System.identityHashCode(scm));
@@ -2043,7 +2151,8 @@ todo attempt to fix metal ocean slider painting
         // and clamp to their edge colours).
         Rectangle2D userBounds = new Rectangle2D.Double(userX, userY, width, height);
         Rectangle deviceBounds = userToDevice.createTransformedShape(userBounds).getBounds();
-        final String fillerKey = fillerCacheKey(effectivePaint, deviceBounds,
+        final String fillerKey = fillerCacheKey(effectivePaint,
+                new Rectangle(userX, userY, width, height),
                 userToDevice, renderingHints, scm);
         if (fillerKey != null) {
             synchronized (FILLER_CACHE) {

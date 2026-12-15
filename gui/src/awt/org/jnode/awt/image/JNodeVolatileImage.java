@@ -145,6 +145,14 @@ public class JNodeVolatileImage extends java.awt.image.VolatileImage implements 
         return image.getData();
     }
 
+    // Not an override: RenderedImage has no getRaster() in this
+    // classlib; SurfaceGraphics2D calls it directly on this type.
+    public Raster getRaster() {
+        // Live raster (no copy): drawRenderedImageImpl reads it
+        // immediately on the EDT after rendering completed.
+        return image.getRaster();
+    }
+
     @Override
     public Raster getData(Rectangle rect) {
         return image.getData(rect);
