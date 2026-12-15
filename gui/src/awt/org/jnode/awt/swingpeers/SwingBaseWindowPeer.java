@@ -97,9 +97,27 @@ abstract class SwingBaseWindowPeer<awtT extends Window, swingPeerT extends Swing
                 } catch (PropertyVetoException x) {
                     log.warn("", x);
                 }
+                // Force layout+paint of the subtree at its final
+                // desktop bounds: frames shown before this runnable
+                // ran (setVisible(true) from the EDT construction
+                // runnable, ahead of this queued add) otherwise
+                // intermittently stay blank grey on first show.
+                peerComponent.validate();
+                peerComponent.repaint();
             }
         };
 
+        if (javax.swing.SwingUtilities.isEventDispatchThread()) {
+            // Already on the EDT (e.g. a frame constructed inside
+            // invokeLater): add synchronously. Posting deferred
+            // the add until after the constructing runnable had
+            // also called setVisible(true), so the frame was
+            // shown while parentless - its first paints went to
+            // a null/primitive graphics and were lost, leaving
+            // intermittent blank grey windows on first show.
+            run.run();
+            return;
+        }
         final JDesktopPane desktop = toolkit.getAwtContext().getDesktop();
         AppContext ac = SunToolkit.targetToAppContext(desktop);
         if (ac != null) {
