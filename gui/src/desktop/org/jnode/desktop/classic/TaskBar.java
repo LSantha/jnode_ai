@@ -234,6 +234,17 @@ public class TaskBar extends JPanel {
         add(clock, BorderLayout.EAST);
     }
     
+    private static void invalidateTree(java.awt.Container c) {
+        c.invalidate();
+        for (int i = 0; i < c.getComponentCount(); i++) {
+            java.awt.Component child = c.getComponent(i);
+            child.invalidate();
+            if (child instanceof java.awt.Container) {
+                invalidateTree((java.awt.Container) child);
+            }
+        }
+    }
+
     private class SetLFAction implements ActionListener {
         private LookAndFeel lf;
         private final String lfName;
@@ -328,7 +339,27 @@ public class TaskBar extends JPanel {
                 // metrics): re-run the AWT layout so components get
                 // bounds for the new look & feel instead of keeping
                 // bounds computed under the old one (clipped text).
+                // The AWT root validate alone does not descend into
+                // Windows (validateTree stops at Window boundaries),
+                // so internal frames kept their old-L&F bounds
+                // (truncated button labels after a switch): validate
+                // every showing AWT window, then the Swing tree so
+                // peer bounds sync from the new AWT bounds.
+                invalidateTree(desktop.desktopFrame.getAwtRoot());
                 desktop.desktopFrame.getAwtRoot().validate();
+                for (java.awt.Window w : java.awt.Window.getWindows()) {
+                    if (w.isShowing()) {
+                        // validate() alone is a no-op on a tree
+                        // still marked valid (updateComponentTreeUI
+                        // only invalidates the Swing side), and
+                        // Component.preferredSize() caches per
+                        // component while valid - so invalidate
+                        // every component in the tree first.
+                        invalidateTree(w);
+                        w.validate();
+                    }
+                }
+                desktop.desktopFrame.getTopLevelRootComponent().validate();
             } catch (Exception x) {
                 log.error("", x);
             }

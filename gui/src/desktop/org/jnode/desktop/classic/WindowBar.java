@@ -84,6 +84,11 @@ public class WindowBar extends JPanel {
         final FrameWrapper wrapper = new FrameWrapper(frame);
         SwingUtilities.invokeLater(new Runnable() {
             public void run() {
+                // A frame opened and disposed/closed again before
+                // this runnable runs must not resurrect its button.
+                if (frame.getParent() == null) {
+                    return;
+                }
                 wrappers.put(frame, wrapper);
                 add(wrapper);
                 revalidate();
@@ -164,7 +169,13 @@ public class WindowBar extends JPanel {
                 }
 
                 public void internalFrameClosed(InternalFrameEvent event) {
-                    //empty
+                    // Dispose-without-closing paths (programmatic
+                    // AWT Window.dispose()) fire Closed without
+                    // Closing and may not remove the frame from
+                    // the desktop container; make sure the task
+                    // button goes away either way. removeFrame is
+                    // a no-op when the button is already gone.
+                    removeFrame(FrameWrapper.this.frame);
                 }
 
                 public void internalFrameClosing(InternalFrameEvent event) {

@@ -260,7 +260,22 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
     }
 
     public final Dimension getPreferredSize() {
-        return peerComponent.getPreferredSize();
+        final Dimension d = peerComponent.getPreferredSize();
+        // Button/Checkbox/Choice delegate preferred sizes
+        // undercount their paint needs by a few pixels (focus
+        // insets/border the paint subtracts but the preferred
+        // computation does not fully add), so components laid
+        // out at exactly preferred width ellipsise their text
+        // ("Clear" -> "C...", "black" -> "bl..."). Pad slightly.
+        final int pad = targetComponent instanceof java.awt.Button
+            ? (javax.swing.UIManager.getLookAndFeel()
+                instanceof javax.swing.plaf.metal.MetalLookAndFeel ? 20 : 8)
+            : targetComponent instanceof java.awt.Checkbox ? 6
+            : targetComponent instanceof java.awt.Choice ? 12 : 0;
+        if (pad > 0) {
+            return new Dimension(d.width + pad, d.height + 2);
+        }
+        return d;
     }
 
     // An AWT Canvas target with listeners is painted by its
@@ -455,7 +470,7 @@ abstract class SwingComponentPeer<awtT extends Component, swingPeerT extends Com
     // Deprecated
 
     public final Dimension preferredSize() {
-        return peerComponent.getPreferredSize();
+        return getPreferredSize();
     }
 
     public final boolean prepareImage(Image img, int width, int height, ImageObserver o) {
