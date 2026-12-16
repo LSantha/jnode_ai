@@ -1,0 +1,132 @@
+/*
+ * $Id$
+ *
+ * Copyright (C) 2003-2015 JNode.org
+ *
+ * This library is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as published
+ * by the Free Software Foundation; either version 2.1 of the License, or
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this library; If not, write to the Free Software Foundation,
+ * Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1301 USA.
+ */
+
+package org.jnode.awt;
+
+import gnu.classpath.SystemProperties;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+
+/**
+ * Optional SunGraphics2D stack for BufferedImage graphics,
+ * gated by the {@code jnode.graphics.sun2d} system property
+ * (unset/{@code off}/{@code false} = disabled, the default;
+ * {@code buffered}/{@code true}/{@code on} = try the classlib
+ * SunGraphics2D over BufImgSurfaceData with Pisces rendering).
+ *
+ * <p>This is an evaluation toggle, not a migration: the
+ * default stack (our SurfaceGraphics2D family) stays in place
+ * and fully functional in both modes, screen/peer graphics
+ * are unchanged in both modes, and any failure while creating
+ * a SunGraphics2D (missing engine, native stub gaps, loop
+ * construction errors - all seen during bring-up) disables
+ * the Sun stack globally for the boot and falls back to the
+ * current stack for that image. The property is read on
+ * every creation, so it can be set at runtime
+ * ({@code System.setProperty}) before creating images.
+ *
+ * <p>Construction is reflection-only on purpose: direct
+ * references to sun.java2d classes made the VM JIT fail
+ * compiling the calling method during bring-up probes.
+ */
+public final class Sun2dGraphics {
+
+    private static boolean failed;
+    private static boolean engineReady;
+
+    private Sun2dGraphics() {
+    }
+
+    public static boolean isEnabled() {
+        if (failed) {
+            return false;
+        }
+        final String v = SystemProperties.getProperty("jnode.graphics.sun2d");
+        return (v != null) && !"off".equals(v) && !"false".equals(v)
+            && !"0".equals(v) && !"".equals(v);
+    }
+
+    /**
+     * @return a SunGraphics2D for the image, or null when the
+     *         Sun stack is disabled/unavailable (caller falls
+     *         back to the current stack)
+     */
+    public static Graphics2D createBufferedGraphics(BufferedImage image) {
+        if (!isEnabled()) {
+            return null;
+        }
+        try {
+            ensureEngine();
+            // Note: deliberately not preloading JNodeMaskBlit -
+            // its MaskBlit implementation ignores the coverage
+            // mask, which would corrupt AA edges if selected.
+            // Loop construction currently fails for MaskBlit
+            // SrcNoEa in the boot image; the catch below turns
+            // that into a clean global fallback.
+            final Class<?> bufCls = Class.forName("sun.awt.image.BufImgSurfaceData");
+            final Method createData = bufCls.getMethod("createData", BufferedImage.class);
+            final Object sd = createData.invoke(null, image);
+            final Class<?> sgCls = Class.forName("sun.java2d.SunGraphics2D");
+            final Constructor<?> ctor = sgCls.getConstructor(
+                Class.forName("sun.java2d.SurfaceData"),
+                Color.class, Color.class, Font.class);
+            ctor.setAccessible(true);
+            return (Graphics2D) ctor.newInstance(sd, Color.BLACK, Color.WHITE,
+                new Font("Dialog", Font.PLAIN, 12));
+        } catch (Throwable t) {
+            failed = true;
+            Throwable cause = t;
+            while ((cause instanceof InvocationTargetException)
+                    && (((InvocationTargetException) cause).getTargetException() != null)) {
+                cause = ((InvocationTargetException) cause).getTargetException();
+            }
+            org.jnode.vm.Unsafe.debug("SUN2D disabled after failure: "
+                + cause.getClass().getName() + " " + cause.getMessage() + "\n");
+            return null;
+        }
+    }
+
+    // RenderingEngine.getInstance() finds no module in the boot
+    // image (ServiceLoader sees no pisces registration);
+    // inject a direct PiscesRenderingEngine instance into its
+    // private static slot so SunGraphics2D pipes find it.
+    private static void ensureEngine() throws Exception {
+        if (engineReady) {
+            return;
+        }
+        engineReady = true;
+        final Class<?> reCls = Class.forName("sun.java2d.pipe.RenderingEngine");
+        try {
+            final Method getInstance = reCls.getMethod("getInstance");
+            getInstance.invoke(null);
+            return;
+        } catch (InvocationTargetException ex) {
+            // fall through to direct injection
+        }
+        final Class<?> piscesCls = Class.forName("sun.java2d.pisces.PiscesRenderingEngine");
+        final Object engine = piscesCls.newInstance();
+        final Field f = reCls.getDeclaredField("reImpl");
+        f.setAccessible(true);
+        f.set(null, engine);
+    }
+}

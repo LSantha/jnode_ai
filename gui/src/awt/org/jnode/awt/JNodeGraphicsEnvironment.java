@@ -60,17 +60,14 @@ public class JNodeGraphicsEnvironment extends GraphicsEnvironment {
      * @see java.awt.GraphicsEnvironment#createGraphics(java.awt.image.BufferedImage)
      */
     public Graphics2D createGraphics(BufferedImage image) {
+        // Optional SunGraphics2D stack (property-gated, fail-safe
+        // fallback in Sun2dGraphics); default path unchanged.
+        final Graphics2D sun2d = Sun2dGraphics.createBufferedGraphics(image);
+        if (sun2d != null) {
+            return sun2d;
+        }
         return SystemProperties.getProperty("gnu.javax.swing.noGraphics2D") == null ?
             new JNodeBufferedImageGraphics2D(image) : GraphicsFactory.getInstance().createGraphics(image);
-
-        /*
-        ..future transition to SunGraphics2D based buffered image graphics
-        SurfaceData sd = SurfaceData.getPrimarySurfaceData(image);
-        SunGraphics2D g = new SunGraphics2D(sd, Color.WHITE, Color.BLACK, null);
-        g.drawLine(0,0,0,0);
-        g.textpipe = new DefaultTextPipe();
-        return g;
-        */
     }
 
     /**

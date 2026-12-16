@@ -69,6 +69,10 @@ public class JNodeBufferedImage extends BufferedImage {
      * @see java.awt.image.BufferedImage#createGraphics()
      */
     public Graphics2D createGraphics() {
+        final Graphics2D sun2d = org.jnode.awt.Sun2dGraphics.createBufferedGraphics(this);
+        if (sun2d != null) {
+            return sun2d;
+        }
         return SystemProperties.getProperty("gnu.javax.swing.noGraphics2D") == null ?
             new JNodeBufferedImageGraphics2D(this) : GraphicsFactory.getInstance().createGraphics(this);
     }

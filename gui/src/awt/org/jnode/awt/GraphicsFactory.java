@@ -43,7 +43,8 @@ public abstract class GraphicsFactory {
 
     private static class NewGraphicsFactory extends GraphicsFactory {
         public Graphics2D createGraphics(BufferedImage image) {
-            return new BufferedImageGraphics2D(image);
+            final Graphics2D sun2d = Sun2dGraphics.createBufferedGraphics(image);
+            return (sun2d != null) ? sun2d : new BufferedImageGraphics2D(image);
         }
 
         public Graphics2D createGraphics(JNodeGenericPeer<?, ?> peer) {
