@@ -28,9 +28,9 @@ import java.awt.image.IndexColorModel;
  */
 class NativeBufImgSurfaceData {
     /**
-     * @see sun.awt.image.BufImgSurfaceData#initIDs(Class)
+     * @see sun.awt.image.BufImgSurfaceData#initIDs(Class, Class)
      */
-    private static void initIDs(Class<?> arg1) {
+    private static void initIDs(Class<?> arg1, Class<?> arg2) {
         //todo implement it
     }
     
@@ -44,9 +44,9 @@ class NativeBufImgSurfaceData {
     }
     
     /**
-     * @see sun.awt.image.BufImgSurfaceData#freeNativeICMData(java.awt.image.IndexColorModel)
+     * @see sun.awt.image.BufImgSurfaceData#freeNativeICMData(long)
      */
-    private static void freeNativeICMData(IndexColorModel arg1) {
+    private static void freeNativeICMData(long arg1) {
         //todo implement it
     }
 }

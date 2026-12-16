@@ -34,4 +34,18 @@ class NativeMaskFill {
     private static void MaskFill(MaskFill instance, SunGraphics2D arg1, SurfaceData arg2, Composite arg3, int arg4, int arg5, int arg6, int arg7, byte[] arg8, int arg9, int arg10) {
         //todo implement it
     }
+
+    /**
+     * @see sun.java2d.loops.MaskFill#FillAAPgram(sun.java2d.SunGraphics2D, sun.java2d.SurfaceData, java.awt.Composite, double, double, double, double, double, double)
+     */
+    private static void FillAAPgram(MaskFill instance, SunGraphics2D arg1, SurfaceData arg2, Composite arg3, double arg4, double arg5, double arg6, double arg7, double arg8, double arg9) {
+        //todo implement it
+    }
+
+    /**
+     * @see sun.java2d.loops.MaskFill#DrawAAPgram(sun.java2d.SunGraphics2D, sun.java2d.SurfaceData, java.awt.Composite, double, double, double, double, double, double, double, double)
+     */
+    private static void DrawAAPgram(MaskFill instance, SunGraphics2D arg1, SurfaceData arg2, Composite arg3, double arg4, double arg5, double arg6, double arg7, double arg8, double arg9, double arg10, double arg11) {
+        //todo implement it
+    }
 }

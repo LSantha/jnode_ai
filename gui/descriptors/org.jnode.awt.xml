@@ -39,6 +39,7 @@
       <export name="org.jnode.awt.font.*"/>
       <export name="org.jnode.awt.geom.*"/>
       <export name="org.jnode.awt.image.*"/>
+      <export name="org.jnode.awt.java2d.loops.*"/>
       <export name="org.jnode.awt.util.*"/>
     </library>
   </runtime>
