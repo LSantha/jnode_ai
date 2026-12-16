@@ -136,6 +136,8 @@ public final class Sun2dGraphics {
             "org.jnode.awt.java2d.loops.JNodeMaskBlit",
             "org.jnode.awt.java2d.loops.JNodeFillRect",
             "org.jnode.awt.java2d.loops.JNodeMaskFill",
+            "org.jnode.awt.java2d.loops.JNodeBlit",
+            "org.jnode.awt.java2d.loops.JNodeScaledBlit",
         };
         for (int i = 0; i < loopClasses.length; i++) {
             final Class<?> lc = Class.forName(loopClasses[i]);
