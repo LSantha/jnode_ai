@@ -77,7 +77,7 @@ public final class Sun2dGraphics {
         }
         try {
             ensureEngine();
-            preloadMaskBlitLoops();
+            preloadLoops();
             final Class<?> bufCls = Class.forName("sun.awt.image.BufImgSurfaceData");
             final Method createData = bufCls.getMethod("createData", BufferedImage.class);
             final Object sd = createData.invoke(null, image);
@@ -113,27 +113,36 @@ public final class Sun2dGraphics {
         }
     }
 
-    private static boolean maskBlitPreloaded;
+    private static boolean loopsPreloaded;
 
     // JNode's Class.forName does not run <clinit> here, and the
-    // Java MaskBlit loops are otherwise never registered in
-    // the boot image (registerNativeLoops is an empty stub),
-    // so general MaskBlit construction fails. Force-init
-    // JNodeMaskBlit (correct mask/composite handling) by
-    // instantiating one of its registered primitives.
-    private static void preloadMaskBlitLoops() throws Exception {
-        if (maskBlitPreloaded) {
+    // Java loops are otherwise never registered in the boot
+    // image (registerNativeLoops is an empty stub), so general
+    // op construction fails. Force-init our direct loops
+    // (MaskBlit with correct mask/composite handling, direct
+    // FillRect/MaskFill on the destination raster) by
+    // instantiating one registered primitive of each.
+    private static void preloadLoops() throws Exception {
+        if (loopsPreloaded) {
             return;
         }
-        maskBlitPreloaded = true;
-        final Class<?> jmb = Class.forName("org.jnode.awt.java2d.loops.JNodeMaskBlit");
+        loopsPreloaded = true;
         final Class<?> stCls = Class.forName("sun.java2d.loops.SurfaceType");
         final Class<?> ctCls = Class.forName("sun.java2d.loops.CompositeType");
-        final Constructor<?> ctor = jmb.getConstructor(stCls, ctCls, stCls);
-        ctor.setAccessible(true);
-        ctor.newInstance(stCls.getField("IntArgb").get(null),
-            ctCls.getField("SrcNoEa").get(null),
-            stCls.getField("Any").get(null));
+        final Object intArgb = stCls.getField("IntArgb").get(null);
+        final Object srcNoEa = ctCls.getField("SrcNoEa").get(null);
+        final Object any = stCls.getField("Any").get(null);
+        final String[] loopClasses = {
+            "org.jnode.awt.java2d.loops.JNodeMaskBlit",
+            "org.jnode.awt.java2d.loops.JNodeFillRect",
+            "org.jnode.awt.java2d.loops.JNodeMaskFill",
+        };
+        for (int i = 0; i < loopClasses.length; i++) {
+            final Class<?> lc = Class.forName(loopClasses[i]);
+            final Constructor<?> ctor = lc.getConstructor(stCls, ctCls, stCls);
+            ctor.setAccessible(true);
+            ctor.newInstance(intArgb, srcNoEa, any);
+        }
     }
 
     // RenderingEngine.getInstance() finds no module in the boot
