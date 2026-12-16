@@ -87,6 +87,7 @@
       <export name="sun.java2d.cmm.*"/>
       <export name="sun.java2d.loops.*"/>
       <export name="sun.java2d.pipe.*"/>
+      <export name="sun.java2d.pisces.*"/>
       <export name="sun.print.*"/>
       <export name="sun.swing.*"/>
       <export name="sun.swing.icon.*"/>
