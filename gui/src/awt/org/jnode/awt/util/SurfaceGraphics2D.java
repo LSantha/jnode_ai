@@ -669,15 +669,189 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
         final boolean exactInteger = (m[0] == 1.0) && (m[3] == 1.0)
                 && (m[1] == 0.0) && (m[2] == 0.0)
                 && (m[4] == Math.rint(m[4])) && (m[5] == Math.rint(m[5]));
+        // Whole-rectangle destination fetch for screen surfaces:
+        // one bulk read + one bulk write per blit instead of a
+        // synchronized get/set (and a fresh row allocation) per
+        // scanline. Painter slices are small; huge areas keep
+        // the per-row path to bound the temporary allocation.
+        final int effX0 = Math.max(bounds.x, bulk.dstMinX);
+        final int effX1 = Math.min(bounds.x + bounds.width, bulk.dstMaxX);
+        final int effY0 = Math.max(bounds.y, bulk.dstMinY);
+        final int effY1 = Math.min(bounds.y + bounds.height, bulk.dstMaxY);
+        final boolean wholeRect = bulk.screenBulk && (effX1 > effX0) && (effY1 > effY0)
+            && ((long) (effX1 - effX0) * (effY1 - effY0) <= 262144);
+        final int wholeW = wholeRect ? (effX1 - effX0) : 0;
+        int[] destRectData = null;
+        Rectangle destRect = null;
         try {
-            for (int py = bounds.y; py < bounds.y + bounds.height; py++) {
+            if (wholeRect) {
+                destRect = new Rectangle(effX0, effY0, wholeW, effY1 - effY0);
+                destRectData = surface.getRGBPixels(destRect);
+                if ((destRectData == null) || (destRectData.length < wholeW * destRect.height)) {
+                    destRectData = null;
+                    destRect = null;
+                }
+            }
+            final int loopY0 = (destRectData != null) ? effY0 : bounds.y;
+            final int loopY1 = (destRectData != null) ? effY1 : bounds.y + bounds.height;
+            final int loopX0 = (destRectData != null) ? effX0 : bounds.x;
+            final int loopX1 = (destRectData != null) ? effX1 : bounds.x + bounds.width;
+            if ((exactInteger) && (compAlpha == 1.0f)) {
+                // Exact-integer fast loop: source coordinates are
+                // dest + constant integer offset, so index
+                // incrementally with integer blending instead of
+                // per-pixel double math, floor and clamping.
+                // Only when the whole dest rect maps inside the
+                // source (otherwise the generic loop's edge
+                // replication semantics apply).
+                final int srcDx = (int) m[4];
+                final int srcDy = (int) m[5];
+                if ((loopX0 >= srcMinX - srcDx) && (loopX1 <= srcMinX + srcW - srcDx)
+                        && (loopY0 >= srcMinY - srcDy) && (loopY1 <= srcMinY + srcH - srcDy)) {
+                    final int opaqueAlphaBits = (255 << bulk.dAShift) & bulk.dAMask;
+                    final boolean masksEqual = (bulk.sAMask == bulk.dAMask)
+                        && (bulk.sRMask == bulk.dRMask) && (bulk.sGMask == bulk.dGMask)
+                        && (bulk.sBMask == bulk.dBMask);
+                    for (int py = loopY0; py < loopY1; py++) {
+                        if ((py < bulk.dstMinY) || (py >= bulk.dstMaxY)) {
+                            continue;
+                        }
+                        final int iy = py + srcDy;
+                        final int srcBase = (iy - srcMinYRaster) * bulk.srcStride
+                            - srcMinXRaster + srcDx;
+                        final int[] dstArr;
+                        final int dstBase;
+                        int[] screenRow = null;
+                        int screenRowX = 0;
+                        if (destRectData != null) {
+                            dstArr = destRectData;
+                            dstBase = (py - effY0) * wholeW - effX0;
+                        } else if (bulk.screenBulk) {
+                            final int rx0 = Math.max(loopX0, bulk.dstMinX);
+                            final int rx1 = Math.min(loopX1, bulk.dstMaxX);
+                            if (rx1 <= rx0) {
+                                continue;
+                            }
+                            screenRowX = rx0;
+                            screenRow = surface.getRGBPixels(
+                                new Rectangle(rx0, py, rx1 - rx0, 1));
+                            dstArr = screenRow;
+                            dstBase = -screenRowX;
+                        } else {
+                            dstArr = bulk.dstData;
+                            dstBase = (py - bulk.dstMinY) * bulk.dstStride - bulk.dstMinX;
+                        }
+                        if (dstArr == null) {
+                            continue;
+                        }
+                        for (int px = loopX0; px < loopX1; px++) {
+                            if ((px < bulk.dstMinX) || (px >= bulk.dstMaxX)) {
+                                continue;
+                            }
+                            final int spix = bulk.srcData[srcBase + px];
+                            final int a = (bulk.sAMask != 0)
+                                ? ((spix & bulk.sAMask) >>> bulk.sAShift) : 255;
+                            final int didx = dstBase + px;
+                            if (a == 255) {
+                                dstArr[didx] = masksEqual ? spix
+                                    : (opaqueAlphaBits
+                                        | (((spix & bulk.sRMask) >> bulk.sRShift) << bulk.dRShift & bulk.dRMask)
+                                        | (((spix & bulk.sGMask) >> bulk.sGShift) << bulk.dGShift & bulk.dGMask)
+                                        | (((spix & bulk.sBMask) >> bulk.sBShift) << bulk.dBShift & bulk.dBMask));
+                                continue;
+                            }
+                            if (a == 0) {
+                                if (srcRule) {
+                                    dstArr[didx] = 0;
+                                }
+                                continue;
+                            }
+                            int sR = (spix & bulk.sRMask) >> bulk.sRShift;
+                            int sG = (spix & bulk.sGMask) >> bulk.sGShift;
+                            int sB = (spix & bulk.sBMask) >> bulk.sBShift;
+                            if (!premultiplied) {
+                                sR = (sR * a + 127) / 255;
+                                sG = (sG * a + 127) / 255;
+                                sB = (sB * a + 127) / 255;
+                            }
+                            final int inv = 255 - a;
+                            final int outR;
+                            final int outG;
+                            final int outB;
+                            final int outA;
+                            if (srcRule) {
+                                outR = sR; outG = sG; outB = sB; outA = a;
+                            } else {
+                                final int dst = dstArr[didx];
+                                final int dr = (bulk.dRMask != 0) ? ((dst & bulk.dRMask) >> bulk.dRShift) : 0;
+                                final int dg = (bulk.dGMask != 0) ? ((dst & bulk.dGMask) >> bulk.dGShift) : 0;
+                                final int db = (bulk.dBMask != 0) ? ((dst & bulk.dBMask) >> bulk.dBShift) : 0;
+                                final int dstA = (bulk.dAMask != 0) ? ((dst & bulk.dAMask) >>> bulk.dAShift) : 255;
+                                outR = sR + (dr * inv + 127) / 255;
+                                outG = sG + (dg * inv + 127) / 255;
+                                outB = sB + (db * inv + 127) / 255;
+                                outA = a + (dstA * inv + 127) / 255;
+                            }
+                            dstArr[didx] = ((outA << bulk.dAShift) & bulk.dAMask)
+                                | ((outR << bulk.dRShift) & bulk.dRMask)
+                                | ((outG << bulk.dGShift) & bulk.dGMask)
+                                | ((outB << bulk.dBShift) & bulk.dBMask);
+                        }
+                        if (screenRow != null) {
+                            surface.setRGBPixels(screenRow,
+                                new Rectangle(screenRowX, py, screenRow.length, 1));
+                        }
+                    }
+                    if (destRectData != null) {
+                        surface.setRGBPixels(destRectData, destRect);
+                    }
+                    return;
+                }
+            }
+            // Axis-aligned scaled blits (painter centre slices):
+            // source columns are identical for every row, so
+            // precompute ix/fx/clamped taps once per blit instead
+            // of double math + floor + clamps per pixel per row.
+            final boolean axisAligned = (!exactInteger) && (m[1] == 0.0) && (m[2] == 0.0);
+            int[] colIx = null;
+            float[] colFx = null;
+            int[] colCx0 = null;
+            int[] colCx1 = null;
+            if (axisAligned && (loopX1 > loopX0)) {
+                final int cw = loopX1 - loopX0;
+                colIx = new int[cw];
+                colFx = new float[cw];
+                colCx0 = new int[cw];
+                colCx1 = new int[cw];
+                for (int px = loopX0; px < loopX1; px++) {
+                    final double sx = m[0] * (px + 0.5) + m[4];
+                    final int ix = (int) Math.floor(sx);
+                    final int ci = px - loopX0;
+                    colIx[ci] = ix;
+                    colFx[ci] = (float) (sx - ix);
+                    colCx0[ci] = Math.max(srcMinX, Math.min(srcMinX + srcW - 1, ix));
+                    colCx1[ci] = Math.max(srcMinX, Math.min(srcMinX + srcW - 1, ix + 1));
+                }
+            }
+            for (int py = loopY0; py < loopY1; py++) {
                 if ((py < bulk.dstMinY) || (py >= bulk.dstMaxY)) {
                     continue;
                 }
                 final int dstRow = (py - bulk.dstMinY) * bulk.dstStride - bulk.dstMinX;
+                int rowIy = 0;
+                int rowCy0 = 0;
+                int rowCy1 = 0;
+                float rowFy = 0.0f;
+                if (axisAligned) {
+                    final double sy = m[3] * (py + 0.5) + m[5];
+                    rowIy = (int) Math.floor(sy);
+                    rowFy = (float) (sy - rowIy);
+                    rowCy0 = Math.max(srcMinY, Math.min(srcMinY + srcH - 1, rowIy));
+                    rowCy1 = Math.max(srcMinY, Math.min(srcMinY + srcH - 1, rowIy + 1));
+                }
                 int[] screenRow = null;
                 int screenRowX = 0;
-                if (bulk.screenBulk) {
+                if ((bulk.screenBulk) && (destRectData == null)) {
                     final int rx0 = Math.max(bounds.x, bulk.dstMinX);
                     final int rx1 = Math.min(bounds.x + bounds.width, bulk.dstMaxX);
                     if (rx1 > rx0) {
@@ -685,7 +859,7 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
                         screenRow = surface.getRGBPixels(new Rectangle(rx0, py, rx1 - rx0, 1));
                     }
                 }
-                for (int px = bounds.x; px < bounds.x + bounds.width; px++) {
+                for (int px = loopX0; px < loopX1; px++) {
                     if ((px < bulk.dstMinX) || (px >= bulk.dstMaxX)) {
                         continue;
                     }
@@ -693,16 +867,29 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
                     // bounds here is the caller's paintBounds,
                     // already intersected with the device clip
                     // and with a single paint region.
-                    final double sx = exactInteger
-                            ? (m[0] * px + m[2] * py + m[4])
-                            : (m[0] * (px + 0.5) + m[2] * (py + 0.5) + m[4]);
-                    final double sy = exactInteger
-                            ? (m[1] * px + m[3] * py + m[5])
-                            : (m[1] * (px + 0.5) + m[3] * (py + 0.5) + m[5]);
-                    final int ix = (int) Math.floor(sx);
-                    final int iy = (int) Math.floor(sy);
-                    final double fx = sx - ix;
-                    final double fy = sy - iy;
+                    final int ix;
+                    final int iy;
+                    final double fx;
+                    final double fy;
+                    int ci = 0;
+                    if (axisAligned) {
+                        ci = px - loopX0;
+                        ix = colIx[ci];
+                        fx = colFx[ci];
+                        iy = rowIy;
+                        fy = rowFy;
+                    } else {
+                        final double sx = exactInteger
+                                ? (m[0] * px + m[2] * py + m[4])
+                                : (m[0] * (px + 0.5) + m[2] * (py + 0.5) + m[4]);
+                        final double sy = exactInteger
+                                ? (m[1] * px + m[3] * py + m[5])
+                                : (m[1] * (px + 0.5) + m[3] * (py + 0.5) + m[5]);
+                        ix = (int) Math.floor(sx);
+                        iy = (int) Math.floor(sy);
+                        fx = sx - ix;
+                        fy = sy - iy;
+                    }
                     float pa, pr, pg, pb;
                     if (exactInteger) {
                         final int cx = Math.max(srcMinX, Math.min(srcMinX + srcW - 1, ix));
@@ -724,7 +911,8 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
                     } else {
                         pa = 0.0f; pr = 0.0f; pg = 0.0f; pb = 0.0f;
                     for (int ny = 0; ny <= 1; ny++) {
-                        final int cy = Math.max(srcMinY, Math.min(srcMinY + srcH - 1, iy + ny));
+                        final int cy = axisAligned ? ((ny == 0) ? rowCy0 : rowCy1)
+                            : Math.max(srcMinY, Math.min(srcMinY + srcH - 1, iy + ny));
                         final float wy = (ny == 0) ? (1.0f - (float) fy) : (float) fy;
                         if (wy == 0.0f) {
                             continue;
@@ -734,7 +922,8 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
                             if (wx == 0.0f) {
                                 continue;
                             }
-                            final int cx = Math.max(srcMinX, Math.min(srcMinX + srcW - 1, ix + nx));
+                            final int cx = axisAligned ? ((nx == 0) ? colCx0[ci] : colCx1[ci])
+                                : Math.max(srcMinX, Math.min(srcMinX + srcW - 1, ix + nx));
                             final int spix = bulk.srcData[(cy - srcMinYRaster) * bulk.srcStride
                                     + (cx - srcMinXRaster)];
                             final float a = (bulk.sAMask != 0) ? ((spix & bulk.sAMask) >>> bulk.sAShift) : 255;
@@ -764,15 +953,20 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
                                 | ((clamp255(pr) << bulk.dRShift) & bulk.dRMask)
                                 | ((clamp255(pg) << bulk.dGShift) & bulk.dGMask)
                                 | ((clamp255(pb) << bulk.dBShift) & bulk.dBMask);
-                        if (bulk.screenBulk) {
+                        if (destRectData != null) {
+                            destRectData[(py - effY0) * wholeW + (px - effX0)] = outPix;
+                        } else if (bulk.screenBulk) {
                             screenRow[px - screenRowX] = outPix;
                         } else {
                             bulk.dstData[dstRow + px] = outPix;
                         }
                         continue;
                     }
-                    final int dstIdx = bulk.screenBulk ? (px - screenRowX) : (dstRow + px);
-                    final int dst = bulk.screenBulk ? screenRow[dstIdx] : bulk.dstData[dstIdx];
+                    final int dstIdx = (destRectData != null)
+                        ? ((py - effY0) * wholeW + (px - effX0))
+                        : (bulk.screenBulk ? (px - screenRowX) : (dstRow + px));
+                    final int dst = (destRectData != null) ? destRectData[dstIdx]
+                        : (bulk.screenBulk ? screenRow[dstIdx] : bulk.dstData[dstIdx]);
                     final int dr = (bulk.dRMask != 0) ? ((dst & bulk.dRMask) >> bulk.dRShift) : 0;
                     final int dg = (bulk.dGMask != 0) ? ((dst & bulk.dGMask) >> bulk.dGShift) : 0;
                     final int db = (bulk.dBMask != 0) ? ((dst & bulk.dBMask) >> bulk.dBShift) : 0;
@@ -789,16 +983,21 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
                             | ((outR << bulk.dRShift) & bulk.dRMask)
                             | ((outG << bulk.dGShift) & bulk.dGMask)
                             | ((outB << bulk.dBShift) & bulk.dBMask);
-                    if (bulk.screenBulk) {
+                    if (destRectData != null) {
+                        destRectData[dstIdx] = outPix;
+                    } else if (bulk.screenBulk) {
                         screenRow[dstIdx] = outPix;
                     } else {
                         bulk.dstData[dstIdx] = outPix;
                     }
                 }
-                if (bulk.screenBulk && (screenRow != null)) {
+                if ((bulk.screenBulk) && (destRectData == null) && (screenRow != null)) {
                     surface.setRGBPixels(screenRow,
                             new Rectangle(screenRowX, py, screenRow.length, 1));
                 }
+            }
+            if (destRectData != null) {
+                surface.setRGBPixels(destRectData, destRect);
             }
         } catch (RuntimeException ex) {
             // Stop drawing this image on unexpected raster errors.
@@ -1814,13 +2013,160 @@ todo attempt to fix metal ocean slider painting
         if ((effX1 <= effX0) || (effY1 <= effY0)) {
             return true;
         }
+        // Whole-rectangle destination fetch (see
+        // drawRenderedImageBulk): one bulk read/write for the
+        // whole blend instead of synchronized per-row calls.
+        int[] destRectData = null;
+        Rectangle destRect = null;
+        final int destW = effX1 - effX0;
+        if (screenBulk && ((long) destW * (effY1 - effY0) <= 262144)) {
+            destRect = new Rectangle(effX0, effY0, destW, effY1 - effY0);
+            try {
+                destRectData = surface.getRGBPixels(destRect);
+            } catch (RuntimeException ex) {
+                return false;
+            }
+            if ((destRectData == null) || (destRectData.length < destW * destRect.height)) {
+                destRectData = null;
+                destRect = null;
+            }
+        }
+        // Scanline spans for the clip shape: flatten once, then
+        // per row intersect the scanline with the segments to get
+        // the inside span(s). Pixels strictly inside/outside the
+        // single span skip the per-pixel contains() ray-cast
+        // (Path2D.contains dominated gradient fills of rounded
+        // shapes); a 1px boundary zone still tests contains()
+        // exactly, so results match the previous per-pixel test.
+        float[] segData = null;
+        int segCount = 0;
+        double[] crossX = null;
+        int[] crossD = null;
+        if (clipShape != null) {
+            try {
+                final java.awt.geom.FlatteningPathIterator fit =
+                    new java.awt.geom.FlatteningPathIterator(
+                        clipShape.getPathIterator(null), 0.25);
+                float[] buf = new float[256];
+                double curX = 0;
+                double curY = 0;
+                double startX = 0;
+                double startY = 0;
+                final double[] pts = new double[6];
+                while (!fit.isDone()) {
+                    final int type = fit.currentSegment(pts);
+                    if (type == java.awt.geom.PathIterator.SEG_MOVETO) {
+                        curX = startX = pts[0];
+                        curY = startY = pts[1];
+                    } else if (type == java.awt.geom.PathIterator.SEG_LINETO) {
+                        if (segCount * 4 + 4 > buf.length) {
+                            final float[] nb = new float[buf.length * 2];
+                            System.arraycopy(buf, 0, nb, 0, buf.length);
+                            buf = nb;
+                        }
+                        final int o = segCount * 4;
+                        buf[o] = (float) curX;
+                        buf[o + 1] = (float) curY;
+                        buf[o + 2] = (float) pts[0];
+                        buf[o + 3] = (float) pts[1];
+                        segCount++;
+                        curX = pts[0];
+                        curY = pts[1];
+                    } else if (type == java.awt.geom.PathIterator.SEG_CLOSE) {
+                        if (segCount * 4 + 4 > buf.length) {
+                            final float[] nb = new float[buf.length * 2];
+                            System.arraycopy(buf, 0, nb, 0, buf.length);
+                            buf = nb;
+                        }
+                        final int o = segCount * 4;
+                        buf[o] = (float) curX;
+                        buf[o + 1] = (float) curY;
+                        buf[o + 2] = (float) startX;
+                        buf[o + 3] = (float) startY;
+                        segCount++;
+                        curX = startX;
+                        curY = startY;
+                    }
+                    fit.next();
+                }
+                segData = buf;
+                if (segCount > 0) {
+                    crossX = new double[segCount];
+                    crossD = new int[segCount];
+                }
+            } catch (RuntimeException ex) {
+                segData = null;
+                segCount = 0;
+                crossX = null;
+                crossD = null;
+            }
+        }
         for (int j = effY0 - dy; j < effY1 - dy; j++) {
             final int py = dy + j;
             final int dstRow = (py - dstMinY) * dstStride - dstMinX;
             final int srcRow = j * srcStride;
+            boolean useSpan = false;
+            int spanLo = 0;
+            int spanHi = 0;
+            if (segCount > 0) {
+                int nc = 0;
+                for (int si = 0; si < segCount; si++) {
+                    final int o = si * 4;
+                    final double y1 = segData[o + 1];
+                    final double y2 = segData[o + 3];
+                    final double ymin = (y1 < y2) ? y1 : y2;
+                    final double ymax = (y1 < y2) ? y2 : y1;
+                    if ((py >= ymin) && (py < ymax)) {
+                        crossX[nc] = segData[o] + (py - y1) * (segData[o + 2] - segData[o])
+                            / (y2 - y1);
+                        crossD[nc] = (y2 > y1) ? 1 : -1;
+                        nc++;
+                    }
+                }
+                if (nc > 0) {
+                    for (int a = 1; a < nc; a++) {
+                        final double vx = crossX[a];
+                        final int vd = crossD[a];
+                        int b = a - 1;
+                        while ((b >= 0) && (crossX[b] > vx)) {
+                            crossX[b + 1] = crossX[b];
+                            crossD[b + 1] = crossD[b];
+                            b--;
+                        }
+                        crossX[b + 1] = vx;
+                        crossD[b + 1] = vd;
+                    }
+                    int winding = 0;
+                    int spans = 0;
+                    double spanL = 0;
+                    double spanR = 0;
+                    double prevX = crossX[0];
+                    int idx = 0;
+                    while (idx < nc) {
+                        final double cx = crossX[idx];
+                        int delta = 0;
+                        while ((idx < nc) && (crossX[idx] == cx)) {
+                            delta += crossD[idx];
+                            idx++;
+                        }
+                        if ((winding != 0) && (cx > prevX)) {
+                            spans++;
+                            spanL = prevX;
+                            spanR = cx;
+                        }
+                        winding += delta;
+                        prevX = cx;
+                    }
+                    if (spans == 1) {
+                        useSpan = true;
+                        spanLo = (int) Math.ceil(spanL);
+                        spanHi = (int) Math.ceil(spanR);
+                    }
+                }
+            }
             int[] screenRow = null;
             int screenRowX = 0;
-            if (screenBulk) {
+            if ((screenBulk) && (destRectData == null)) {
                 screenRowX = effX0;
                 screenRow = surface.getRGBPixels(new Rectangle(effX0, py, effX1 - effX0, 1));
             }
@@ -1832,12 +2178,26 @@ todo attempt to fix metal ocean slider painting
                 if (hasPaint && !simpleGraphics.paintClipContains(px, py)) {
                     continue;
                 }
-                if ((clipShape != null) && !clipShape.contains(px, py)) {
-                    continue;
+                if (clipShape != null) {
+                    if (useSpan) {
+                        if ((px < spanLo - 1) || (px >= spanHi + 1)) {
+                            continue;
+                        }
+                        if (!((px >= spanLo + 1) && (px < spanHi - 1))
+                                && !clipShape.contains(px, py)) {
+                            continue;
+                        }
+                    } else if (!clipShape.contains(px, py)) {
+                        continue;
+                    }
                 }
-                final int dstIdx = screenBulk ? (px - screenRowX) : (dstRow + px);
+                final int dstIdx = (destRectData != null)
+                    ? ((py - effY0) * destW + (px - effX0))
+                    : (screenBulk ? (px - screenRowX) : (dstRow + px));
                 if (clearRule) {
-                    if (screenBulk) {
+                    if (destRectData != null) {
+                        destRectData[dstIdx] = 0;
+                    } else if (screenBulk) {
                         screenRow[dstIdx] = 0;
                     } else {
                         dstData[dstIdx] = 0;
@@ -1854,7 +2214,9 @@ todo attempt to fix metal ocean slider painting
                             | ((sR << dRShift) & dRMask)
                             | ((sG << dGShift) & dGMask)
                             | ((sB << dBShift) & dBMask);
-                    if (screenBulk) {
+                    if (destRectData != null) {
+                        destRectData[dstIdx] = outPix;
+                    } else if (screenBulk) {
                         screenRow[dstIdx] = outPix;
                     } else {
                         dstData[dstIdx] = outPix;
@@ -1870,14 +2232,17 @@ todo attempt to fix metal ocean slider painting
                             | ((sR << dRShift) & dRMask)
                             | ((sG << dGShift) & dGMask)
                             | ((sB << dBShift) & dBMask);
-                    if (screenBulk) {
+                    if (destRectData != null) {
+                        destRectData[dstIdx] = outPix;
+                    } else if (screenBulk) {
                         screenRow[dstIdx] = outPix;
                     } else {
                         dstData[dstIdx] = outPix;
                     }
                     continue;
                 }
-                final int dst = screenBulk ? screenRow[dstIdx] : dstData[dstIdx];
+                final int dst = (destRectData != null) ? destRectData[dstIdx]
+                    : (screenBulk ? screenRow[dstIdx] : dstData[dstIdx]);
                 final int dr = (dRMask != 0) ? ((dst & dRMask) >> dRShift) : 0;
                 final int dg = (dGMask != 0) ? ((dst & dGMask) >> dGShift) : 0;
                 final int db = (dBMask != 0) ? ((dst & dBMask) >> dBShift) : 0;
@@ -1895,16 +2260,21 @@ todo attempt to fix metal ocean slider painting
                 outA = srcRule ? clamp255(sa * 255.0f) : clamp255(sa * 255.0f + dstA * (1.0f - sa));
                 final int outPix = ((outA << dAShift) & dAMask) | ((outR << dRShift) & dRMask)
                         | ((outG << dGShift) & dGMask) | ((outB << dBShift) & dBMask);
-                if (screenBulk) {
+                if (destRectData != null) {
+                    destRectData[dstIdx] = outPix;
+                } else if (screenBulk) {
                     screenRow[dstIdx] = outPix;
                 } else {
                     dstData[dstIdx] = outPix;
                 }
             }
-            if (screenBulk && (screenRow != null)) {
+            if ((screenBulk) && (destRectData == null) && (screenRow != null)) {
                 surface.setRGBPixels(screenRow,
                         new Rectangle(screenRowX, py, screenRow.length, 1));
             }
+        }
+        if (destRectData != null) {
+            surface.setRGBPixels(destRectData, destRect);
         }
         return true;
     }
@@ -2139,6 +2509,44 @@ todo attempt to fix metal ocean slider painting
         return sb.toString();
     }
 
+    // Bulk int[] copy between packed rasters (the common
+    // PaintContext output): one arraycopy per row/contiguous run
+    // instead of per-row get/setDataElements. Returns false when
+    // either raster is not a packed int raster.
+    private static boolean copyRasterBulk(Raster src, WritableRaster dst, int w, int h) {
+        if (!(src.getDataBuffer() instanceof DataBufferInt)
+                || !(dst.getDataBuffer() instanceof DataBufferInt)
+                || !(src.getSampleModel() instanceof SinglePixelPackedSampleModel)
+                || !(dst.getSampleModel() instanceof SinglePixelPackedSampleModel)) {
+            return false;
+        }
+        final int[] srcData = ((DataBufferInt) src.getDataBuffer()).getData();
+        final int[] dstData = ((DataBufferInt) dst.getDataBuffer()).getData();
+        final int srcStride = ((SinglePixelPackedSampleModel) src.getSampleModel())
+            .getScanlineStride();
+        final int dstStride = ((SinglePixelPackedSampleModel) dst.getSampleModel())
+            .getScanlineStride();
+        // Buffer offset 0 for freshly created rasters (as the
+        // bulkAccess/blend paths above assume); indexes below
+        // are relative to each raster's min coordinate.
+        final int srcOff = 0;
+        final int dstOff = 0;
+        if ((srcOff < 0) || (dstOff < 0)
+                || (srcOff + (h - 1) * srcStride + w > srcData.length)
+                || (dstOff + (h - 1) * dstStride + w > dstData.length)) {
+            return false;
+        }
+        if ((srcStride == w) && (dstStride == w)) {
+            System.arraycopy(srcData, srcOff, dstData, dstOff, w * h);
+        } else {
+            for (int j = 0; j < h; j++) {
+                System.arraycopy(srcData, srcOff + j * srcStride,
+                    dstData, dstOff + j * dstStride, w);
+            }
+        }
+        return true;
+    }
+
     private BufferedImage getFillerImage(int userX, int userY, int width, int height,
                                          AffineTransform userToDevice) {
         ColorModel scm = surface.getColorModel();
@@ -2184,10 +2592,12 @@ todo attempt to fix metal ocean slider painting
         // gradient render opaque.
         WritableRaster raster2 = cm.createCompatibleWritableRaster(
                 deviceBounds.width, deviceBounds.height);
-        Object de1 = null;
-        for (int j = 0; j < deviceBounds.height; j++) {
-            de1 = raster.getDataElements(0, j, deviceBounds.width, 1, de1);
-            raster2.setDataElements(0, j, deviceBounds.width, 1, de1);
+        if (!copyRasterBulk(raster, raster2, deviceBounds.width, deviceBounds.height)) {
+            Object de1 = null;
+            for (int j = 0; j < deviceBounds.height; j++) {
+                de1 = raster.getDataElements(0, j, deviceBounds.width, 1, de1);
+                raster2.setDataElements(0, j, deviceBounds.width, 1, de1);
+            }
         }
 
         final BufferedImage filler = new BufferedImage(cm, raster2,
