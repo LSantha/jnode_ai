@@ -77,12 +77,7 @@ public final class Sun2dGraphics {
         }
         try {
             ensureEngine();
-            // Note: deliberately not preloading JNodeMaskBlit -
-            // its MaskBlit implementation ignores the coverage
-            // mask, which would corrupt AA edges if selected.
-            // Loop construction currently fails for MaskBlit
-            // SrcNoEa in the boot image; the catch below turns
-            // that into a clean global fallback.
+            preloadMaskBlitLoops();
             final Class<?> bufCls = Class.forName("sun.awt.image.BufImgSurfaceData");
             final Method createData = bufCls.getMethod("createData", BufferedImage.class);
             final Object sd = createData.invoke(null, image);
@@ -102,8 +97,43 @@ public final class Sun2dGraphics {
             }
             org.jnode.vm.Unsafe.debug("SUN2D disabled after failure: "
                 + cause.getClass().getName() + " " + cause.getMessage() + "\n");
+            Throwable nested = cause.getCause();
+            for (int depth = 0; depth < 4 && nested != null; depth++) {
+                org.jnode.vm.Unsafe.debug("SUN2D cause: "
+                    + nested.getClass().getName() + " " + nested.getMessage() + "\n");
+                nested = nested.getCause();
+            }
+            final StackTraceElement[] st = cause.getStackTrace();
+            final int lim = Math.min(st.length, 16);
+            for (int i = 0; i < lim; i++) {
+                org.jnode.vm.Unsafe.debug("SUN2D at " + st[i].getClassName()
+                    + "." + st[i].getMethodName() + "\n");
+            }
             return null;
         }
+    }
+
+    private static boolean maskBlitPreloaded;
+
+    // JNode's Class.forName does not run <clinit> here, and the
+    // Java MaskBlit loops are otherwise never registered in
+    // the boot image (registerNativeLoops is an empty stub),
+    // so general MaskBlit construction fails. Force-init
+    // JNodeMaskBlit (correct mask/composite handling) by
+    // instantiating one of its registered primitives.
+    private static void preloadMaskBlitLoops() throws Exception {
+        if (maskBlitPreloaded) {
+            return;
+        }
+        maskBlitPreloaded = true;
+        final Class<?> jmb = Class.forName("org.jnode.awt.java2d.loops.JNodeMaskBlit");
+        final Class<?> stCls = Class.forName("sun.java2d.loops.SurfaceType");
+        final Class<?> ctCls = Class.forName("sun.java2d.loops.CompositeType");
+        final Constructor<?> ctor = jmb.getConstructor(stCls, ctCls, stCls);
+        ctor.setAccessible(true);
+        ctor.newInstance(stCls.getField("IntArgb").get(null),
+            ctCls.getField("SrcNoEa").get(null),
+            stCls.getField("Any").get(null));
     }
 
     // RenderingEngine.getInstance() finds no module in the boot
