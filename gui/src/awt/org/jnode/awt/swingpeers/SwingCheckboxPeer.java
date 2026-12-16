@@ -89,7 +89,105 @@ final class SwingCheckBox extends JCheckBox implements ISwingPeer<Checkbox> {
     // because simulated AWT focus never reaches this component.
     private boolean awtFocused;
 
+    // Appearance cache - see SwingButton: Nimbus checkbox
+    // paints pay the same Synth painter machinery per paint.
+    private final java.util.Map<String, java.awt.image.BufferedImage> paintCache =
+        new java.util.LinkedHashMap<String, java.awt.image.BufferedImage>(4, 0.75f, true) {
+            private static final long serialVersionUID = 1L;
+            protected boolean removeEldestEntry(
+                    java.util.Map.Entry<String, java.awt.image.BufferedImage> eldest) {
+                return size() > 6;
+            }
+        };
+    private boolean paintingCache;
+
+    private static void appendNum(StringBuilder sb, long v) {
+        if (v == 0) {
+            sb.append('0');
+            return;
+        }
+        if (v < 0) {
+            sb.append('-');
+            v = -v;
+        }
+        char[] buf = new char[20];
+        int pos = buf.length;
+        while (v > 0) {
+            buf[--pos] = (char) ('0' + (int) (v % 10));
+            v /= 10;
+        }
+        sb.append(buf, pos, buf.length - pos);
+    }
+
+    private static void appendUiColor(StringBuilder sb, String key) {
+        java.awt.Color c = javax.swing.UIManager.getColor(key);
+        appendNum(sb, (c == null) ? 0 : c.getRGB());
+        sb.append(';');
+    }
+
+    private String paintCacheKey() {
+        final StringBuilder sb = new StringBuilder(128);
+        final javax.swing.ButtonModel m = getModel();
+        sb.append(getText()).append(';');
+        appendNum(sb, m.isPressed() ? 1 : 0);
+        appendNum(sb, m.isArmed() ? 1 : 0);
+        appendNum(sb, m.isRollover() ? 1 : 0);
+        appendNum(sb, m.isSelected() ? 1 : 0);
+        appendNum(sb, awtFocused ? 1 : 0);
+        appendNum(sb, isEnabled() ? 1 : 0);
+        sb.append(';');
+        java.awt.Font f = getFont();
+        sb.append(f == null ? "" : f.getFontName()).append(';');
+        appendNum(sb, (f == null) ? 0 : f.getStyle());
+        appendNum(sb, (f == null) ? 0 : f.getSize());
+        sb.append(';');
+        appendNum(sb, (getForeground() == null) ? 0 : getForeground().getRGB());
+        appendNum(sb, (getBackground() == null) ? 0 : getBackground().getRGB());
+        sb.append(';');
+        appendNum(sb, System.identityHashCode(getIcon()));
+        appendNum(sb, getWidth());
+        appendNum(sb, getHeight());
+        sb.append(';');
+        sb.append(javax.swing.UIManager.getLookAndFeel().getClass().getName()).append(';');
+        appendUiColor(sb, "control");
+        appendUiColor(sb, "text");
+        appendUiColor(sb, "nimbusBase");
+        appendUiColor(sb, "CheckBox.background");
+        return sb.toString();
+    }
+
     public void paint(java.awt.Graphics g) {
+        final int w = getWidth();
+        final int h = getHeight();
+        if ((paintingCache) || (w <= 0) || (h <= 0) || ((long) w * h > 262144)
+                || (g instanceof java.awt.PrintGraphics)) {
+            paintUncached(g);
+            return;
+        }
+        final String key = paintCacheKey();
+        java.awt.image.BufferedImage img;
+        synchronized (paintCache) {
+            img = paintCache.get(key);
+        }
+        if (img == null) {
+            img = new java.awt.image.BufferedImage(w, h,
+                java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            final java.awt.Graphics cg = img.createGraphics();
+            try {
+                paintingCache = true;
+                paint(cg);
+            } finally {
+                paintingCache = false;
+                cg.dispose();
+            }
+            synchronized (paintCache) {
+                paintCache.put(key, img);
+            }
+        }
+        g.drawImage(img, 0, 0, null);
+    }
+
+    private void paintUncached(java.awt.Graphics g) {
         super.paint(g);
         if (awtFocused) {
             final java.awt.Graphics2D g2 = (java.awt.Graphics2D) g;
