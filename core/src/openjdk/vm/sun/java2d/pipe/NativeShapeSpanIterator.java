@@ -136,4 +136,47 @@ class NativeShapeSpanIterator {
         //todo implement it
         return 0;
     }
+    /**
+     * @see sun.java2d.pipe.ShapeSpanIterator#moveTo(float, float)
+     */
+    private static void moveTo(ShapeSpanIterator instance, float arg1, float arg2) {
+        //todo implement it
+    }
+    /**
+     * @see sun.java2d.pipe.ShapeSpanIterator#lineTo(float, float)
+     */
+    private static void lineTo(ShapeSpanIterator instance, float arg1, float arg2) {
+        //todo implement it
+    }
+    /**
+     * @see sun.java2d.pipe.ShapeSpanIterator#closePath()
+     */
+    private static void closePath(ShapeSpanIterator instance) {
+        //todo implement it
+    }
+    /**
+     * @see sun.java2d.pipe.ShapeSpanIterator#pathDone()
+     */
+    private static void pathDone(ShapeSpanIterator instance) {
+        //todo implement it
+    }
+    /**
+     * @see sun.java2d.pipe.ShapeSpanIterator#quadTo(float, float, float, float)
+     */
+    private static void quadTo(ShapeSpanIterator instance, float arg1, float arg2, float arg3, float arg4) {
+        //todo implement it
+    }
+    /**
+     * @see sun.java2d.pipe.ShapeSpanIterator#curveTo(float, float, float, float, float, float)
+     */
+    private static void curveTo(ShapeSpanIterator instance, float arg1, float arg2, float arg3, float arg4, float arg5, float arg6) {
+        //todo implement it
+    }
+    /**
+     * @see sun.java2d.pipe.ShapeSpanIterator#getNativeConsumer()
+     */
+    private static long getNativeConsumer(ShapeSpanIterator instance) {
+        //todo implement it
+        return 0;
+    }
 }
