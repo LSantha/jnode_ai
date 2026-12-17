@@ -31,7 +31,7 @@ jobs:
 
     - name: Build ISO and compile tests
       run: |
-        ./build.sh clean -Dbuild.properties.file=../.github/qemu/jnode.properties cd-x86-combined-lite regression-tests
+        ./build.sh clean -Dbuild.properties.file=../.github/qemu/jnode.properties cd-x86-combined-lite regression-tests native-method-check
 
     - name: Upload build artifacts
       uses: actions/upload-artifact@v4
