@@ -63,6 +63,16 @@ public final class Sun2dGraphics {
     private static boolean failed;
     private static boolean engineReady;
 
+    // Reflection results cached after first successful
+    // resolution: createBufferedGraphics runs per
+    // BufferedImage.createGraphics() call (e.g. per Swing
+    // offscreen tile paint), and re-resolving the
+    // constructor/method through Class.forName reflection
+    // on every call is measurable overhead.
+    private static Method bufCreateData;
+    private static Constructor<?> sgCtor;
+    private static Font defaultFont;
+
     private Sun2dGraphics() {
     }
 
@@ -87,16 +97,19 @@ public final class Sun2dGraphics {
         try {
             ensureEngine();
             preloadLoops();
-            final Class<?> bufCls = Class.forName("sun.awt.image.BufImgSurfaceData");
-            final Method createData = bufCls.getMethod("createData", BufferedImage.class);
-            final Object sd = createData.invoke(null, image);
-            final Class<?> sgCls = Class.forName("sun.java2d.SunGraphics2D");
-            final Constructor<?> ctor = sgCls.getConstructor(
-                Class.forName("sun.java2d.SurfaceData"),
-                Color.class, Color.class, Font.class);
-            ctor.setAccessible(true);
-            return (Graphics2D) ctor.newInstance(sd, Color.BLACK, Color.WHITE,
-                new Font("Dialog", Font.PLAIN, 12));
+            if (bufCreateData == null) {
+                final Class<?> bufCls = Class.forName("sun.awt.image.BufImgSurfaceData");
+                bufCreateData = bufCls.getMethod("createData", BufferedImage.class);
+                final Class<?> sgCls = Class.forName("sun.java2d.SunGraphics2D");
+                sgCtor = sgCls.getConstructor(
+                    Class.forName("sun.java2d.SurfaceData"),
+                    Color.class, Color.class, Font.class);
+                sgCtor.setAccessible(true);
+                defaultFont = new Font("Dialog", Font.PLAIN, 12);
+            }
+            final Object sd = bufCreateData.invoke(null, image);
+            return (Graphics2D) sgCtor.newInstance(sd, Color.BLACK, Color.WHITE,
+                defaultFont);
         } catch (Throwable t) {
             failed = true;
             Throwable cause = t;

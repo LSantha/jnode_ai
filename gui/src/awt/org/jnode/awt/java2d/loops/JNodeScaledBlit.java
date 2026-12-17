@@ -19,6 +19,11 @@ package org.jnode.awt.java2d.loops;
 
 import java.awt.Composite;
 import java.awt.image.BufferedImage;
+import java.awt.image.ColorModel;
+import java.awt.image.DataBufferInt;
+import java.awt.image.DirectColorModel;
+import java.awt.image.SinglePixelPackedSampleModel;
+import java.awt.image.WritableRaster;
 import sun.awt.image.BufImgSurfaceData;
 import sun.java2d.SurfaceData;
 import sun.java2d.loops.CompositeType;
@@ -106,6 +111,10 @@ public class JNodeScaledBlit extends ScaledBlit {
                 || (sx2 <= sx1) || (sy2 <= sy1)) {
             return;
         }
+        if (scaleIntFixed(sbi, dbi, compAlpha, srcRule,
+                sx1, sy1, sx2, sy2, dx1, dy1, dx2, dy2, ox0, oy0, ox1, oy1)) {
+            return;
+        }
         final int[] srcPx = sbi.getRGB(0, 0, sbi.getWidth(), sbi.getHeight(), null, 0, sbi.getWidth());
         final int sw = sbi.getWidth();
         final int[] dstPx = dbi.getRGB(ox0, oy0, w, h, null, 0, w);
@@ -174,6 +183,154 @@ public class JNodeScaledBlit extends ScaledBlit {
             }
         }
         dbi.setRGB(ox0, oy0, w, h, dstPx, 0, w);
+    }
+
+    // Fixed-point (8.8) bilinear sampling directly on the
+    // standard-ARGB int rasters of both images: incremental
+    // coordinates instead of per-pixel doubles, integer
+    // weights, no whole-image getRGB/setRGB copies. Returns
+    // false when either image is not a plain non-premultiplied
+    // TYPE_INT_ARGB-style raster (caller falls back to the
+    // generic getRGB path below). Blending for ea < 255 keeps
+    // the generic path's float formula.
+    private static boolean scaleIntFixed(BufferedImage sbi, BufferedImage dbi,
+            float compAlpha, boolean srcRule,
+            int sx1, int sy1, int sx2, int sy2,
+            double dx1, double dy1, double dx2, double dy2,
+            int ox0, int oy0, int ox1, int oy1) {
+        final WritableRaster sras = sbi.getRaster();
+        final WritableRaster dras = dbi.getRaster();
+        if (!isStandardArgb(sras, sbi.getColorModel())
+                || !isStandardArgb(dras, dbi.getColorModel())) {
+            return false;
+        }
+        final int[] src = ((DataBufferInt) sras.getDataBuffer()).getData();
+        final int[] dst = ((DataBufferInt) dras.getDataBuffer()).getData();
+        final int sStride = ((SinglePixelPackedSampleModel) sras.getSampleModel())
+            .getScanlineStride();
+        final int dStride = ((SinglePixelPackedSampleModel) dras.getSampleModel())
+            .getScanlineStride();
+        final int w = ox1 - ox0;
+        final int h = oy1 - oy0;
+        final int stepX = (int) Math.round((sx2 - sx1) / (dx2 - dx1) * 256.0);
+        final int stepY = (int) Math.round((sy2 - sy1) / (dy2 - dy1) * 256.0);
+        final int startX = (int) Math.floor((sx1 + ((ox0 + 0.5) - dx1)
+            * ((sx2 - sx1) / (dx2 - dx1)) - 0.5) * 256.0);
+        int uy = (int) Math.floor((sy1 + ((oy0 + 0.5) - dy1)
+            * ((sy2 - sy1) / (dy2 - dy1)) - 0.5) * 256.0);
+        final int compA255 = (int) (compAlpha * 255.0f + 0.5f);
+        for (int y = 0; y < h; y++, uy += stepY) {
+            final int iy = uy >> 8;
+            final int fy = uy & 0xff;
+            final int wy0 = 256 - fy;
+            final int wy1 = fy;
+            final int cy0 = clamp(iy, sy1, sy2 - 1);
+            final int cy1 = clamp(iy + 1, sy1, sy2 - 1);
+            final int sRow0 = cy0 * sStride;
+            final int sRow1 = cy1 * sStride;
+            final int dRow = (oy0 + y) * dStride + ox0;
+            int ux = startX;
+            for (int x = 0; x < w; x++, ux += stepX) {
+                final int ix = ux >> 8;
+                final int fx = ux & 0xff;
+                final int wx0 = 256 - fx;
+                final int wx1 = fx;
+                final int cx0 = clamp(ix, sx1, sx2 - 1);
+                final int cx1 = clamp(ix + 1, sx1, sx2 - 1);
+                int pa = 0;
+                int pr = 0;
+                int pg = 0;
+                int pb = 0;
+                if ((wy0 != 0) && (wx0 != 0)) {
+                    final int sp = src[sRow0 + cx0];
+                    final int wt = wx0 * wy0;
+                    pa += (((sp >>> 24) & 0xff) * wt + 128) >> 8;
+                    pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
+                    pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
+                    pb += ((sp & 0xff) * wt + 128) >> 8;
+                }
+                if ((wy0 != 0) && (wx1 != 0)) {
+                    final int sp = src[sRow0 + cx1];
+                    final int wt = wx1 * wy0;
+                    pa += (((sp >>> 24) & 0xff) * wt + 128) >> 8;
+                    pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
+                    pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
+                    pb += ((sp & 0xff) * wt + 128) >> 8;
+                }
+                if ((wy1 != 0) && (wx0 != 0)) {
+                    final int sp = src[sRow1 + cx0];
+                    final int wt = wx0 * wy1;
+                    pa += (((sp >>> 24) & 0xff) * wt + 128) >> 8;
+                    pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
+                    pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
+                    pb += ((sp & 0xff) * wt + 128) >> 8;
+                }
+                if ((wy1 != 0) && (wx1 != 0)) {
+                    final int sp = src[sRow1 + cx1];
+                    final int wt = wx1 * wy1;
+                    pa += (((sp >>> 24) & 0xff) * wt + 128) >> 8;
+                    pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
+                    pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
+                    pb += ((sp & 0xff) * wt + 128) >> 8;
+                }
+                // pa/pr/pg/pb are now in 1/256 units of the
+                // weighted average; rescale to 0..255.
+                pa = (pa + 128) >> 8;
+                pr = (pr + 128) >> 8;
+                pg = (pg + 128) >> 8;
+                pb = (pb + 128) >> 8;
+                if (pa <= 0) {
+                    continue;
+                }
+                final int ea = (pa * compA255 + 127) / 255;
+                final int off = dRow + x;
+                if (ea >= 255) {
+                    dst[off] = 0xff000000 | (clamp255(pr) << 16)
+                        | (clamp255(pg) << 8) | clamp255(pb);
+                    continue;
+                }
+                if (ea <= 0) {
+                    continue;
+                }
+                final float eaF = pa * compAlpha;
+                final int dpix = dst[off];
+                final int dA = (dpix >>> 24) & 0xff;
+                final float inv = 1.0f - eaF / 255.0f;
+                final int outA;
+                final int outR;
+                final int outG;
+                final int outB;
+                if (srcRule) {
+                    outA = clamp255(eaF);
+                    outR = clamp255(pr * compAlpha);
+                    outG = clamp255(pg * compAlpha);
+                    outB = clamp255(pb * compAlpha);
+                } else {
+                    final float dAF = dA / 255.0f;
+                    outA = clamp255(eaF + dA * inv);
+                    outR = clamp255(pr * compAlpha + ((dpix >> 16) & 0xff) * dAF * inv);
+                    outG = clamp255(pg * compAlpha + ((dpix >> 8) & 0xff) * dAF * inv);
+                    outB = clamp255(pb * compAlpha + ((dpix & 0xff) * dAF * inv));
+                }
+                dst[off] = (outA << 24) | (outR << 16) | (outG << 8) | outB;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isStandardArgb(WritableRaster ras, ColorModel cm) {
+        if (!(ras.getDataBuffer() instanceof DataBufferInt)
+                || !(ras.getSampleModel() instanceof SinglePixelPackedSampleModel)
+                || !(cm instanceof DirectColorModel)
+                || (ras.getMinX() != 0) || (ras.getMinY() != 0)) {
+            return false;
+        }
+        final DirectColorModel dcm = (DirectColorModel) cm;
+        return !dcm.isAlphaPremultiplied()
+            && (dcm.getAlphaMask() == 0xff000000)
+            && (dcm.getRedMask() == 0x00ff0000)
+            && (dcm.getGreenMask() == 0x0000ff00)
+            && (dcm.getBlueMask() == 0x000000ff);
     }
 
     private static int clamp(int v, int lo, int hi) {

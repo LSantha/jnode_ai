@@ -56,6 +56,9 @@ public class JNodeFillRect extends FillRect {
             new JNodeFillRect(SurfaceType.OpaqueColor, CompositeType.SrcOverNoEa, SurfaceType.IntArgbPre),
             new JNodeFillRect(SurfaceType.AnyColor, CompositeType.SrcNoEa, SurfaceType.IntArgbPre),
             new JNodeFillRect(SurfaceType.AnyColor, CompositeType.SrcOverNoEa, SurfaceType.IntArgbPre),
+            new JNodeFillRect(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgb),
+            new JNodeFillRect(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
+            new JNodeFillRect(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
         };
         GraphicsPrimitiveMgr.register(primitives);
     }
@@ -120,21 +123,33 @@ public class JNodeFillRect extends FillRect {
                 final int sg = (col.getRGB() >> 8) & 0xff;
                 final int sb = col.getRGB() & 0xff;
                 final float ea = colA * compAlpha;
-                final int inv = 255 - (int) ea;
+                final float invF = 1.0f - ea / 255.0f;
+                final float srea = sr * ea / 255.0f;
+                final float sgea = sg * ea / 255.0f;
+                final float sbea = sb * ea / 255.0f;
+                final int aMask = dcm.getAlphaMask();
+                final int rMask = dcm.getRedMask();
+                final int gMask = dcm.getGreenMask();
+                final int bMask = dcm.getBlueMask();
+                final int aShift = Integer.numberOfTrailingZeros(aMask);
+                final int rShift = Integer.numberOfTrailingZeros(rMask);
+                final int gShift = Integer.numberOfTrailingZeros(gMask);
+                final int bShift = Integer.numberOfTrailingZeros(bMask);
                 for (int row = 0; row < h; row++) {
                     int off = (y + row) * stride + x;
                     for (int i = 0; i < w; i++, off++) {
                         final int dpix = data[off];
-                        final int dA = (dcm.getAlphaMask() != 0)
-                            ? ((dpix & dcm.getAlphaMask()) >>> Integer.numberOfTrailingZeros(dcm.getAlphaMask())) : 255;
-                        final int dR = (dpix & dcm.getRedMask()) >> Integer.numberOfTrailingZeros(dcm.getRedMask());
-                        final int dG = (dpix & dcm.getGreenMask()) >> Integer.numberOfTrailingZeros(dcm.getGreenMask());
-                        final int dB = (dpix & dcm.getBlueMask()) >> Integer.numberOfTrailingZeros(dcm.getBlueMask());
-                        final int outR = clamp255(sr * ea / 255.0f + dR * (dA / 255.0f) * (inv / 255.0f));
-                        final int outG = clamp255(sg * ea / 255.0f + dG * (dA / 255.0f) * (inv / 255.0f));
-                        final int outB = clamp255(sb * ea / 255.0f + dB * (dA / 255.0f) * (inv / 255.0f));
-                        final int outA = clamp255(ea + dA * (inv / 255.0f));
-                        data[off] = packChannels(dcm, outA, outR, outG, outB);
+                        final int dA = (aMask != 0) ? ((dpix & aMask) >>> aShift) : 255;
+                        final int dR = (rMask != 0) ? ((dpix & rMask) >> rShift) : 0;
+                        final int dG = (gMask != 0) ? ((dpix & gMask) >> gShift) : 0;
+                        final int dB = (bMask != 0) ? ((dpix & bMask) >> bShift) : 0;
+                        final float dAF = dA / 255.0f;
+                        final int outR = clamp255(srea + dR * dAF * invF);
+                        final int outG = clamp255(sgea + dG * dAF * invF);
+                        final int outB = clamp255(sbea + dB * dAF * invF);
+                        final int outA = clamp255(ea + dA * invF);
+                        data[off] = packWith(aMask, rMask, gMask, bMask,
+                            aShift, rShift, gShift, bShift, outA, outR, outG, outB);
                     }
                 }
             }
@@ -166,23 +181,30 @@ public class JNodeFillRect extends FillRect {
     }
 
     private static int pack(DirectColorModel dcm, Color col) {
-        return packChannels(dcm, col.getAlpha(),
+        return packWith(dcm.getAlphaMask(), dcm.getRedMask(), dcm.getGreenMask(), dcm.getBlueMask(),
+            Integer.numberOfTrailingZeros(dcm.getAlphaMask()),
+            Integer.numberOfTrailingZeros(dcm.getRedMask()),
+            Integer.numberOfTrailingZeros(dcm.getGreenMask()),
+            Integer.numberOfTrailingZeros(dcm.getBlueMask()),
+            col.getAlpha(),
             (col.getRGB() >> 16) & 0xff, (col.getRGB() >> 8) & 0xff, col.getRGB() & 0xff);
     }
 
-    private static int packChannels(DirectColorModel dcm, int a, int r, int g, int b) {
+    private static int packWith(int aMask, int rMask, int gMask, int bMask,
+            int aShift, int rShift, int gShift, int bShift,
+            int a, int r, int g, int b) {
         int out = 0;
-        if (dcm.getAlphaMask() != 0) {
-            out |= (a << Integer.numberOfTrailingZeros(dcm.getAlphaMask())) & dcm.getAlphaMask();
+        if (aMask != 0) {
+            out |= (a << aShift) & aMask;
         }
-        if (dcm.getRedMask() != 0) {
-            out |= (r << Integer.numberOfTrailingZeros(dcm.getRedMask())) & dcm.getRedMask();
+        if (rMask != 0) {
+            out |= (r << rShift) & rMask;
         }
-        if (dcm.getGreenMask() != 0) {
-            out |= (g << Integer.numberOfTrailingZeros(dcm.getGreenMask())) & dcm.getGreenMask();
+        if (gMask != 0) {
+            out |= (g << gShift) & gMask;
         }
-        if (dcm.getBlueMask() != 0) {
-            out |= (b << Integer.numberOfTrailingZeros(dcm.getBlueMask())) & dcm.getBlueMask();
+        if (bMask != 0) {
+            out |= (b << bShift) & bMask;
         }
         return out;
     }

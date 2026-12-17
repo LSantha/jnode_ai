@@ -58,6 +58,8 @@ public class JNodeMaskFill extends MaskFill {
             new JNodeMaskFill(SurfaceType.OpaqueColor, CompositeType.SrcOverNoEa, SurfaceType.IntArgbPre),
             new JNodeMaskFill(SurfaceType.AnyColor, CompositeType.SrcNoEa, SurfaceType.IntArgbPre),
             new JNodeMaskFill(SurfaceType.AnyColor, CompositeType.SrcOverNoEa, SurfaceType.IntArgbPre),
+            new JNodeMaskFill(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
+            new JNodeMaskFill(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
         };
         GraphicsPrimitiveMgr.register(primitives);
     }
@@ -142,69 +144,48 @@ public class JNodeMaskFill extends MaskFill {
                 }
                 return;
             }
+            // Run-length scan: with a fully opaque source the
+            // coverage-255 interior (almost all of an AA shape)
+            // becomes plain Arrays.fill runs, coverage-0 spans
+            // are skipped, and only partial-coverage edge
+            // pixels take the per-pixel blend path below.
+            final boolean fullSrc = (srcA0 == 255) && (compAlpha == 1.0f);
+            final int packedFull = pack(aMask, rMask, gMask, bMask,
+                aShift, rShift, gShift, bShift, 255, sR, sG, sB);
             for (int row = 0; row < ch; row++) {
                 final int py = cy0 + row;
-                int off = py * stride + cx0;
-                for (int i = 0; i < cw; i++, off++) {
-                    final int px = cx0 + i;
-                    final int cov = (mask == null) ? 255
-                        : (mask[maskoff + (py - y) * maskscan + (px - x)] & 0xff);
+                final int off = py * stride + cx0;
+                final int mrow = (mask == null) ? 0
+                    : maskoff + (py - y) * maskscan + (cx0 - x);
+                int i = 0;
+                while (i < cw) {
+                    final int cov = (mask == null) ? 255 : (mask[mrow + i] & 0xff);
                     if (cov == 0) {
+                        i++;
                         continue;
                     }
-                    final float ea = srcA0 * (cov / 255.0f) * compAlpha;
-                    if (ea <= 0.0f) {
-                        continue;
-                    }
-                    if (ea >= 255.0f) {
-                        data[off] = pack(aMask, rMask, gMask, bMask,
-                            aShift, rShift, gShift, bShift, 255, sR, sG, sB);
-                        continue;
-                    }
-                    final int dpix = data[off];
-                    final int dA = (aMask != 0) ? ((dpix & aMask) >>> aShift) : 255;
-                    final int dR = (rMask != 0) ? ((dpix & rMask) >> rShift) : 0;
-                    final int dG = (gMask != 0) ? ((dpix & gMask) >> gShift) : 0;
-                    final int dB = (bMask != 0) ? ((dpix & bMask) >> bShift) : 0;
-                    final float inv = 1.0f - ea / 255.0f;
-                    final int outA;
-                    final int outR;
-                    final int outG;
-                    final int outB;
-                    if (srcRule) {
-                        outA = clamp255(ea);
-                        if (premultDst) {
-                            outR = clamp255(sR * ea / 255.0f);
-                            outG = clamp255(sG * ea / 255.0f);
-                            outB = clamp255(sB * ea / 255.0f);
-                        } else {
-                            outR = sR;
-                            outG = sG;
-                            outB = sB;
+                    if (fullSrc && (cov == 255)) {
+                        int runEnd = i + 1;
+                        while ((runEnd < cw)
+                                && ((mask == null) || ((mask[mrow + runEnd] & 0xff) == 255))) {
+                            runEnd++;
                         }
-                    } else if (premultDst) {
-                        outA = clamp255(ea + dA * inv);
-                        outR = clamp255(sR * ea / 255.0f + dR * inv);
-                        outG = clamp255(sG * ea / 255.0f + dG * inv);
-                        outB = clamp255(sB * ea / 255.0f + dB * inv);
-                    } else {
-                        outA = clamp255(ea + dA * inv);
-                        final float dAF = dA / 255.0f;
-                        final float pr = sR * ea / 255.0f + dR * dAF * inv;
-                        final float pg = sG * ea / 255.0f + dG * dAF * inv;
-                        final float pb = sB * ea / 255.0f + dB * dAF * inv;
-                        if (outA > 0) {
-                            outR = clamp255(pr * 255.0f / outA);
-                            outG = clamp255(pg * 255.0f / outA);
-                            outB = clamp255(pb * 255.0f / outA);
+                        java.util.Arrays.fill(data, off + i, off + runEnd, packedFull);
+                        i = runEnd;
+                        continue;
+                    }
+                    final int ea255 = (cov == 255) ? srcA0
+                        : (int) (srcA0 * (cov / 255.0f) * compAlpha + 0.5f);
+                    if (ea255 > 0) {
+                        if (ea255 >= 255) {
+                            data[off + i] = packedFull;
                         } else {
-                            outR = 0;
-                            outG = 0;
-                            outB = 0;
+                            blendMaskPixel(data, off + i, aMask, rMask, gMask, bMask,
+                                aShift, rShift, gShift, bShift, premultDst, srcRule,
+                                ea255, sR, sG, sB);
                         }
                     }
-                    data[off] = pack(aMask, rMask, gMask, bMask,
-                        aShift, rShift, gShift, bShift, outA, outR, outG, outB);
+                    i++;
                 }
             }
             return;
@@ -252,6 +233,57 @@ public class JNodeMaskFill extends MaskFill {
             }
         }
         dbi.setRGB(cx0, cy0, cw, ch, dstPx, 0, cw);
+    }
+
+    // SrcOver/SRC blend of one pixel with effective alpha
+    // ea255 (1..254) of the unpremultiplied source colour.
+    private static void blendMaskPixel(int[] data, int off,
+            int aMask, int rMask, int gMask, int bMask,
+            int aShift, int rShift, int gShift, int bShift,
+            boolean premultDst, boolean srcRule,
+            int ea255, int sR, int sG, int sB) {
+        final int dpix = data[off];
+        final int dA = (aMask != 0) ? ((dpix & aMask) >>> aShift) : 255;
+        final int dR = (rMask != 0) ? ((dpix & rMask) >> rShift) : 0;
+        final int dG = (gMask != 0) ? ((dpix & gMask) >> gShift) : 0;
+        final int dB = (bMask != 0) ? ((dpix & bMask) >> bShift) : 0;
+        final int inv = 255 - ea255;
+        final int outA;
+        final int outR;
+        final int outG;
+        final int outB;
+        if (srcRule) {
+            outA = ea255;
+            if (premultDst) {
+                outR = (sR * ea255 + 127) / 255;
+                outG = (sG * ea255 + 127) / 255;
+                outB = (sB * ea255 + 127) / 255;
+            } else {
+                outR = sR;
+                outG = sG;
+                outB = sB;
+            }
+        } else if (premultDst) {
+            outA = ea255 + (dA * inv + 127) / 255;
+            outR = (sR * ea255 + dR * inv + 127) / 255;
+            outG = (sG * ea255 + dG * inv + 127) / 255;
+            outB = (sB * ea255 + dB * inv + 127) / 255;
+        } else {
+            outA = ea255 + (dA * inv + 127) / 255;
+            if (outA > 0) {
+                // out = (s*ea + d*dA*inv/255) / outA, scaled by 255
+                outR = (sR * ea255 * 255 + dR * dA * inv + (outA * 127)) / (outA * 255);
+                outG = (sG * ea255 * 255 + dG * dA * inv + (outA * 127)) / (outA * 255);
+                outB = (sB * ea255 * 255 + dB * dA * inv + (outA * 127)) / (outA * 255);
+            } else {
+                outR = 0;
+                outG = 0;
+                outB = 0;
+            }
+        }
+        data[off] = pack(aMask, rMask, gMask, bMask,
+            aShift, rShift, gShift, bShift,
+            clamp255(outA), clamp255(outR), clamp255(outG), clamp255(outB));
     }
 
     private static int pack(int aMask, int rMask, int gMask, int bMask,

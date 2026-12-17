@@ -55,6 +55,10 @@ public class JNodeFillSpans extends FillSpans {
             new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.SrcOverNoEa, SurfaceType.IntArgbPre),
             new JNodeFillSpans(SurfaceType.AnyColor, CompositeType.SrcNoEa, SurfaceType.IntArgbPre),
             new JNodeFillSpans(SurfaceType.AnyColor, CompositeType.SrcOverNoEa, SurfaceType.IntArgbPre),
+            new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntArgb),
+            new JNodeFillSpans(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgb),
+            new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
+            new JNodeFillSpans(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
         };
         GraphicsPrimitiveMgr.register(primitives);
     }
@@ -98,7 +102,11 @@ public class JNodeFillSpans extends FillSpans {
             final DirectColorModel dcm = (DirectColorModel) cm;
             final int[] data = ((DataBufferInt) ras.getDataBuffer()).getData();
             final int stride = ((SinglePixelPackedSampleModel) ras.getSampleModel()).getScanlineStride();
-            final int packed = pack(dcm, colA,
+            final int packed = pack(dcm,
+                Integer.numberOfTrailingZeros(dcm.getAlphaMask()),
+                Integer.numberOfTrailingZeros(dcm.getRedMask()),
+                Integer.numberOfTrailingZeros(dcm.getGreenMask()),
+                Integer.numberOfTrailingZeros(dcm.getBlueMask()), colA,
                 (col.getRGB() >> 16) & 0xff, (col.getRGB() >> 8) & 0xff, col.getRGB() & 0xff);
             while (si.nextSpan(spanbox)) {
                 final int x0 = Math.max(0, spanbox[0]);
@@ -171,6 +179,9 @@ public class JNodeFillSpans extends FillSpans {
         final int sR = (col.getRGB() >> 16) & 0xff;
         final int sG = (col.getRGB() >> 8) & 0xff;
         final int sB = col.getRGB() & 0xff;
+        final float sRea = sR * ea / 255.0f;
+        final float sGea = sG * ea / 255.0f;
+        final float sBea = sB * ea / 255.0f;
         for (int y = y0; y < y1; y++) {
             int off = y * stride + x0;
             for (int x = x0; x < x1; x++, off++) {
@@ -181,14 +192,14 @@ public class JNodeFillSpans extends FillSpans {
                 final int outG;
                 final int outB;
                 if (premultDst) {
-                    outR = clamp255(sR * ea / 255.0f + ((dpix & rMask) >> rShift) * inv);
-                    outG = clamp255(sG * ea / 255.0f + ((dpix & gMask) >> gShift) * inv);
-                    outB = clamp255(sB * ea / 255.0f + ((dpix & bMask) >> bShift) * inv);
+                    outR = clamp255(sRea + ((dpix & rMask) >> rShift) * inv);
+                    outG = clamp255(sGea + ((dpix & gMask) >> gShift) * inv);
+                    outB = clamp255(sBea + ((dpix & bMask) >> bShift) * inv);
                 } else {
                     final float dAF = dA / 255.0f;
-                    final float pr = sR * ea / 255.0f + ((dpix & rMask) >> rShift) * dAF * inv;
-                    final float pg = sG * ea / 255.0f + ((dpix & gMask) >> gShift) * inv;
-                    final float pb = sB * ea / 255.0f + ((dpix & bMask) >> bShift) * inv;
+                    final float pr = sRea + ((dpix & rMask) >> rShift) * dAF * inv;
+                    final float pg = sGea + ((dpix & gMask) >> gShift) * inv;
+                    final float pb = sBea + ((dpix & bMask) >> bShift) * inv;
                     if (outA > 0) {
                         outR = clamp255(pr * 255.0f / outA);
                         outG = clamp255(pg * 255.0f / outA);
@@ -199,24 +210,25 @@ public class JNodeFillSpans extends FillSpans {
                         outB = 0;
                     }
                 }
-                data[off] = pack(dcm, outA, outR, outG, outB);
+                data[off] = pack(dcm, aShift, rShift, gShift, bShift, outA, outR, outG, outB);
             }
         }
     }
 
-    private static int pack(DirectColorModel dcm, int a, int r, int g, int b) {
+    private static int pack(DirectColorModel dcm, int aShift, int rShift, int gShift, int bShift,
+                            int a, int r, int g, int b) {
         int out = 0;
         if (dcm.getAlphaMask() != 0) {
-            out |= (a << Integer.numberOfTrailingZeros(dcm.getAlphaMask())) & dcm.getAlphaMask();
+            out |= (a << aShift) & dcm.getAlphaMask();
         }
         if (dcm.getRedMask() != 0) {
-            out |= (r << Integer.numberOfTrailingZeros(dcm.getRedMask())) & dcm.getRedMask();
+            out |= (r << rShift) & dcm.getRedMask();
         }
         if (dcm.getGreenMask() != 0) {
-            out |= (g << Integer.numberOfTrailingZeros(dcm.getGreenMask())) & dcm.getGreenMask();
+            out |= (g << gShift) & dcm.getGreenMask();
         }
         if (dcm.getBlueMask() != 0) {
-            out |= (b << Integer.numberOfTrailingZeros(dcm.getBlueMask())) & dcm.getBlueMask();
+            out |= (b << bShift) & dcm.getBlueMask();
         }
         return out;
     }
