@@ -589,6 +589,13 @@ public abstract class AbstractBootImageBuilder extends AbstractPluginsTask {
         noCopyPatterns.add("sun.util.LocaleServiceProviderPool");
         noCopyPatterns.add("sun.security.jca.ProviderList");
         noCopyPatterns.add("sun.security.jca.Providers");
+        // NormalizerImpl.isDataLoaded and NormTrieImpl.normTrie are a
+        // cross-class invariant. The copied host flag is true, but the target
+        // nested class is still uninitialized; its later <clinit> clears the
+        // copied trie and the outer constructor then refuses to reload it.
+        // Let the outer <clinit> rebuild the complete normalizer state from
+        // unorm.icu instead of serializing that inconsistent host snapshot.
+        noCopyPatterns.add("sun.text.normalizer.NormalizerImpl");
         // java.nio.Bits holds a host Unsafe instance (Unsafe.getUnsafe()) and
         // host-detected byteOrder in its <clinit>; the classlib-src copy is
         // compiled into the boot image, so the host statics must not leak in.
