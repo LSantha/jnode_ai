@@ -8,7 +8,8 @@
 #
 # Usage:
 #   run_mauve.sh [--list fast|slow] [--classes FILE] [--hypervisor vbox|qemu]
-#                [--timeout SECS] [--out DIR] [--iso PATH]
+#                [--timeout SECS] [--out DIR] [--iso PATH] [--vm-name NAME]
+#                QEMU_ACCEL=kvm:tcg may override the default TCG acceleration.
 #
 # --timeout is a ceiling for a hung guest only: the VM is stopped as soon as
 # the guest halts (the 'System has finished' boot-log marker), so a healthy
@@ -28,7 +29,7 @@ CLASSES_FILE=""
 TIMEOUT=1800
 BUILD_DIR="/tmp/jnode-mauve-out"
 ISO_SRC="$ROOT/all/build/cdroms/jnode-x86-lite.iso"
-VM_NAME="JNode-mauve-ci"
+VM_NAME="${JNODE_MAUVE_VM_NAME:-JNode-mauve-ci}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -38,7 +39,8 @@ while [[ $# -gt 0 ]]; do
         --timeout)    TIMEOUT="$2"; shift 2 ;;
         --out)        BUILD_DIR="$2"; shift 2 ;;
         --iso)        ISO_SRC="$2"; shift 2 ;;
-        -h|--help)    sed -n '1,20p' "$0"; exit 0 ;;
+        --vm-name)    VM_NAME="$2"; shift 2 ;;
+        -h|--help)    sed -n '1,21p' "$0"; exit 0 ;;
         *) echo "Unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -159,7 +161,7 @@ elif [[ "$HYPERVISOR" == "qemu" ]]; then
     # Run QEMU in the background and poll the boot log for the halt marker.
     # The timeout is now only a ceiling for a hung guest: it fails fast, and
     # the already-flushed results are still collected from the FAT either way.
-    qemu-system-x86_64 -machine accel=tcg -m 2048 \
+    qemu-system-x86_64 -machine "accel=${QEMU_ACCEL:-tcg}" -m 2048 \
         -cdrom "$ISO_CI" \
         -drive "file=$FAT_IMG,if=ide,index=0,format=raw" \
         -boot order=d \

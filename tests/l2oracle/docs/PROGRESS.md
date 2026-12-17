@@ -529,3 +529,110 @@ regressions:
 Final proof: 62/102, 158/262, 53/87, 59/97 and 191/317 rows for v1-v5
 noforce/force respectively, with one DONE per file and gate failures=0.
 
+2026-12-16 ANCHOR-L2-258, NESTED PHI RESETS AND SPILLED INT CONSTANTS
+===================================================================
+The new autonomous shadow validation exposed three pure-L2/L2 failures that
+were absent from the legacy force-only gate: BigInteger.modInverse (29/0 on
+L1A -> 15/14 on L2), BigInteger.multiply (9/0 -> 5/4), and
+SimpleDateFormat.regress (ok 10/5 -> exception). All three reproduced in an
+isolated three-testlet VM. Two independent defects were found and fixed:
+
+1. Nested inner-loop phi routing rejected a tagged outer-body entry when the
+   source was defined outside the inner loop, then fell back to the source's
+   def block. The reset therefore ran only in B0, and later inner loops began
+   with j=-1. taggedUsableEdge now accepts the exact tag when its definition
+   dominates it, preserving handler/always-executed checks. P15 was taught
+   that dominance-proven acceptance is not full-edge-only acceptance.
+   multiplyToLen, BigInteger.multiply and isProbablePrime now all return 1.
+   Guard: L2PipelineTest#testNestedLoopPhiResetUsesDominatingTag. Red proof:
+   reverting the condition reports "nested-loop reset missing on tagged
+   outer-body entry B129: expected l8_6 = s12_14".
+2. ConstantRefAssignQuad intentionally omitted every spilled int store on the
+   assumption that all uses became immediates. An inlined isJulianLeapYear
+   retained a memory-form divisor, however, so idiv read an unwritten home
+   and raised #DE. Live spilled int constants are now materialized. The inline
+   dump shows mov dword[ebp-60],0x00000004 immediately before idiv, and direct
+   JulianCalendar fixed-date probes return 1-1-1 and 2000-1-1.
+   Guard: L2ModeMatrixTest#testSpilledIntConstantDefIsMaterialized (red before
+   the fix). L2Dump gained opt-in --inline/--inline-ir/--inline-ssa views for
+   this class of defect.
+
+Original candidates after both fixes: modInverse 29/0, multiply 9/0,
+SimpleDateFormat.regress 10/5 with no exception, matching L1A. Three complete
+165-testlet autonomous comparisons left only three stable improvements:
+Class.ClassTest 55/14 -> 56/13, Double.DoubleTest 107/1 -> 108/0, and
+LinkedHashMap.LinkedHashMapTest runEX -> 374/0. The reviewed baseline was
+updated with exactly those entries, and the final complete legacy comparison
+is PASS (165/165 results).
+
+HOST AND PERFORMANCE: regress.sh host --label 258f green -- 460 tests, census
+FAILED=0, lints=0, p15=0/0. A same-artifact CompilerEval ablation over the 702
+real-corpus methods showed ZERO change in quality_instrs, code_bytes,
+mem_refs, stores, pushes, pops, or cond_jumps from the new constant store.
+
+BOOT: regress.sh bootl2 --label 258boot3 is green. The default 1024MB heap
+hit GC/OOM on this host; with 2048MB and BOOT_TIMEOUT_TCG=1800 both pure
+L2/L2 TCG boots reached the shell (420s and 424s), completed four GC rounds
+per boot and recorded exception hits=0. The older 420s timeout was four
+seconds too short on this run, not a compiler failure.
+
+FORCE AND FULL MAUVE: regress.sh isobuild oracle mauve --full --label
+258live is green. Force oracle has 934 complete result rows, force|135 and
+valid repeat/force proofs; multiplyToLenReset, bigIntegerMultiplyCheck and
+bigIntegerPrimeCheck are all I:1 in all three passes, with only the
+documented retired-set differences. Mauve v1-v5 noforce/force all complete:
+20/20, 52/52, 17/17, 19/19 and 63/63, with no force-only regressions or
+missing testlets.
+
+AOT ORACLE: regress.sh aotoracle --label 258aot is green. The pure L2/L2
+ISO policy passes, the guest completes 275 rows plus done with
+force|-1/mode|aot/aotproof|ok, and only the documented retired-set
+differences remain. multiplyToLenReset, bigIntegerMultiplyCheck and
+bigIntegerPrimeCheck are again I:1. Boot-log exception hits=0.
+
+2026-12-17 NORMALIZER BOOT STATICS AND ANCHOR-L2-259
+=================================================
+The expanded autonomous PR shards exposed three independent issues beyond
+ANCHOR-L2-258. TOPS call arguments now cover VM-generated serialization
+constructors (guarded by L2ModeMatrixTest#testTopStackCallArgumentIsAcceptedWithoutPush).
+A boot-image seeding bug copied NormalizerImpl.isDataLoaded=true from the host
+while leaving NormTrieImpl uninitialized; its later <clinit> cleared the copied
+trie, so the outer constructor refused to reload it. Raw statics probes showed
+loaded=1/trie non-null at boot becoming loaded=1/trie null after getNorm32.
+AbstractBootImageBuilder now leaves NormalizerImpl statics for the target
+<clinit> to rebuild from unorm.icu. The isolated URI.ToASCIIStringTest was an
+exception before and is green after; both collator cases and generated
+serialization representatives are also green.
+
+Constant branch folding followed getAssignQuad() through deSSA copy chains,
+which remembers only the LAST definition. An inlined boolean phi therefore
+looked constant from its last predecessor even when the other predecessor
+produced the opposite value. JulianCalendar.getFixedDate(1400,3,1) returned
+511042 instead of 511043 and GregorianCalendar.first had 20 failures in Julian
+leap years. constInt/constRefIsNull now require exactly one live definition at
+every link, matching foldConstantCompares. L2PipelineTest#
+testMultiDefinitionBranchFolding preserves all five runtime branches. A pre-fix
+class overlay (verified loaded by -verbose:class) fails it expected 5/was 4;
+the fixed tree has 462 green tests and census FAILED=0/lints=0. The new
+mergedBranchDate_jiii oracle rows return 511043, 511408 and 512504 on host,
+forced L2 and AOT L2. CompilerEval changes only the regression fixture: +4
+instructions, +32 bytes, +3 memrefs, +2 stores and one preserved conditional
+branch; no production method changed.
+
+VALIDATION: force oracle 944 rows, force|136, complete done and valid force and
+repeat proofs, retired differences only. AOT oracle 278 rows, force|-1/
+mode|aot/aotproof|ok, the same three date rows and zero boot exceptions. Two
+independent pure-L2/L2 TCG boots each completed four GC rounds with zero
+exceptions. The official autonomous PR gate is PASS: 12 shards, 593 requested,
+593 results, zero failed shards, including all 29 reviewed legacy exceptions.
+Logger.PR35974 is the only PR-only exclusion, approved after identical L1A/L2
+timeouts (including 4 GiB) and a successful direct timer probe showed a
+pre-existing resource-stress test rather than an L2 divergence. It remains in
+the full investigation list; exclusions.tsv records the evidence, and 15
+autonomous unit tests cover the list/result contracts. The legacy regress.sh
+and Mauve paths remain intact. A FAT-backed autonomous AOT probe runner was
+also prototyped but withdrawn after repeated failures to produce a result;
+no unfinished runner is retained, and the serial AOT oracle above is the
+current value-level proof. That probe shard and an optional CI matrix remain
+future work.
+

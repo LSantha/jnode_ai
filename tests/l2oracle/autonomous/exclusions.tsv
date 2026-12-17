@@ -1,0 +1,3 @@
+# Testlet exclusions explicitly reviewed for the autonomous PR gate.
+# Columns: testlet, scope, evidence/reason. The full investigation list is unaffected.
+gnu.testlet.java.util.logging.Logger.PR35974	pr	Pre-existing resource stress, not an L2 divergence: the test adds duplicate handlers for 30 seconds; L1A and L2 both time out (also with a 4 GiB heap), while a direct currentTimeMillis/sleep/busy-wait probe passes. Approved for PR-only exclusion on 2026-12-17.

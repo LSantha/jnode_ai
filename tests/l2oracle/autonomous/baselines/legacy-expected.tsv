@@ -1,0 +1,32 @@
+# Autonomous mauve outcome baseline.
+# Source: pure L2/L2 autonomous legacy run 3 after ANCHOR-L2-258 fixes; identical three runs
+# name	tag	pass	fail	checkpoints (comma-separated; '-' means not populated)
+gnu.testlet.java.io.DataInputStream.ReadReference	ok	0	2	0
+gnu.testlet.java.io.DataOutputStream.WriteRead	ok	0	2	0
+gnu.testlet.java.lang.Class.ClassTest	ok	56	13	0,3,4,5,6,7,8,9,10,11,12
+gnu.testlet.java.lang.Class.init	ok	14	1	13
+gnu.testlet.java.lang.Class.reflect	ok	55	14	0,1,2,3,4
+gnu.testlet.java.lang.Class.reflect2	ok	6	9	0,1,2,3,4
+gnu.testlet.java.lang.ClassLoader.Resources	ok	1	2	0
+gnu.testlet.java.lang.ClassLoader.findLoadedClass	ok	5	8	0,1,2
+gnu.testlet.java.lang.ClassLoader.loadClass	runEX	0	0	-
+gnu.testlet.java.lang.Double.DoubleTest	ok	108	0	-
+gnu.testlet.java.lang.Integer.parseInt	ok	17	0	-
+gnu.testlet.java.lang.Math.MathTest	ok	148	0	-
+gnu.testlet.java.lang.Object.wait	ok	7	1	0
+gnu.testlet.java.lang.Runtime.security	ok	6	7	0
+gnu.testlet.java.lang.String.decode	ok	25	1	24
+gnu.testlet.java.lang.Thread.contextClassLoader	ok	6	1	0
+gnu.testlet.java.lang.reflect.Proxy.ToString	ok	0	1	0
+gnu.testlet.java.math.BigDecimal.DiagBigDecimal	ok	0	0	-
+gnu.testlet.java.text.DecimalFormat.format	ok	120	0	-
+gnu.testlet.java.text.SimpleDateFormat.applyPattern	ok	2	1	1
+gnu.testlet.java.text.SimpleDateFormat.parse	ok	22	2	0
+gnu.testlet.java.text.SimpleDateFormat.regress	ok	10	5	0,1
+gnu.testlet.java.util.ArrayList.AcuniaArrayListTest	ok	158	1	0
+gnu.testlet.java.util.Calendar.set	runEX	38	0	-
+gnu.testlet.java.util.LinkedHashMap.LinkedHashMapTest	ok	374	0	-
+gnu.testlet.java.util.LinkedList.AcuniaLinkedListTest	ok	215	1	0
+gnu.testlet.java.util.Timer.taskException	ok	3	0	-
+gnu.testlet.java.util.Vector.AcuniaVectorTest	runEX	0	0	-
+gnu.testlet.java.util.regex.Pattern.pcrematches	ok	0	1	0
