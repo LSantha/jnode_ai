@@ -48,6 +48,15 @@ import java.lang.reflect.Method;
  * <p>Construction is reflection-only on purpose: direct
  * references to sun.java2d classes made the VM JIT fail
  * compiling the calling method during bring-up probes.
+ *
+ * <p>Known limitation: AA fills under a non-rectangular
+ * shape clip go through AlphaPaintPipe.renderPathTile,
+ * which casts a translated child raster to WritableRaster.
+ * Classlib Raster.createChild always builds a plain Raster
+ * (WritableRaster does not override it), so such fills
+ * throw ClassCastException from classlib code. This is a
+ * classlib limitation, not a missing JNode loop/native;
+ * the toggle is opt-in and the default stack is unaffected.
  */
 public final class Sun2dGraphics {
 
@@ -138,6 +147,8 @@ public final class Sun2dGraphics {
             "org.jnode.awt.java2d.loops.JNodeMaskFill",
             "org.jnode.awt.java2d.loops.JNodeBlit",
             "org.jnode.awt.java2d.loops.JNodeScaledBlit",
+            "org.jnode.awt.java2d.loops.JNodeFillSpans",
+            "org.jnode.awt.java2d.loops.JNodeBlitBg",
         };
         for (int i = 0; i < loopClasses.length; i++) {
             final Class<?> lc = Class.forName(loopClasses[i]);
