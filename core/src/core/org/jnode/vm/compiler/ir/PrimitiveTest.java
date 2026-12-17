@@ -1686,6 +1686,39 @@ public class PrimitiveTest {
         }
     }
 
+    /** ANCHOR-L2-259: initialization-free callees eligible for inlining. */
+    public static final class MergedBranchCallee {
+        public static boolean leapPredicate(int year) {
+            return year % 4 == 0;
+        }
+
+        public static long floorDivide(long value, long divisor) {
+            if (value >= 0) {
+                return value / divisor;
+            }
+            return (value + 1) / divisor - 1;
+        }
+    }
+
+    /**
+     * ANCHOR-L2-259: after inlining, the leap predicate's merged result has
+     * one definition on each predecessor. Its last assignment is not proof
+     * that the value is constant on every path, so its test must survive.
+     */
+    public static long mergedBranchNotConstant(int year, int month, int day) {
+        long value = -2L + 365L * (year - 1L) + day;
+        value += (year - 1L) / 4L;
+        if (month > 0) {
+            value += (367L * month - 362L) / 12L;
+        } else {
+            value += MergedBranchCallee.floorDivide(367L * month - 362L, 12L);
+        }
+        if (month > 2) {
+            value -= MergedBranchCallee.leapPredicate(year) ? 1 : 2;
+        }
+        return value;
+    }
+
     public static int constBranchWithHandler(int x) {
         int a = 2;
         try {
@@ -1728,6 +1761,36 @@ public class PrimitiveTest {
             s += a[i] * 8;
         }
         return s;
+    }
+
+    /**
+     * ANCHOR-L2-258: exact multiplyToLen loop shape. The second outer
+     * iteration must update z[1] to 4 (and z[2] to 13).
+     */
+    public static int multiplyToLenReset() {
+        int[] x = {1, 2, 3};
+        int[] y = {4, 5};
+        int[] z = new int[x.length + y.length];
+        int xstart = x.length - 1;
+        int ystart = y.length - 1;
+        long carry = 0;
+        for (int j = ystart, k = ystart + 1 + xstart; j >= 0; j--, k--) {
+            long product = (y[j] & 0xffffffffL) * (x[xstart] & 0xffffffffL) + carry;
+            z[k] = (int) product;
+            carry = product >>> 32;
+        }
+        z[xstart] = (int) carry;
+        for (int i = xstart - 1; i >= 0; i--) {
+            carry = 0;
+            for (int j = ystart, k = ystart + 1 + i; j >= 0; j--, k--) {
+                long product = (y[j] & 0xffffffffL) * (x[i] & 0xffffffffL)
+                    + (z[k] & 0xffffffffL) + carry;
+                z[k] = (int) product;
+                carry = product >>> 32;
+            }
+            z[i] = (int) carry;
+        }
+        return z[1] == 4 && z[2] == 13 && z[3] == 22 && z[4] == 15 ? 1 : 0;
     }
 
     /** ANCHOR-L2-257 fixture: a multi-definition variable that must NOT be

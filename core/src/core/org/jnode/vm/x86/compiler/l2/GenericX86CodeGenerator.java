@@ -416,11 +416,15 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
             int disp1 = ((StackLocation<T>) lhs.getLocation()).getDisplacement();
             Constant<T> rhs = quad.getRHS();
             if (rhs instanceof IntConstant) {
-                // Int const uses were substituted with immediates (and DCE
-                // collects the unused def), so nothing is written here. Wide
-                // consts below are pinned live by the substitution gate
-                // (BinaryQuad.doPass2) and MUST be materialized.
-                // TODO os.writeMOV_Const(X86Register.EBP, disp1, ((IntConstant<T>) rhs).getValue());
+                // A spilled int const-def that reaches emission still has a
+                // stack use and MUST be materialized. Most int uses are
+                // substituted with immediates and DCE collects the def, but
+                // copied constants (notably inside an inlined body) can keep
+                // a stack home as their operand form. Skipping this store
+                // leaves that home unwritten (guest: idiv by zero in an
+                // inlined isJulianLeapYear, ANCHOR-L2-258).
+                os.writeMOV_Const(BITS32, X86Register.EBP, disp1,
+                    ((IntConstant<T>) rhs).getValue());
             } else if (rhs instanceof LongConstant) {
                 // ANCHOR-L2-073 (CG-4b): halves layout, like S<-C moves.
                 long value = ((LongConstant<T>) rhs).getValue();
@@ -8589,8 +8593,13 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
                 } else {
                     os.writePUSH(GPR.EBP, disp);
                 }
+            } else if (operand.getAddressingMode() == TOPS) {
+                // ANCHOR-L2-258: a VM-generated value can already be on the
+                // machine stack in call-argument order (notably generated
+                // serialization constructors). It needs no push of its own.
             } else {
-                throw new IllegalArgumentException();
+                throw new IllegalArgumentException("Unsupported call argument: " + operand
+                    + " mode=" + operand.getAddressingMode());
             }
         }
         // ANCHOR-L2-224: the callee pops exactly its own arg slots (ret n)

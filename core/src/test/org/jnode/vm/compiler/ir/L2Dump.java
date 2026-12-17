@@ -56,7 +56,8 @@ import org.jnode.vm.classmgr.VmByteCode;
  *
  * <p>Views: default native x86 text; {@code --ssa} IR after SSA+opt;
  * {@code --pre} IR before deSSA; {@code --ir} IR after fixup;
- * {@code --ranges} live ranges with locations.
+ * {@code --ranges} live ranges with locations. Prefix the view with
+ * {@code --inline} (or use it alone) to run MethodInliner first.
  *
  * <p>Two caveats: the pipeline mirrors {@code X86Level2Compiler.doCompile}
  * except the codegen is created before optimize (pins the global
@@ -108,6 +109,14 @@ public class L2Dump {
         IRGenerator irg = new IRGenerator(cfg, typeSizeInfo, method.getDeclaringClass().getLoader());
         BytecodeParser.parse(code, irg);
         X86Level2Compiler.initMethodArguments(method, stackFrame, typeSizeInfo, irg);
+        final String inlineArg = args[args.length - 1];
+        final boolean inline = inlineArg.startsWith("--inline");
+        if (inline) {
+            MethodInliner.inlineCallSites(cfg, method, typeSizeInfo);
+        }
+        final String view = inline
+            ? (inlineArg.equals("--inline") ? "" : "--" + inlineArg.substring(9))
+            : inlineArg;
         // NOTE: production creates the codegen just before generateCode, but
         // its ctor sets the global CodeGenerator instance that phi/live-range
         // code reads during optimize+allocate. Creating early pins the
@@ -117,7 +126,7 @@ public class L2Dump {
         // before SSA construction and optimization. Needed to tell "the IR
         // never had this store" from "a pass killed it": --ssa runs
         // constructAndOptimize, which folds and kills.
-        if (args[args.length - 1].equals("--raw")) {
+        if (view.equals("--raw")) {
             for (Object b0 : cfg) {
                 org.jnode.vm.compiler.ir.IRBasicBlock b =
                     (org.jnode.vm.compiler.ir.IRBasicBlock) b0;
@@ -131,7 +140,7 @@ public class L2Dump {
         // ANCHOR-L2-188 (--ssa0): after SSA construction, before
         // optimize/removeUnusedVars. Tells "the phi already sources the
         // wrong version" from "a pass killed the store and repointed it".
-        if (args[args.length - 1].equals("--ssa0")) {
+        if (view.equals("--ssa0")) {
             org.jnode.vm.x86.compiler.l2.MagicHelper.lowerMagicCalls(cfg);
             cfg.constructSSA();
             for (Object b0 : cfg) {
@@ -145,7 +154,7 @@ public class L2Dump {
             return;
         }
         X86Level2Compiler.constructAndOptimize(cfg);
-        if (args[args.length - 1].equals("--ssa")) {
+        if (view.equals("--ssa")) {
             for (Object b0 : cfg) {
                 org.jnode.vm.compiler.ir.IRBasicBlock b =
                     (org.jnode.vm.compiler.ir.IRBasicBlock) b0;
@@ -161,7 +170,7 @@ public class L2Dump {
             return;
         }
         X86Level2Compiler.optimizeOnce(cfg);
-        if (args[args.length - 1].equals("--pre")) {
+        if (view.equals("--pre")) {
             for (Object b0 : cfg) {
                 org.jnode.vm.compiler.ir.IRBasicBlock b =
                     (org.jnode.vm.compiler.ir.IRBasicBlock) b0;
@@ -177,7 +186,7 @@ public class L2Dump {
             return;
         }
         X86Level2Compiler.deSSAAndFixup(cfg);
-        if (args[args.length - 1].equals("--ir")) {
+        if (view.equals("--ir")) {
             for (Object b0 : cfg) {
                 org.jnode.vm.compiler.ir.IRBasicBlock b =
                     (org.jnode.vm.compiler.ir.IRBasicBlock) b0;
@@ -193,14 +202,14 @@ public class L2Dump {
             return;
         }
         LinearScanAllocator lsa = X86Level2Compiler.allocateRanges(cfg);
-        if (args[args.length - 1].equals("--ranges")) {
+        if (view.equals("--ranges")) {
             Object[] liveRanges = X86Level2Compiler.getLiveRanges(cfg.computeLiveVariables());
             for (int i = 0; i < liveRanges.length; i++) {
                 System.out.println(liveRanges[i]);
             }
             return;
         }
-        if (args[args.length - 1].equals("--homes")) {
+        if (view.equals("--homes")) {
             // Frame homes as the emitter will really see them: this is the
             // only view that runs setSpilledVariables, which is where a
             // spill slot is actually pinned to a displacement. --ranges runs
@@ -232,7 +241,7 @@ public class L2Dump {
             }
             return;
         }
-        if (args[args.length - 1].equals("--calls")) {
+        if (view.equals("--calls")) {
             // Per call quad: every referenced operand with its type and
             // assigned location. Used to audit writeParameters pushes
             // against Signature.getArgSlotCount (ANCHOR-L2-154 era: a

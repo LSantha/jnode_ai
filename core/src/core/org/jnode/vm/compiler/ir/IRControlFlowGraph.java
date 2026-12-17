@@ -2149,6 +2149,13 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
      */
     private boolean p15FullOnly(IRBasicBlock<T> join, IRBasicBlock<T> pred,
                                 IRBasicBlock<T> defBlock) {
+        // ANCHOR-L2-258: a tagged reset accepted because its def dominates
+        // the tag is not a full-edge-only acceptance. Keep this guard for
+        // genuinely non-dominating edges, where the exceptional over-
+        // approximation would be the only justification.
+        if (blockDominates(defBlock, pred)) {
+            return false;
+        }
         final boolean entry = (defBlock == null) || (defBlock == join);
         final boolean nInLoop = entry
             || (blockReachesNormal(defBlock, join, null)
@@ -2808,9 +2815,16 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
                 && blockReachesNormal(join, defBlock, null);
         }
         final boolean internal = blockReachesNormal(join, tag, null);
-        if (inLoop != internal) {
+        if (inLoop != internal && !blockDominates(defBlock, tag)) {
             return null;
         }
+        // ANCHOR-L2-258: a nested inner-loop entry can be on the OUTER loop's
+        // back edge while the source is defined outside the inner loop. The
+        // reachability classes then disagree, but the tag is the exact edge
+        // and the def dominates it, so its reset copy is valid there. Using
+        // the fallback def block instead emits the reset only once, leaving
+        // the inner index at -1 on every later outer iteration. The normal
+        // handler/always-executed checks below still apply.
         // ANCHOR-L2-213 (G5/P15 guard): the acceptance above must come from
         // normal flow, not from the full-edge over-approximation, which used
         // to accept tags reachable from the join only through exceptional
@@ -3023,6 +3037,24 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
      * became unreachable, and the exception tables still reference it).
      */
     public void foldConstantBranchesAndSweepUnreachable() {
+        // ANCHOR-L2-259: getAssignQuad() remembers only the LAST definition.
+        // After deSSA a phi target has one copy per predecessor, so following
+        // that pointer proves something about one edge, not about every use.
+        // Count live definitions before folding any branch; every variable in
+        // a constant chain must have exactly one, as in foldConstantCompares.
+        final Map<Variable<T>, Integer> defCounts =
+            new IdentityHashMap<Variable<T>, Integer>();
+        for (IRBasicBlock<T> b : bblocks) {
+            for (Object q0 : b.getQuads()) {
+                final Quad<T> q = (Quad<T>) q0;
+                if (q.isDeadCode() || !(q instanceof AssignQuad)) {
+                    continue;
+                }
+                final Variable<T> lhs = ((AssignQuad<T>) q).getLHS();
+                final Integer n = defCounts.get(lhs);
+                defCounts.put(lhs, Integer.valueOf(n == null ? 1 : n + 1));
+            }
+        }
         for (IRBasicBlock<T> b : bblocks) {
             final java.util.List<Quad<T>> quads = b.getQuads();
             for (int i = 0; i < quads.size(); i++) {
@@ -3031,7 +3063,7 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
                     continue;
                 }
                 final ConditionalBranchQuad<T> cb = (ConditionalBranchQuad<T>) q;
-                final Boolean value = evalBranch(cb);
+                final Boolean value = evalBranch(cb, defCounts);
                 if (value == null) {
                     continue;
                 }
@@ -3114,7 +3146,8 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
      * folded for the provably-null / provably-non-null cases and for two
      * identical constants.
      */
-    private Boolean evalBranch(ConditionalBranchQuad<T> cb) {
+    private Boolean evalBranch(ConditionalBranchQuad<T> cb,
+        Map<Variable<T>, Integer> defCounts) {
         final BranchCondition cond = cb.getCondition();
         final Operand<T>[] refs = cb.getReferencedOps();
         if (refs == null || refs.length == 0) {
@@ -3122,8 +3155,8 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
         }
         if (cond.isBinary()) {
             if (cond == BranchCondition.IF_ACMPEQ || cond == BranchCondition.IF_ACMPNE) {
-                final Boolean n1 = constRefIsNull(refs[0]);
-                final Boolean n2 = constRefIsNull(refs[1]);
+                final Boolean n1 = constRefIsNull(refs[0], defCounts);
+                final Boolean n2 = constRefIsNull(refs[1], defCounts);
                 if (n1 == null || n2 == null) {
                     return null;
                 }
@@ -3140,8 +3173,8 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
                 }
                 return null;
             }
-            final Integer a = constInt(refs[0]);
-            final Integer b = constInt(refs[1]);
+            final Integer a = constInt(refs[0], defCounts);
+            final Integer b = constInt(refs[1], defCounts);
             if (a == null || b == null) {
                 return null;
             }
@@ -3162,13 +3195,13 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
             }
         } else {
             if (cond == BranchCondition.IFNULL) {
-                return constRefIsNull(refs[0]);
+                return constRefIsNull(refs[0], defCounts);
             }
             if (cond == BranchCondition.IFNONNULL) {
-                final Boolean n = constRefIsNull(refs[0]);
+                final Boolean n = constRefIsNull(refs[0], defCounts);
                 return n == null ? null : Boolean.valueOf(!n.booleanValue());
             }
-            final Integer a = constInt(refs[0]);
+            final Integer a = constInt(refs[0], defCounts);
             if (a == null) {
                 return null;
             }
@@ -3189,7 +3222,7 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
      * The integer value of an operand if it is an {@link IntConstant} or a
      * variable whose definition is (a short copy chain ending in) one.
      */
-    private Integer constInt(Operand<T> op) {
+    private Integer constInt(Operand<T> op, Map<Variable<T>, Integer> defCounts) {
         if (op instanceof IntConstant) {
             return Integer.valueOf(((IntConstant<T>) op).getValue());
         }
@@ -3198,7 +3231,14 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
         }
         Variable<T> v = (Variable<T>) op;
         for (int depth = 0; depth < 8; depth++) {
+            final Integer n = defCounts.get(v);
+            if (n == null || n.intValue() != 1) {
+                return null;
+            }
             final Quad<T> a = v.getAssignQuad();
+            if (a == null || a.isDeadCode()) {
+                return null;
+            }
             if (a instanceof ConstantRefAssignQuad) {
                 final Operand<T> rhs = ((ConstantRefAssignQuad<T>) a).getRHS();
                 if (rhs instanceof IntConstant) {
@@ -3224,7 +3264,8 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
      * {@code IntConstant(0)} (the aconst_null shape); any other constant is a
      * non-null reference.
      */
-    private Boolean constRefIsNull(Operand<T> op) {
+    private Boolean constRefIsNull(Operand<T> op,
+        Map<Variable<T>, Integer> defCounts) {
         if (op instanceof IntConstant) {
             return Boolean.valueOf(((IntConstant<T>) op).getValue() == 0);
         }
@@ -3236,7 +3277,14 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
         }
         Variable<T> v = (Variable<T>) op;
         for (int depth = 0; depth < 8; depth++) {
+            final Integer n = defCounts.get(v);
+            if (n == null || n.intValue() != 1) {
+                return null;
+            }
             final Quad<T> a = v.getAssignQuad();
+            if (a == null || a.isDeadCode()) {
+                return null;
+            }
             if (a instanceof ConstantRefAssignQuad) {
                 final Operand<T> rhs = ((ConstantRefAssignQuad<T>) a).getRHS();
                 if (rhs instanceof IntConstant) {

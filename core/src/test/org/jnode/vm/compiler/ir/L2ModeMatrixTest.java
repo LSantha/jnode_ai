@@ -38,7 +38,10 @@ import org.jnode.vm.compiler.EntryPoints;
 import org.jnode.vm.compiler.ir.StackLocation;
 import org.jnode.vm.compiler.ir.StackVariable;
 import org.jnode.vm.compiler.ir.quad.StaticCallAssignQuad;
+import org.jnode.vm.compiler.ir.quad.SpecialCallAssignQuad;
+import org.jnode.vm.compiler.ir.quad.ConstantRefAssignQuad;
 import org.jnode.vm.compiler.ir.quad.ArrayAssignQuad;
+import org.jnode.vm.compiler.ir.TopStackLocation;
 import org.jnode.vm.compiler.ir.LongConstant;
 import org.jnode.vm.compiler.ir.quad.BinaryOperation;
 import org.jnode.vm.compiler.ir.quad.ArrayLengthAssignQuad;
@@ -99,6 +102,58 @@ public class L2ModeMatrixTest {
         if (anyMethod == null) {
             fail("corpus method add not found");
         }
+    }
+
+    /**
+     * ANCHOR-L2-258: a spilled integer constant whose use was not immediate-
+     * folded must be materialized. Inlining exposes this when a copied constant
+     * is read through its stack home before idiv; emitting no store leaves the
+     * divisor as zero and raises a hardware #DE.
+     */
+    @Test
+    public void testSpilledIntConstantDefIsMaterialized() throws Exception {
+        EmitterHarness h = new EmitterHarness();
+        IRBasicBlock block = new IRBasicBlock(0);
+        StackVariable v = new StackVariable(JvmType.INT, 0);
+        v.setLocation(new StackLocation(-60));
+        ConstantRefAssignQuad q = new ConstantRefAssignQuad(0, block, v,
+            Constant.getInstance(4));
+        q.generateCode(h.cg);
+        final String text = h.text();
+        assertTrue("spilled int constant must be written to its home; got:\n" + text,
+            text.contains("mov dword[ebp-60],0x00000004"));
+    }
+
+    /**
+     * ANCHOR-L2-258: TOPS is a valid call-argument location for VM-generated
+     * values (including serialization constructor accessors). It is already
+     * on the machine stack in call order, so writeParameters must not push
+     * it again or reject it.
+     */
+    @Test
+    public void testTopStackCallArgumentIsAcceptedWithoutPush() throws Exception {
+        EmitterHarness h = new EmitterHarness();
+        IRBasicBlock block = new IRBasicBlock(0);
+        StackVariable value = new StackVariable(JvmType.REFERENCE, 0);
+        block.setVariables(new StackVariable[]{value});
+        value.setLocation(new TopStackLocation());
+        java.lang.reflect.Constructor<?> cc = org.jnode.vm.classmgr.VmConstClass.class
+            .getDeclaredConstructor(String.class);
+        cc.setAccessible(true);
+        Object classRef = cc.newInstance("java.lang.Object");
+        java.lang.reflect.Constructor<?> cr = org.jnode.vm.classmgr.VmConstMethodRef.class
+            .getDeclaredConstructor(org.jnode.vm.classmgr.VmConstClass.class,
+                String.class, String.class);
+        cr.setAccessible(true);
+        org.jnode.vm.classmgr.VmConstMethodRef methodRef =
+            (org.jnode.vm.classmgr.VmConstMethodRef) cr.newInstance(classRef,
+                "<init>", "()V");
+        SpecialCallAssignQuad q = new SpecialCallAssignQuad(0, block, 0,
+            methodRef, new int[]{0});
+        q.generateCode(h.cg);
+        final String text = h.text();
+        assertFalse("TOPS argument is already on the stack and needs no push: " + text,
+            text.contains("push") || text.contains("pop"));
     }
 
     /**

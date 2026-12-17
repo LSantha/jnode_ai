@@ -206,6 +206,15 @@ public class OracleDriver {
         {"altoi_ji", "1"},
         {"altoi_ji", "8589934591"},
         {"altoi_ji", "-1"},
+        // ANCHOR-L2-258: nested-loop deSSA reset and its large-integer users.
+        {"multiplyToLenReset"},
+        {"bigIntegerMultiplyCheck"},
+        {"bigIntegerPrimeCheck"},
+        // ANCHOR-L2-259: an inlined phi result has multiple deSSA defs;
+        // the last edge must not turn its branch into a constant.
+        {"mergedBranchDate_jiii", "1400", "3", "1"},
+        {"mergedBranchDate_jiii", "1401", "3", "1"},
+        {"mergedBranchDate_jiii", "1404", "3", "1"},
         {"aadd_iii", "100", "20"},
         // ANCHOR-L2-137: complex-shape probes (loops, nested handlers,
         // finally, table/lookup switches, long accumulators).

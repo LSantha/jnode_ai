@@ -1747,6 +1747,20 @@ public class L2PipelineTest {
     }
 
     /**
+     * ANCHOR-L2-259: deSSA turns the inlined predicate's merged local into
+     * two edge copies. Following only getAssignQuad() selects the last edge
+     * and incorrectly folds the second test to one constant arm. Red proof:
+     * the pre-fix class overlay folds one of these five branches (4 remain).
+     */
+    @Test
+    public void testMultiDefinitionBranchFolding() throws Exception {
+        IRControlFlowGraph cfg = runToPostDessa(
+            findMethod("mergedBranchNotConstant"), true);
+        assertEquals("an inlined multi-definition phi result is not constant",
+            5, countLiveConditionalBranches(cfg));
+    }
+
+    /**
      * ANCHOR-L2-256 (cold fast path): tiny methods skip the interval range
      * analysis (the dominant per-method JIT cost for them) while large
      * methods keep it. Red proof: with jnode.l2.coldfast=false the small
@@ -1801,6 +1815,95 @@ public class L2PipelineTest {
         }
     }
 
+    /**
+     * ANCHOR-L2-258: a nested inner-loop entry may lie on the outer backedge
+     * while its initial value is defined outside that inner loop. The tagged
+     * edge must carry the reset; using only the source's def block emits it
+     * once and every later inner loop starts at -1. Red proof: reverting the
+     * dominating-tag acceptance removes the copy selected by this test.
+     */
+    @Test
+    public void testNestedLoopPhiResetUsesDominatingTag() throws Exception {
+        final IRControlFlowGraph cfg = runToPostDce(findMethod("multiplyToLenReset"));
+        PhiAssignQuad targetPhi = null;
+        Variable targetSource = null;
+        IRBasicBlock targetTag = null;
+        for (Object b0 : (Iterable<?>) cfg) {
+            final IRBasicBlock b = (IRBasicBlock) b0;
+            for (Object q0 : b.getQuads()) {
+                if (!(q0 instanceof PhiAssignQuad) || ((Quad) q0).isDeadCode()) {
+                    continue;
+                }
+                final PhiAssignQuad phi = (PhiAssignQuad) q0;
+                for (int i = 0; i < phi.getPhiOperand().getSources().size(); i++) {
+                    final Operand op = (Operand) phi.getPhiOperand().getSources().get(i);
+                    if (!(op instanceof Variable)) {
+                        continue;
+                    }
+                    final Variable source = (Variable) op;
+                    final AssignQuad def = source.getAssignQuad();
+                    final IRBasicBlock tag = phi.getPhiOperand().getSourcePred(i);
+                    if (def == null || tag == null || def.getBasicBlock() == tag) {
+                        continue;
+                    }
+                    if (dominatesBlock(def.getBasicBlock(), tag)
+                        && reachesBlock(b, tag) && !reachesBlock(b, def.getBasicBlock())) {
+                        targetPhi = phi;
+                        targetSource = source;
+                        targetTag = tag;
+                        break;
+                    }
+                }
+            }
+        }
+        assertNotNull("no nested-loop reset source found", targetPhi);
+        final Variable lhs = targetPhi.getLHS();
+        X86Level2Compiler.deSSAAndFixup(cfg);
+        boolean found = false;
+        for (Object q0 : targetTag.getQuads()) {
+            if (q0 instanceof VariableRefAssignQuad && !((Quad) q0).isDeadCode()) {
+                final VariableRefAssignQuad copy = (VariableRefAssignQuad) q0;
+                if (lhs.equals(copy.getLHS()) && targetSource.equals(copy.getRHS())) {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        assertTrue("nested-loop reset missing on tagged outer-body entry " + targetTag
+            + ": expected " + lhs + " = " + targetSource, found);
+    }
+
+    private static boolean dominatesBlock(IRBasicBlock def, IRBasicBlock block) {
+        IRBasicBlock cur = block;
+        while (cur != null) {
+            if (cur == def) {
+                return true;
+            }
+            cur = cur.getIDominator();
+        }
+        return false;
+    }
+
+    private static boolean reachesBlock(IRBasicBlock from, IRBasicBlock to) {
+        final Set seen = new HashSet();
+        final java.util.ArrayDeque<IRBasicBlock> work = new java.util.ArrayDeque<IRBasicBlock>();
+        work.add(from);
+        while (!work.isEmpty()) {
+            final IRBasicBlock b = work.removeFirst();
+            if (b == to) {
+                return true;
+            }
+            if (!seen.add(b)) {
+                continue;
+            }
+            final List successors = b.getSuccessors();
+            if (successors != null) {
+                work.addAll(successors);
+            }
+        }
+        return false;
+    }
+
     private static int countVariableRefAssignQuads(IRControlFlowGraph cfg) {
         int n = 0;
         for (Object b0 : (Iterable<?>) cfg) {
@@ -1816,7 +1919,12 @@ public class L2PipelineTest {
     }
 
     private static IRControlFlowGraph runToPostDessa(VmMethod m) throws Exception {
-        IRControlFlowGraph cfg = runToPostDce(m);
+        return runToPostDessa(m, false);
+    }
+
+    private static IRControlFlowGraph runToPostDessa(VmMethod m, boolean inline)
+        throws Exception {
+        IRControlFlowGraph cfg = runToPostDce(m, inline);
         X86Level2Compiler.deSSAAndFixup(cfg);
         return cfg;
     }
@@ -3799,6 +3907,11 @@ public class L2PipelineTest {
      * affect the use invariant, but the call is kept for fidelity).
      */
     private static IRControlFlowGraph runToPostDce(VmMethod m) throws Exception {
+        return runToPostDce(m, false);
+    }
+
+    private static IRControlFlowGraph runToPostDce(VmMethod m, boolean inline)
+        throws Exception {
         VmByteCode code = m.getBytecode();
         StringWriter sw = new StringWriter();
         X86TextAssembler os = new X86TextAssembler(sw, cpuId, Mode.CODE32);
@@ -3812,6 +3925,9 @@ public class L2PipelineTest {
         IRGenerator irg = new IRGenerator(cfg, typeSizeInfo, m.getDeclaringClass().getLoader());
         BytecodeParser.parse(code, irg);
         X86Level2Compiler.initMethodArguments(m, stackFrame, typeSizeInfo, irg);
+        if (inline) {
+            MethodInliner.inlineCallSites(cfg, m, typeSizeInfo);
+        }
         // ANCHOR-L2-230: publish a codegen while optimize runs (doCompile
         // always has one, ANCHOR-L2-119) and restore the pin afterwards --
         // phi doPass2 queries CodeGenerator.getInstance() and NPEs on null
