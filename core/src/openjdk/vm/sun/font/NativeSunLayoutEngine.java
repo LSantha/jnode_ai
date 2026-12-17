@@ -34,9 +34,10 @@ class NativeSunLayoutEngine {
         //todo implement it
     }
     /**
-     * @see sun.font.SunLayoutEngine#nativeLayout(sun.font.Font2D, sun.font.FontStrike, float[], int, int, char[], int, int, int, int, int, int, int, java.awt.geom.Point2D.Float, sun.font.GlyphLayout.GVData)
+     * @see sun.font.SunLayoutEngine#nativeLayout(sun.font.Font2D, sun.font.FontStrike, float[], int, int, char[], int, int, int, int, int, int, int, java.awt.geom.Point2D.Float, sun.font.GlyphLayout.GVData, long, long)
      */
-    private static void nativeLayout(Font2D arg1, FontStrike arg2, float[] arg3, int arg4, int arg5, char[] arg6, int arg7, int arg8, int arg9, int arg10, int arg11, int arg12, int arg13, Point2D.Float arg14, GlyphLayout.GVData arg15) {
-        //todo implement it
+    private static void nativeLayout(Font2D arg1, FontStrike arg2, float[] arg3, int arg4, int arg5, char[] arg6, int arg7, int arg8, int arg9, int arg10, int arg11, int arg12, int arg13, Point2D.Float arg14, GlyphLayout.GVData arg15, long arg16, long arg17) {
+        FreetypeScalerImpl.nativeLayout(arg1, arg2, arg3, arg4, arg5, arg6,
+            arg7, arg8, arg9, arg10, arg11, arg12, arg13, arg14, arg15, arg16, arg17);
     }
 }

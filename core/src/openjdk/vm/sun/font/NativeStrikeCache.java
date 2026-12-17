@@ -29,31 +29,23 @@ class NativeStrikeCache {
      * @see sun.font.StrikeCache#getGlyphCacheDescription(long[])
      */
     private static void getGlyphCacheDescription(long[] arg1) {
-        arg1[0] = 4; // nativeAddressSize
-
-		//TODO find right values
-        arg1[1] = 0; // glyphInfoSize
-        arg1[2] = 0; // xAdvanceOffset
-        arg1[3] = 0; // yAdvanceOffset
-        arg1[4] = 10; // widthOffset
-        arg1[5] = 10; // heightOffset
-        arg1[6] = 0; // rowBytesOffset
-        arg1[7] = 0; // topLeftXOffset
-        arg1[8] = 0; // topLeftYOffset
-        arg1[9] = 0; // pixelDataOffset
-        arg1[10] = 0; // invisibleGlyphPtr
+        // Layout defined by FreetypeScalerImpl (the only
+        // producer of glyph image structs in this VM).
+        FreetypeScalerImpl.describeCache(arg1);
     }
     /**
      * @see sun.font.StrikeCache#freeIntPointer(int)
      */
     private static void freeIntPointer(int arg1) {
-        //todo implement it
+        // No-op: glyph structs produced by FreetypeScalerImpl
+        // carry managed=1, so StrikeCache never asks to free
+        // them here; they are freed in bulk at scaler dispose.
     }
     /**
      * @see sun.font.StrikeCache#freeLongPointer(long)
      */
     private static void freeLongPointer(long arg1) {
-        //todo implement it
+        // No-op, see freeIntPointer.
     }
     /**
      * @see sun.font.StrikeCache#freeIntMemory(int[], long)
