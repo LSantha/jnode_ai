@@ -49,14 +49,18 @@ import java.lang.reflect.Method;
  * references to sun.java2d classes made the VM JIT fail
  * compiling the calling method during bring-up probes.
  *
- * <p>Known limitation: AA fills under a non-rectangular
- * shape clip go through AlphaPaintPipe.renderPathTile,
- * which casts a translated child raster to WritableRaster.
- * Classlib Raster.createChild always builds a plain Raster
- * (WritableRaster does not override it), so such fills
- * throw ClassCastException from classlib code. This is a
- * classlib limitation, not a missing JNode loop/native;
- * the toggle is opt-in and the default stack is unaffected.
+ * <p>Known limitations, both classlib-side and contained
+ * by SafeSunGraphics2D failover (first failure disables
+ * the Sun stack for the boot, image restored from snapshot,
+ * operation retried on the default stack): AA fills under
+ * a non-rectangular shape clip and translucent/XOR fills
+ * go through AlphaPaintPipe.renderPathTile, whose
+ * WritableRaster cast fails because classlib
+ * Raster.createChild always builds a plain Raster; and
+ * text rendering dies in the font strike glyph-image path
+ * (the freetype scaler native stubs are empty). Neither
+ * affects the default stack, which stays fully functional
+ * in both modes.
  */
 public final class Sun2dGraphics {
 
@@ -86,7 +90,7 @@ public final class Sun2dGraphics {
     }
 
     /**
-     * @return a SunGraphics2D for the image, or null when the
+     * @return a failover-wrapped SunGraphics2D for the image, or null when the
      *         Sun stack is disabled/unavailable (caller falls
      *         back to the current stack)
      */
@@ -108,30 +112,47 @@ public final class Sun2dGraphics {
                 defaultFont = new Font("Dialog", Font.PLAIN, 12);
             }
             final Object sd = bufCreateData.invoke(null, image);
-            return (Graphics2D) sgCtor.newInstance(sd, Color.BLACK, Color.WHITE,
-                defaultFont);
+            final Graphics2D sun2d = (Graphics2D) sgCtor.newInstance(sd,
+                Color.BLACK, Color.WHITE, defaultFont);
+            // Wrap so painting-time failures (classlib tile
+            // cast, font strike gaps) fail over to the default
+            // stack instead of escaping to the caller.
+            return new SafeSunGraphics2D(sun2d, image);
         } catch (Throwable t) {
-            failed = true;
-            Throwable cause = t;
-            while ((cause instanceof InvocationTargetException)
-                    && (((InvocationTargetException) cause).getTargetException() != null)) {
-                cause = ((InvocationTargetException) cause).getTargetException();
-            }
-            org.jnode.vm.Unsafe.debug("SUN2D disabled after failure: "
-                + cause.getClass().getName() + " " + cause.getMessage() + "\n");
-            Throwable nested = cause.getCause();
-            for (int depth = 0; depth < 4 && nested != null; depth++) {
-                org.jnode.vm.Unsafe.debug("SUN2D cause: "
-                    + nested.getClass().getName() + " " + nested.getMessage() + "\n");
-                nested = nested.getCause();
-            }
-            final StackTraceElement[] st = cause.getStackTrace();
-            final int lim = Math.min(st.length, 16);
-            for (int i = 0; i < lim; i++) {
-                org.jnode.vm.Unsafe.debug("SUN2D at " + st[i].getClassName()
-                    + "." + st[i].getMethodName() + "\n");
-            }
+            noteFailure(t);
             return null;
+        }
+    }
+
+    /**
+     * Record the first Sun2D failure (creation or painting):
+     * disables the Sun stack globally for the rest of the
+     * boot and logs the cause once. Called by
+     * SafeSunGraphics2D on painting-time failover.
+     */
+    static void noteFailure(Throwable t) {
+        if (failed) {
+            return;
+        }
+        failed = true;
+        Throwable cause = t;
+        while ((cause instanceof InvocationTargetException)
+                && (((InvocationTargetException) cause).getTargetException() != null)) {
+            cause = ((InvocationTargetException) cause).getTargetException();
+        }
+        org.jnode.vm.Unsafe.debug("SUN2D disabled after failure: "
+            + cause.getClass().getName() + " " + cause.getMessage() + "\n");
+        Throwable nested = cause.getCause();
+        for (int depth = 0; depth < 4 && nested != null; depth++) {
+            org.jnode.vm.Unsafe.debug("SUN2D cause: "
+                + nested.getClass().getName() + " " + nested.getMessage() + "\n");
+            nested = nested.getCause();
+        }
+        final StackTraceElement[] st = cause.getStackTrace();
+        final int lim = Math.min(st.length, 16);
+        for (int i = 0; i < lim; i++) {
+            org.jnode.vm.Unsafe.debug("SUN2D at " + st[i].getClassName()
+                + "." + st[i].getMethodName() + "\n");
         }
     }
 
