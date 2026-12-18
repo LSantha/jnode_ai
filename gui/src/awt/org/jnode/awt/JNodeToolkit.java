@@ -64,6 +64,7 @@ import java.awt.image.VolatileImage;
 import java.awt.peer.DesktopPeer;
 import java.awt.peer.FontPeer;
 import java.awt.peer.MouseInfoPeer;
+import sun.awt.ComponentFactory;
 import java.awt.peer.RobotPeer;
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -104,7 +105,8 @@ import sun.awt.image.ToolkitImage;
  * @author Levente S\u00e1ntha
  */
 @SharedStatics
-public abstract class JNodeToolkit extends ClasspathToolkit implements FrameBufferAPIOwner {
+public abstract class JNodeToolkit extends ClasspathToolkit
+    implements FrameBufferAPIOwner, ComponentFactory {
     protected static final Logger log = Logger.getLogger(JNodeToolkit.class);
 
     private final Object initCloseLock = new Object();
@@ -321,6 +323,147 @@ public abstract class JNodeToolkit extends ClasspathToolkit implements FrameBuff
         return new JNodeRobotPeer<JNodeToolkit>(this, screen);
     }
 
+    // sun.awt.ComponentFactory: java.awt.Robot (upstream) obtains
+    // its peer through this interface. Only createRobot is wired
+    // to the real backend; the component-peer factories are not
+    // called by guest code paths (peer creation here goes through
+    // ClasspathToolkit), so they report headless like the
+    // headless toolkit variants do.
+    @Override
+    public RobotPeer createRobot(java.awt.Robot robot, GraphicsDevice screen)
+            throws AWTException {
+        return createRobot(screen);
+    }
+
+    @Override
+    public java.awt.peer.CanvasPeer createCanvas(java.awt.Canvas target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.PanelPeer createPanel(java.awt.Panel target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.WindowPeer createWindow(java.awt.Window target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.FramePeer createFrame(java.awt.Frame target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.DialogPeer createDialog(java.awt.Dialog target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.ButtonPeer createButton(java.awt.Button target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.TextFieldPeer createTextField(java.awt.TextField target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.ChoicePeer createChoice(java.awt.Choice target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.LabelPeer createLabel(java.awt.Label target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.ListPeer createList(java.awt.List target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.CheckboxPeer createCheckbox(java.awt.Checkbox target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.ScrollbarPeer createScrollbar(java.awt.Scrollbar target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.ScrollPanePeer createScrollPane(java.awt.ScrollPane target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.TextAreaPeer createTextArea(java.awt.TextArea target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.FileDialogPeer createFileDialog(java.awt.FileDialog target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.MenuBarPeer createMenuBar(java.awt.MenuBar target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.MenuPeer createMenu(java.awt.Menu target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.PopupMenuPeer createPopupMenu(java.awt.PopupMenu target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.MenuItemPeer createMenuItem(java.awt.MenuItem target)
+            throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.peer.CheckboxMenuItemPeer createCheckboxMenuItem(
+            java.awt.CheckboxMenuItem target) throws HeadlessException {
+        throw new HeadlessException();
+    }
+
+    @Override
+    public java.awt.dnd.peer.DragSourceContextPeer createDragSourceContextPeer(
+            java.awt.dnd.DragGestureEvent dge)
+            throws java.awt.dnd.InvalidDnDOperationException, HeadlessException {
+        throw new HeadlessException();
+    }
+
+    // getFontPeer(String, int) already implemented below (ComponentFactory).
+
     /**
      * @see gnu.java.awt.ClasspathToolkit#createFont(int, java.io.InputStream)
      */
@@ -519,8 +662,10 @@ public abstract class JNodeToolkit extends ClasspathToolkit implements FrameBuff
     /**
      * @see java.awt.Toolkit#getFontPeer(String, int)
      */
-    protected final FontPeer getFontPeer(String name, int style) {
+    public final FontPeer getFontPeer(String name, int style) {
         // All fonts get a default size of 12 if size is not specified.
+        // (public since JNodeToolkit now implements
+        // sun.awt.ComponentFactory, whose getFontPeer is public.)
         return getFontPeer(name, style, 12);
     }
 
