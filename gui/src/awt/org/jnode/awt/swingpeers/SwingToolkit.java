@@ -216,29 +216,29 @@ public final class SwingToolkit extends JNodeToolkit {
 
     // Peers
 
-    protected ButtonPeer createButton(Button target) {
+    public ButtonPeer createButton(Button target) {
         return new SwingButtonPeer(this, target);
     }
 
-    protected CanvasPeer createCanvas(Canvas target) {
+    public CanvasPeer createCanvas(Canvas target) {
         // return super.createCanvas( target );
         return new SwingCanvasPeer(this, target);
     }
 
-    protected CheckboxPeer createCheckbox(Checkbox target) {
+    public CheckboxPeer createCheckbox(Checkbox target) {
         return new SwingCheckboxPeer(this, target);
     }
 
-    protected CheckboxMenuItemPeer createCheckboxMenuItem(
+    public CheckboxMenuItemPeer createCheckboxMenuItem(
         CheckboxMenuItem target) {
         return new SwingCheckboxMenuItemPeer(this, target);
     }
 
-    protected ChoicePeer createChoice(Choice target) {
+    public ChoicePeer createChoice(Choice target) {
         return new SwingChoicePeer(this, target);
     }
 
-    protected LightweightPeer createComponent(Component target) {
+    public LightweightPeer createComponent(Component target) {
         //todo investigate the idea used in super for applying here
         if (target instanceof Container)
             return new SwingLightweightContainerPeer(this, (Container) target);
@@ -246,7 +246,7 @@ public final class SwingToolkit extends JNodeToolkit {
             return new SwingLightweightPeer(this, target);
     }
 
-    protected DialogPeer createDialog(Dialog target) {
+    public DialogPeer createDialog(Dialog target) {
         return new SwingDialogPeer(this, target);
     }
 
@@ -255,11 +255,11 @@ public final class SwingToolkit extends JNodeToolkit {
         return null;
     }
 
-    protected FileDialogPeer createFileDialog(FileDialog target) {
+    public FileDialogPeer createFileDialog(FileDialog target) {
         return new SwingFileDialogPeer(this, target);
     }
 
-    protected FramePeer createFrame(final Frame target) {
+    public FramePeer createFrame(final Frame target) {
         final FramePeer[] ret = new FramePeer[1];
 
         final Runnable run = new Runnable() {
@@ -383,51 +383,51 @@ public final class SwingToolkit extends JNodeToolkit {
         }
     }
 
-    protected LabelPeer createLabel(Label target) {
+    public LabelPeer createLabel(Label target) {
         return new SwingLabelPeer(this, target);
     }
 
-    protected ListPeer createList(java.awt.List target) {
+    public ListPeer createList(java.awt.List target) {
         return new SwingListPeer(this, target);
     }
 
-    protected MenuPeer createMenu(Menu target) {
+    public MenuPeer createMenu(Menu target) {
         return new SwingMenuPeer(this, target);
     }
 
-    protected MenuBarPeer createMenuBar(MenuBar target) {
+    public MenuBarPeer createMenuBar(MenuBar target) {
         return new SwingMenuBarPeer(this, target);
     }
 
-    protected MenuItemPeer createMenuItem(MenuItem target) {
+    public MenuItemPeer createMenuItem(MenuItem target) {
         return new SwingMenuItemPeer(this, target);
     }
 
-    protected PanelPeer createPanel(Panel target) {
+    public PanelPeer createPanel(Panel target) {
         return new SwingPanelPeer(this, target);
     }
 
-    protected PopupMenuPeer createPopupMenu(PopupMenu target) {
+    public PopupMenuPeer createPopupMenu(PopupMenu target) {
         return new SwingPopupMenuPeer(this, target);
     }
 
-    protected ScrollbarPeer createScrollbar(Scrollbar target) {
+    public ScrollbarPeer createScrollbar(Scrollbar target) {
         return new SwingScrollbarPeer(this, target);
     }
 
-    protected ScrollPanePeer createScrollPane(ScrollPane target) {
+    public ScrollPanePeer createScrollPane(ScrollPane target) {
         return new SwingScrollPanePeer(this, target);
     }
 
-    protected TextAreaPeer createTextArea(TextArea target) {
+    public TextAreaPeer createTextArea(TextArea target) {
         return new SwingTextAreaPeer(this, target);
     }
 
-    protected TextFieldPeer createTextField(TextField target) {
+    public TextFieldPeer createTextField(TextField target) {
         return new SwingTextFieldPeer(this, target);
     }
 
-    protected WindowPeer createWindow(Window target) {
+    public WindowPeer createWindow(Window target) {
         return new SwingWindowPeer(this, target);
     }
 

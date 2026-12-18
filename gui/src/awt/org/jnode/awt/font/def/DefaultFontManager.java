@@ -223,6 +223,19 @@ public class DefaultFontManager implements FontManager, ExtensionPointListener {
      * @return The provider
      */
     private FontProvider<?> getProvider(Font font) {
+        // Sizes beyond the bitmap range must go to the scalable
+        // TTF provider. Upstream java.awt.Font.getFamily()
+        // resolves logical names (Dialog, ...) to the physical
+        // family ("DejaVu Sans"), which the BDF provider would
+        // otherwise claim at its fixed bitmap size regardless of
+        // the requested size (wrong metrics/rendering >= 15pt).
+        if (font != null && font.getSize() > 14) {
+            for (FontProvider<?> prv : getProviders()) {
+                if ("ttf".equals(prv.getName()) && prv.provides(font)) {
+                    return prv;
+                }
+            }
+        }
         for (FontProvider<?> prv : getProviders()) {
             if (prv.provides(font)) {
                 return prv;

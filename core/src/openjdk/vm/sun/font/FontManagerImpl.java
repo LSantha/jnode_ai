@@ -18,8 +18,6 @@
 package sun.font;
 
 import java.awt.Font;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.HashMap;
@@ -85,9 +83,10 @@ final class FontManagerImpl {
     private static synchronized void ensureFontAccessRegistered() {
         if (!fontAccessRegistered) {
             fontAccessRegistered = true;
-            // TrueTypeFont.open() calls FontManagerFactory.getInstance(),
-            // which would otherwise try the missing X11FontManager.
-            System.setProperty("sun.font.fontmanager", "sun.font.FontManager");
+            // FontManagerFactory resolves via the classlib's own
+            // @vm-specific default (sun.font.FontManager); setting the
+            // sun.font.fontmanager property here would leak onto the
+            // host JDK's bootstrap FontManagerFactory in host-run tests.
             try {
                 if (FontAccess.getFontAccess() == null) {
                     FontAccess.setFontAccess(new JNodeFontAccess());
@@ -140,52 +139,13 @@ final class FontManagerImpl {
 
     private static MemTrueTypeFont createTrueTypeFont(String fileName)
             throws Exception {
-        final byte[] bytes = readFontResource(fileName);
-        if (bytes == null) {
+        // MemTrueTypeFont now lives in the classlib (sun.font);
+        // resource loading is its load() factory.
+        final MemTrueTypeFont tt = MemTrueTypeFont.load(fileName);
+        if (tt == null) {
             throw new IllegalArgumentException("font resource not found: " + fileName);
         }
-        return new MemTrueTypeFont(fileName, bytes);
-    }
-
-    private static byte[] readFontResource(String fileName) {
-        InputStream in = null;
-        try {
-            final Class<?> ttfCls = Class.forName("org.jnode.awt.font.truetype.TTFFont");
-            in = ttfCls.getResourceAsStream("/" + fileName);
-        } catch (Throwable ignored) {
-        }
-        if (in == null) {
-            try {
-                final ClassLoader cl = Thread.currentThread().getContextClassLoader();
-                if (cl != null) {
-                    in = cl.getResourceAsStream(fileName);
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        if (in == null) {
-            try {
-                in = ClassLoader.getSystemResourceAsStream(fileName);
-            } catch (Throwable ignored) {
-            }
-        }
-        if (in == null) {
-            return null;
-        }
-        try {
-            final ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            final byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                if (n > 0) {
-                    bos.write(buf, 0, n);
-                }
-            }
-            in.close();
-            return bos.toByteArray();
-        } catch (Throwable t) {
-            return null;
-        }
+        return tt;
     }
 
 }

@@ -36,13 +36,10 @@ class NativeFontManager {
      * @see sun.font.FontManager#initIDs()
      */
     private static void initIDs() {
-        // FontManagerFactory defaults to sun.awt.X11FontManager
-        // (absent in this classlib), which makes every
-        // TrueTypeFont construction fail in open(). Point the
-        // factory at the concrete sun.font.FontManager shipped
-        // in the classlib instead. Runs during FontManager
-        // <clinit>, before any font construction.
-        System.setProperty("sun.font.fontmanager", "sun.font.FontManager");
+        // No native IDs to initialize. FontManagerFactory resolves via
+        // the classlib's own @vm-specific default (sun.font.FontManager);
+        // setting the sun.font.fontmanager property here would leak onto
+        // the host JDK's bootstrap FontManagerFactory in host-run tests.
     }
     
     /**

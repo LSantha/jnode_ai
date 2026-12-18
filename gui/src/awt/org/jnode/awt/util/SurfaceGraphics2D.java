@@ -258,6 +258,20 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
         if (g instanceof TGlyphVector) {
             char[] chars = ((TGlyphVector) g).getChars();
             simpleGraphics.drawChars(chars, 0, chars.length, (int) x, (int) y);
+        } else if (g instanceof sun.font.StandardGlyphVector) {
+            // Upstream java.awt.Font.createGlyphVector produces
+            // StandardGlyphVector (the TGlyphVector path above is
+            // the legacy peer-created vector). Paint each glyph
+            // outline at its laid-out position.
+            final int n = g.getNumGlyphs();
+            for (int i = 0; i < n; i++) {
+                final java.awt.Shape outline = g.getGlyphOutline(i);
+                final java.awt.geom.Point2D pos = g.getGlyphPosition(i);
+                final java.awt.Shape placed = java.awt.geom.AffineTransform
+                    .getTranslateInstance(x + pos.getX(), y + pos.getY())
+                    .createTransformedShape(outline);
+                fill(placed);
+            }
         } else {
             org.jnode.vm.Unsafe.debug("Unsupported GlyphVector type: " +
                 (g == null ? "null" : g.getClass().getName()) + "\n");

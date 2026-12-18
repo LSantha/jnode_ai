@@ -208,7 +208,7 @@ public abstract class BasicGraphics extends Graphics {
      * @see java.awt.Graphics#getFontMetrics()
      */
     public FontMetrics getFontMetrics(Font f) {
-        return Toolkit.getDefaultToolkit().getFontMetrics(font);
+        return Toolkit.getDefaultToolkit().getFontMetrics(f);
     }
 
     /**

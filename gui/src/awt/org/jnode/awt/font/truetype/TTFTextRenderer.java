@@ -27,6 +27,7 @@ import java.awt.Shape;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
+import java.awt.image.DataBufferByte;
 import java.awt.image.WritableRaster;
 import java.util.HashMap;
 import java.util.Map;
@@ -154,8 +155,16 @@ public class TTFTextRenderer extends AbstractTextRenderer {
                 final double minX;
                 final double minY;
                 if (cached != null) {
-                    alphaRaster.setDataElements(0, 0, cached.width, cached.height,
-                            cached.alpha);
+                    if (alphaRaster.getDataBuffer() instanceof DataBufferByte) {
+                        final byte[] ba = new byte[cached.alpha.length];
+                        for (int q = 0; q < ba.length; q++) {
+                            ba[q] = (byte) cached.alpha[q];
+                        }
+                        alphaRaster.setDataElements(0, 0, cached.width, cached.height, ba);
+                    } else {
+                        alphaRaster.setDataElements(0, 0, cached.width, cached.height,
+                                cached.alpha);
+                    }
                     d = new Dimension(cached.width, cached.height);
                     minX = cached.minX;
                     minY = cached.minY;
@@ -166,8 +175,26 @@ public class TTFTextRenderer extends AbstractTextRenderer {
                     final Point2D minLoc = renderer.getMinLocation(fontSize);
                     minX = minLoc.getX();
                     minY = minLoc.getY();
-                    final int[] alphaCopy = (int[]) alphaRaster.getDataElements(0, 0,
+                    final Object elems = alphaRaster.getDataElements(0, 0,
                             d.width, d.height, null);
+                    final int[] alphaCopy;
+                    if (elems instanceof int[]) {
+                        alphaCopy = (int[]) elems;
+                    } else if (elems instanceof byte[]) {
+                        final byte[] ba = (byte[]) elems;
+                        alphaCopy = new int[ba.length];
+                        for (int q = 0; q < ba.length; q++) {
+                            alphaCopy[q] = ba[q] & 0xff;
+                        }
+                    } else if (elems instanceof short[]) {
+                        final short[] sa = (short[]) elems;
+                        alphaCopy = new int[sa.length];
+                        for (int q = 0; q < sa.length; q++) {
+                            alphaCopy[q] = sa[q] & 0xff;
+                        }
+                    } else {
+                        alphaCopy = new int[d.width * d.height];
+                    }
                     synchronized (glyphCache) {
                         glyphCache.put(index, new GlyphRaster(d.width, d.height,
                                 alphaCopy, minX, minY));
