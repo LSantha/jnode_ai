@@ -50,7 +50,8 @@ public class JNodeBlit extends Blit {
             new java.util.ArrayList<GraphicsPrimitive>();
         final SurfaceType[] srcTypes = {SurfaceType.IntArgb, SurfaceType.IntArgbPre};
         final CompositeType[] compTypes = {
-            CompositeType.SrcNoEa, CompositeType.SrcOverNoEa, CompositeType.SrcOver};
+            CompositeType.SrcNoEa, CompositeType.SrcOverNoEa, CompositeType.SrcOver,
+            CompositeType.Xor, CompositeType.AlphaXor};
         final SurfaceType[] dstTypes = {
             SurfaceType.IntArgb, SurfaceType.IntArgbPre, SurfaceType.IntRgb};
         for (int s = 0; s < srcTypes.length; s++) {
@@ -70,9 +71,6 @@ public class JNodeBlit extends Blit {
 
     @Override
     public GraphicsPrimitive makePrimitive(SurfaceType srctype, CompositeType comptype, SurfaceType dsttype) {
-        if (CompositeType.Xor.equals(comptype)) {
-            throw new InternalError("Cannot construct Blit for XOR mode");
-        }
         return new JNodeBlit(srctype, comptype, dsttype);
     }
 
@@ -85,10 +83,12 @@ public class JNodeBlit extends Blit {
         final BufferedImage dbi = (BufferedImage) ((BufImgSurfaceData) dstData).getDestination();
         float compAlpha = 1.0f;
         boolean srcRule = false;
+        boolean xorRule = false;
         if (comp instanceof java.awt.AlphaComposite) {
             final java.awt.AlphaComposite ac = (java.awt.AlphaComposite) comp;
             compAlpha = ac.getAlpha();
             srcRule = (ac.getRule() == java.awt.AlphaComposite.SRC);
+            xorRule = (ac.getRule() == java.awt.AlphaComposite.XOR);
         }
         int dx0 = dstx;
         int dy0 = dsty;
@@ -141,17 +141,17 @@ public class JNodeBlit extends Blit {
                 && (sras.getMinX() == 0) && (sras.getMinY() == 0)
                 && (dras.getMinX() == 0) && (dras.getMinY() == 0)) {
             blitInt(sbi, dbi, sras, dras, (DirectColorModel) scm, (DirectColorModel) dcmObj,
-                sx0, sy0, dx0, dy0, w, h, compAlpha, srcRule);
+                sx0, sy0, dx0, dy0, w, h, compAlpha, srcRule, xorRule);
             return;
         }
-        blitArgb(sbi, dbi, sx0, sy0, dx0, dy0, w, h, compAlpha, srcRule);
+        blitArgb(sbi, dbi, sx0, sy0, dx0, dy0, w, h, compAlpha, srcRule, xorRule);
     }
 
     private static void blitInt(BufferedImage sbi, BufferedImage dbi,
                                 WritableRaster sras, WritableRaster dras,
                                 DirectColorModel scm, DirectColorModel dcm,
                                 int sx0, int sy0, int dx0, int dy0, int w, int h,
-                                float compAlpha, boolean srcRule) {
+                                float compAlpha, boolean srcRule, boolean xorRule) {
         final int[] sdata = ((DataBufferInt) sras.getDataBuffer()).getData();
         final int[] ddata = ((DataBufferInt) dras.getDataBuffer()).getData();
         final int sstride = ((SinglePixelPackedSampleModel) sras.getSampleModel()).getScanlineStride();
@@ -184,7 +184,7 @@ public class JNodeBlit extends Blit {
             for (int i = 0; i < w; i++, soff++, doff++) {
                 final int spix = sdata[soff];
                 final int sA = (sAMask != 0) ? ((spix & sAMask) >>> sAShift) : 255;
-                if ((compAlpha == 1.0f) && ((sA == 255) || srcRule)) {
+                if (!xorRule && (compAlpha == 1.0f) && ((sA == 255) || srcRule)) {
                     if (masksEqual && (srcPremult == dstPremult) && (compAlpha == 1.0f)) {
                         ddata[doff] = spix;
                     } else {
@@ -225,6 +225,24 @@ public class JNodeBlit extends Blit {
                     outR = clamp255(sR * compAlpha);
                     outG = clamp255(sG * compAlpha);
                     outB = clamp255(sB * compAlpha);
+                } else if (xorRule) {
+                    // Porter-Duff XOR on premultiplied values:
+                    // out = src*(1-da) + dst*(1-ea)
+                    final int dpix = ddata[doff];
+                    final int dA = (dAMask != 0) ? ((dpix & dAMask) >>> dAShift) : 255;
+                    int dR = (dpix & dRMask) >> dRShift;
+                    int dG = (dpix & dGMask) >> dGShift;
+                    int dB = (dpix & dBMask) >> dBShift;
+                    if (!dstPremult) {
+                        dR = (dR * dA + 127) / 255;
+                        dG = (dG * dA + 127) / 255;
+                        dB = (dB * dA + 127) / 255;
+                    }
+                    final float daf = dA / 255.0f;
+                    outA = clamp255(ea + dA - 2.0f * ea * daf);
+                    outR = clamp255(sR * compAlpha * (1.0f - daf) + dR * (1.0f - eaf));
+                    outG = clamp255(sG * compAlpha * (1.0f - daf) + dG * (1.0f - eaf));
+                    outB = clamp255(sB * compAlpha * (1.0f - daf) + dB * (1.0f - eaf));
                 } else {
                     final int dpix = ddata[doff];
                     final int dA = (dAMask != 0) ? ((dpix & dAMask) >>> dAShift) : 255;
@@ -267,7 +285,7 @@ public class JNodeBlit extends Blit {
 
     private static void blitArgb(BufferedImage sbi, BufferedImage dbi,
                                  int sx0, int sy0, int dx0, int dy0, int w, int h,
-                                 float compAlpha, boolean srcRule) {
+                                 float compAlpha, boolean srcRule, boolean xorRule) {
         final boolean srcPremult = sbi.getColorModel().isAlphaPremultiplied();
         final boolean dstPremult = dbi.getColorModel().isAlphaPremultiplied();
         final int[] srcPx = sbi.getRGB(sx0, sy0, w, h, null, 0, w);
@@ -297,6 +315,22 @@ public class JNodeBlit extends Blit {
                 outR = clamp255(sR * compAlpha);
                 outG = clamp255(sG * compAlpha);
                 outB = clamp255(sB * compAlpha);
+            } else if (xorRule) {
+                final int dpix = dstPx[i];
+                final int dA = (dpix >>> 24) & 0xff;
+                int dR = (dpix >> 16) & 0xff;
+                int dG = (dpix >> 8) & 0xff;
+                int dB = dpix & 0xff;
+                if (!dstPremult) {
+                    dR = (dR * dA + 127) / 255;
+                    dG = (dG * dA + 127) / 255;
+                    dB = (dB * dA + 127) / 255;
+                }
+                final float daf = dA / 255.0f;
+                outA = clamp255(ea + dA - 2.0f * ea * daf);
+                outR = clamp255(sR * compAlpha * (1.0f - daf) + dR * (1.0f - eaf));
+                outG = clamp255(sG * compAlpha * (1.0f - daf) + dG * (1.0f - eaf));
+                outB = clamp255(sB * compAlpha * (1.0f - daf) + dB * (1.0f - eaf));
             } else {
                 final int dpix = dstPx[i];
                 final int dA = (dpix >>> 24) & 0xff;

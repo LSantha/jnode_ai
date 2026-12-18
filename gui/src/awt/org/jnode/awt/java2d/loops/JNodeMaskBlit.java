@@ -73,6 +73,30 @@ public class JNodeMaskBlit extends MaskBlit {
             new JNodeMaskBlit(SurfaceType.IntBgr,
                 CompositeType.SrcNoEa,
                 SurfaceType.Any),
+            new JNodeMaskBlit(SurfaceType.IntArgb,
+                CompositeType.Xor,
+                SurfaceType.Any),
+            new JNodeMaskBlit(SurfaceType.IntArgbPre,
+                CompositeType.Xor,
+                SurfaceType.Any),
+            new JNodeMaskBlit(SurfaceType.IntRgb,
+                CompositeType.Xor,
+                SurfaceType.Any),
+            new JNodeMaskBlit(SurfaceType.IntBgr,
+                CompositeType.Xor,
+                SurfaceType.Any),
+            new JNodeMaskBlit(SurfaceType.IntArgb,
+                CompositeType.AlphaXor,
+                SurfaceType.Any),
+            new JNodeMaskBlit(SurfaceType.IntArgbPre,
+                CompositeType.AlphaXor,
+                SurfaceType.Any),
+            new JNodeMaskBlit(SurfaceType.IntRgb,
+                CompositeType.AlphaXor,
+                SurfaceType.Any),
+            new JNodeMaskBlit(SurfaceType.IntBgr,
+                CompositeType.AlphaXor,
+                SurfaceType.Any),
         };
         GraphicsPrimitiveMgr.register(primitives);
     }
@@ -89,11 +113,6 @@ public class JNodeMaskBlit extends MaskBlit {
 
     @Override
     public GraphicsPrimitive makePrimitive(SurfaceType srctype, CompositeType comptype, SurfaceType dsttype) {
-        if (CompositeType.Xor.equals(comptype)) {
-            throw new InternalError("Cannot construct MaskBlit for " +
-                "XOR mode");
-        }
-
         return new JNodeMaskBlit(srctype, comptype, dsttype);
 
     }
@@ -123,10 +142,12 @@ public class JNodeMaskBlit extends MaskBlit {
         final BufferedImage dbi = (BufferedImage) ((BufImgSurfaceData) dstData).getDestination();
         float compAlpha = 1.0f;
         boolean srcRule = false;
+        boolean xorRule = false;
         if (comp instanceof java.awt.AlphaComposite) {
             final java.awt.AlphaComposite ac = (java.awt.AlphaComposite) comp;
             compAlpha = ac.getAlpha();
             srcRule = (ac.getRule() == java.awt.AlphaComposite.SRC);
+            xorRule = (ac.getRule() == java.awt.AlphaComposite.XOR);
         }
         int dx0 = dstx;
         int dy0 = dsty;
@@ -196,6 +217,18 @@ public class JNodeMaskBlit extends MaskBlit {
                     outG = clamp255(sG * ea / 255.0f);
                     outB = clamp255(sB * ea / 255.0f);
                     outA = clamp255(ea);
+                } else if (xorRule) {
+                    final int dpix = dstPx[idx];
+                    final int dA = (dpix >>> 24) & 0xff;
+                    final float dAF = dA / 255.0f;
+                    final float eaf = ea / 255.0f;
+                    outR = clamp255(sR * ea / 255.0f * (1.0f - dAF)
+                        + ((dpix >> 16) & 0xff) * dAF * (1.0f - eaf));
+                    outG = clamp255(sG * ea / 255.0f * (1.0f - dAF)
+                        + ((dpix >> 8) & 0xff) * dAF * (1.0f - eaf));
+                    outB = clamp255(sB * ea / 255.0f * (1.0f - dAF)
+                        + (dpix & 0xff) * dAF * (1.0f - eaf));
+                    outA = clamp255(ea + dA - 2.0f * ea * dAF);
                 } else {
                     final int dpix = dstPx[idx];
                     final int dA = (dpix >>> 24) & 0xff;
