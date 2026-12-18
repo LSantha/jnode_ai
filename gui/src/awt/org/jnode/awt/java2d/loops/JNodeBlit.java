@@ -90,6 +90,9 @@ public class JNodeBlit extends Blit {
             srcRule = (ac.getRule() == java.awt.AlphaComposite.SRC);
             xorRule = (ac.getRule() == java.awt.AlphaComposite.XOR);
         }
+        final boolean clearRule = (comp instanceof java.awt.AlphaComposite)
+            && (((java.awt.AlphaComposite) comp).getRule()
+                == java.awt.AlphaComposite.CLEAR);
         int dx0 = dstx;
         int dy0 = dsty;
         int sx0 = srcx;
@@ -141,17 +144,17 @@ public class JNodeBlit extends Blit {
                 && (sras.getMinX() == 0) && (sras.getMinY() == 0)
                 && (dras.getMinX() == 0) && (dras.getMinY() == 0)) {
             blitInt(sbi, dbi, sras, dras, (DirectColorModel) scm, (DirectColorModel) dcmObj,
-                sx0, sy0, dx0, dy0, w, h, compAlpha, srcRule, xorRule);
+                sx0, sy0, dx0, dy0, w, h, compAlpha, srcRule, xorRule, clearRule);
             return;
         }
-        blitArgb(sbi, dbi, sx0, sy0, dx0, dy0, w, h, compAlpha, srcRule, xorRule);
+        blitArgb(sbi, dbi, sx0, sy0, dx0, dy0, w, h, compAlpha, srcRule, xorRule, clearRule);
     }
 
     private static void blitInt(BufferedImage sbi, BufferedImage dbi,
                                 WritableRaster sras, WritableRaster dras,
                                 DirectColorModel scm, DirectColorModel dcm,
                                 int sx0, int sy0, int dx0, int dy0, int w, int h,
-                                float compAlpha, boolean srcRule, boolean xorRule) {
+                                float compAlpha, boolean srcRule, boolean xorRule, boolean clearRule) {
         final int[] sdata = ((DataBufferInt) sras.getDataBuffer()).getData();
         final int[] ddata = ((DataBufferInt) dras.getDataBuffer()).getData();
         final int sstride = ((SinglePixelPackedSampleModel) sras.getSampleModel()).getScanlineStride();
@@ -182,6 +185,10 @@ public class JNodeBlit extends Blit {
             int soff = (sy0 + row) * sstride + sx0;
             int doff = (dy0 + row) * dstride + dx0;
             for (int i = 0; i < w; i++, soff++, doff++) {
+                if (clearRule) {
+                    ddata[doff] = 0;
+                    continue;
+                }
                 final int spix = sdata[soff];
                 final int sA = (sAMask != 0) ? ((spix & sAMask) >>> sAShift) : 255;
                 if (!xorRule && (compAlpha == 1.0f) && ((sA == 255) || srcRule)) {
@@ -285,12 +292,16 @@ public class JNodeBlit extends Blit {
 
     private static void blitArgb(BufferedImage sbi, BufferedImage dbi,
                                  int sx0, int sy0, int dx0, int dy0, int w, int h,
-                                 float compAlpha, boolean srcRule, boolean xorRule) {
+                                 float compAlpha, boolean srcRule, boolean xorRule, boolean clearRule) {
         final boolean srcPremult = sbi.getColorModel().isAlphaPremultiplied();
         final boolean dstPremult = dbi.getColorModel().isAlphaPremultiplied();
         final int[] srcPx = sbi.getRGB(sx0, sy0, w, h, null, 0, w);
         final int[] dstPx = dbi.getRGB(dx0, dy0, w, h, null, 0, w);
         for (int i = 0; i < srcPx.length; i++) {
+            if (clearRule) {
+                dstPx[i] = 0;
+                continue;
+            }
             final int spix = srcPx[i];
             final int sA = (spix >>> 24) & 0xff;
             final float ea = sA * compAlpha;

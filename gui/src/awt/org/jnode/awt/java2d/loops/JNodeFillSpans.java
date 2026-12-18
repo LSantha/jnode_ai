@@ -84,10 +84,12 @@ public class JNodeFillSpans extends FillSpans {
             ? (Color) sg2d.getPaint() : sg2d.getColor();
         float compAlpha = 1.0f;
         boolean srcRule = false;
+        boolean clearRule = false;
         if (sg2d.getComposite() instanceof java.awt.AlphaComposite) {
             final java.awt.AlphaComposite ac = (java.awt.AlphaComposite) sg2d.getComposite();
             compAlpha = ac.getAlpha();
             srcRule = (ac.getRule() == java.awt.AlphaComposite.SRC);
+            clearRule = (ac.getRule() == java.awt.AlphaComposite.CLEAR);
         }
         final int colA = col.getAlpha();
         final boolean opaqueResult = (colA == 255) && (compAlpha == 1.0f);
@@ -102,12 +104,22 @@ public class JNodeFillSpans extends FillSpans {
             final DirectColorModel dcm = (DirectColorModel) cm;
             final int[] data = ((DataBufferInt) ras.getDataBuffer()).getData();
             final int stride = ((SinglePixelPackedSampleModel) ras.getSampleModel()).getScanlineStride();
-            final int packed = pack(dcm,
+            final int packedA = clearRule ? 0
+                : (srcRule ? clamp255(colA * compAlpha) : colA);
+            int pr = (col.getRGB() >> 16) & 0xff;
+            int pg = (col.getRGB() >> 8) & 0xff;
+            int pb = col.getRGB() & 0xff;
+            if (srcRule && !clearRule && dcm.isAlphaPremultiplied()) {
+                pr = pr * packedA / 255;
+                pg = pg * packedA / 255;
+                pb = pb * packedA / 255;
+            }
+            final int packed = clearRule ? 0 : pack(dcm,
                 Integer.numberOfTrailingZeros(dcm.getAlphaMask()),
                 Integer.numberOfTrailingZeros(dcm.getRedMask()),
                 Integer.numberOfTrailingZeros(dcm.getGreenMask()),
-                Integer.numberOfTrailingZeros(dcm.getBlueMask()), colA,
-                (col.getRGB() >> 16) & 0xff, (col.getRGB() >> 8) & 0xff, col.getRGB() & 0xff);
+                Integer.numberOfTrailingZeros(dcm.getBlueMask()), packedA,
+                pr, pg, pb);
             while (si.nextSpan(spanbox)) {
                 final int x0 = Math.max(0, spanbox[0]);
                 final int y0 = Math.max(0, spanbox[1]);
@@ -116,7 +128,7 @@ public class JNodeFillSpans extends FillSpans {
                 if ((x1 <= x0) || (y1 <= y0)) {
                     continue;
                 }
-                if (opaqueResult || srcRule) {
+                if (clearRule || opaqueResult || srcRule) {
                     for (int y = y0; y < y1; y++) {
                         final int off = y * stride + x0;
                         java.util.Arrays.fill(data, off, off + (x1 - x0), packed);
@@ -138,8 +150,11 @@ public class JNodeFillSpans extends FillSpans {
                 continue;
             }
             final int[] px = new int[w * h];
-            if (opaqueResult || srcRule) {
-                java.util.Arrays.fill(px, col.getRGB());
+            if (clearRule) {
+                java.util.Arrays.fill(px, 0);
+            } else if (opaqueResult || srcRule) {
+                final int ea255 = srcRule ? clamp255(colA * compAlpha) : 255;
+                java.util.Arrays.fill(px, (ea255 << 24) | (col.getRGB() & 0x00ffffff));
             } else {
                 final int[] dstPx = dbi.getRGB(x0, y0, w, h, null, 0, w);
                 final float ea = colA * compAlpha;

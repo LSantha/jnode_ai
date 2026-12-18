@@ -149,6 +149,9 @@ public class JNodeMaskBlit extends MaskBlit {
             srcRule = (ac.getRule() == java.awt.AlphaComposite.SRC);
             xorRule = (ac.getRule() == java.awt.AlphaComposite.XOR);
         }
+        final boolean clearRule = (comp instanceof java.awt.AlphaComposite)
+            && (((java.awt.AlphaComposite) comp).getRule()
+                == java.awt.AlphaComposite.CLEAR);
         int dx0 = dstx;
         int dy0 = dsty;
         int sx0 = srcx;
@@ -196,6 +199,10 @@ public class JNodeMaskBlit extends MaskBlit {
                 final int cov = (mask == null) ? 255
                     : (mask[offset + (dy0 + y - dsty) * scan + (dx0 + x - dstx)] & 0xff);
                 if (cov == 0) {
+                    continue;
+                }
+                if (clearRule) {
+                    dstPx[idx] = 0;
                     continue;
                 }
                 final int spix = srcPx[idx];

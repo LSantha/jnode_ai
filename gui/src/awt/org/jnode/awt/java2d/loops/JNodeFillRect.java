@@ -99,10 +99,12 @@ public class JNodeFillRect extends FillRect {
         final java.awt.Composite comp = sg2d.getComposite();
         float compAlpha = 1.0f;
         boolean srcRule = false;
+        boolean clearRule = false;
         if (comp instanceof java.awt.AlphaComposite) {
             final java.awt.AlphaComposite ac = (java.awt.AlphaComposite) comp;
             compAlpha = ac.getAlpha();
             srcRule = (ac.getRule() == java.awt.AlphaComposite.SRC);
+            clearRule = (ac.getRule() == java.awt.AlphaComposite.CLEAR);
         }
         final boolean opaqueResult = (colA == 255) && (compAlpha == 1.0f);
         if ((ras.getDataBuffer() instanceof DataBufferInt)
@@ -112,8 +114,33 @@ public class JNodeFillRect extends FillRect {
             final DirectColorModel dcm = (DirectColorModel) cm;
             final int[] data = ((DataBufferInt) ras.getDataBuffer()).getData();
             final int stride = ((SinglePixelPackedSampleModel) ras.getSampleModel()).getScanlineStride();
-            final int packed = pack(dcm, col);
-            if (opaqueResult || srcRule) {
+            final int packed;
+            if (clearRule) {
+                packed = 0;
+            } else if (srcRule && !opaqueResult) {
+                // SRC with composite alpha < 1 (or translucent
+                // colour): stored alpha is the effective alpha,
+                // RGB premultiplied when the destination is.
+                final int ea255 = clamp255(colA * compAlpha);
+                int sr = (col.getRGB() >> 16) & 0xff;
+                int sg = (col.getRGB() >> 8) & 0xff;
+                int sb = col.getRGB() & 0xff;
+                if (dcm.isAlphaPremultiplied()) {
+                    sr = sr * ea255 / 255;
+                    sg = sg * ea255 / 255;
+                    sb = sb * ea255 / 255;
+                }
+                packed = packWith(dcm.getAlphaMask(), dcm.getRedMask(),
+                    dcm.getGreenMask(), dcm.getBlueMask(),
+                    Integer.numberOfTrailingZeros(dcm.getAlphaMask()),
+                    Integer.numberOfTrailingZeros(dcm.getRedMask()),
+                    Integer.numberOfTrailingZeros(dcm.getGreenMask()),
+                    Integer.numberOfTrailingZeros(dcm.getBlueMask()),
+                    ea255, sr, sg, sb);
+            } else {
+                packed = pack(dcm, col);
+            }
+            if (clearRule || opaqueResult || srcRule) {
                 for (int row = 0; row < h; row++) {
                     final int off = (y + row) * stride + x;
                     java.util.Arrays.fill(data, off, off + w, packed);
@@ -157,8 +184,11 @@ public class JNodeFillRect extends FillRect {
         }
         // Generic fallback through ARGB pixel arrays.
         final int[] px = new int[w * h];
-        if (opaqueResult || srcRule) {
-            java.util.Arrays.fill(px, col.getRGB());
+        if (clearRule) {
+            java.util.Arrays.fill(px, 0);
+        } else if (opaqueResult || srcRule) {
+            final int ea255 = srcRule ? clamp255(colA * compAlpha) : 255;
+            java.util.Arrays.fill(px, (ea255 << 24) | (col.getRGB() & 0x00ffffff));
         } else {
             final int[] dstPx = dbi.getRGB(x, y, w, h, null, 0, w);
             final float ea = colA * compAlpha;

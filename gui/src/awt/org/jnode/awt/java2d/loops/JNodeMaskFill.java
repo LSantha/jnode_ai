@@ -93,10 +93,12 @@ public class JNodeMaskFill extends MaskFill {
         final int sB = col.getRGB() & 0xff;
         float compAlpha = 1.0f;
         boolean srcRule = false;
+        boolean clearRule = false;
         if (comp instanceof java.awt.AlphaComposite) {
             final java.awt.AlphaComposite ac = (java.awt.AlphaComposite) comp;
             compAlpha = ac.getAlpha();
             srcRule = (ac.getRule() == java.awt.AlphaComposite.SRC);
+            clearRule = (ac.getRule() == java.awt.AlphaComposite.CLEAR);
         }
         // Clamp to destination, adjusting loop origin accordingly
         // (mask index is computed from the original x/y below).
@@ -164,6 +166,11 @@ public class JNodeMaskFill extends MaskFill {
                         i++;
                         continue;
                     }
+                    if (clearRule) {
+                        data[off + i] = 0;
+                        i++;
+                        continue;
+                    }
                     if (fullSrc && (cov == 255)) {
                         int runEnd = i + 1;
                         while ((runEnd < cw)
@@ -198,6 +205,10 @@ public class JNodeMaskFill extends MaskFill {
                 final int cov = (mask == null) ? 255
                     : (mask[maskoff + (cy0 + row - y) * maskscan + (cx0 + i - x)] & 0xff);
                 if (cov == 0) {
+                    continue;
+                }
+                if (clearRule) {
+                    dstPx[idx] = 0;
                     continue;
                 }
                 final float ea = srcA0 * (cov / 255.0f) * compAlpha;
