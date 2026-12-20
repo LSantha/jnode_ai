@@ -42,13 +42,11 @@ import org.jnode.awt.image.BufferedImageGraphics2D;
 
 /**
  * Failover wrapper around a classlib SunGraphics2D (see
- * Sun2dGraphics). Two known classlib-side failure classes
- * reach this code as exceptions from painting operations:
- * translucent/XOR/shape-clipped fills die in
- * AlphaPaintPipe's WritableRaster cast, and text dies in
- * the font strike glyph-image path (empty freetype scaler
- * stubs). On the first such failure the wrapper disables
- * the Sun stack globally for the boot (Sun2dGraphics),
+ * Sun2dGraphics), the default stack for BufferedImage
+ * graphics. Classlib-side failures can reach this code as
+ * exceptions from painting operations. On the first such
+ * failure the wrapper disables the Sun stack globally for
+ * the boot (Sun2dGraphics),
  * restores the destination image from a snapshot taken
  * before the failed operation, syncs the graphics state
  * to a default-stack BufferedImageGraphics2D, and retries

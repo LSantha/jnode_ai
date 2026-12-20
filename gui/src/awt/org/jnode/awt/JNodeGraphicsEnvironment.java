@@ -60,8 +60,9 @@ public class JNodeGraphicsEnvironment extends GraphicsEnvironment {
      * @see java.awt.GraphicsEnvironment#createGraphics(java.awt.image.BufferedImage)
      */
     public Graphics2D createGraphics(BufferedImage image) {
-        // Optional SunGraphics2D stack (property-gated, fail-safe
-        // fallback in Sun2dGraphics); default path unchanged.
+        // SunGraphics2D stack is the default for BufferedImage
+        // graphics (opt out via jnode.graphics.sun2d=off; fail-safe
+        // fallback in Sun2dGraphics).
         final Graphics2D sun2d = Sun2dGraphics.createBufferedGraphics(image);
         if (sun2d != null) {
             return sun2d;

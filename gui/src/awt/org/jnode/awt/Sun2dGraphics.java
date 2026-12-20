@@ -28,39 +28,30 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 /**
- * Optional SunGraphics2D stack for BufferedImage graphics,
- * gated by the {@code jnode.graphics.sun2d} system property
- * (unset/{@code off}/{@code false} = disabled, the default;
- * {@code buffered}/{@code true}/{@code on} = try the classlib
- * SunGraphics2D over BufImgSurfaceData with Pisces rendering).
- *
- * <p>This is an evaluation toggle, not a migration: the
- * default stack (our SurfaceGraphics2D family) stays in place
- * and fully functional in both modes, screen/peer graphics
- * are unchanged in both modes, and any failure while creating
- * a SunGraphics2D (missing engine, native stub gaps, loop
- * construction errors - all seen during bring-up) disables
- * the Sun stack globally for the boot and falls back to the
- * current stack for that image. The property is read on
- * every creation, so it can be set at runtime
+ * SunGraphics2D stack for BufferedImage graphics: the
+ * default since the classlib OJDK7 font pipeline landed.
+ * Gated by the {@code jnode.graphics.sun2d} system property
+ * (unset = enabled, the default; {@code off}/{@code false}/
+ * {@code 0} = disabled, falling back to the
+ * SurfaceGraphics2D family; {@code buffered}/{@code true}/
+ * {@code on} = enabled). The property is read on every
+ * creation, so it can be set at runtime
  * ({@code System.setProperty}) before creating images.
+ *
+ * <p>Screen/peer graphics are unchanged in both modes (there
+ * is no screen SurfaceData for SunGraphics2D yet). Any
+ * failure while creating a SunGraphics2D (missing engine,
+ * loop construction errors - all seen during bring-up)
+ * disables the Sun stack globally for the boot and falls
+ * back to the legacy stack for that image; painting-time
+ * failures are contained by SafeSunGraphics2D failover
+ * (first failure disables the Sun stack for the boot, image
+ * restored from snapshot, operation retried on the legacy
+ * stack).
  *
  * <p>Construction is reflection-only on purpose: direct
  * references to sun.java2d classes made the VM JIT fail
  * compiling the calling method during bring-up probes.
- *
- * <p>Known limitations, both classlib-side and contained
- * by SafeSunGraphics2D failover (first failure disables
- * the Sun stack for the boot, image restored from snapshot,
- * operation retried on the default stack): AA fills under
- * a non-rectangular shape clip and translucent/XOR fills
- * go through AlphaPaintPipe.renderPathTile, whose
- * WritableRaster cast fails because classlib
- * Raster.createChild always builds a plain Raster; and
- * text rendering dies in the font strike glyph-image path
- * (the freetype scaler native stubs are empty). Neither
- * affects the default stack, which stays fully functional
- * in both modes.
  */
 public final class Sun2dGraphics {
 
@@ -84,9 +75,11 @@ public final class Sun2dGraphics {
         if (failed) {
             return false;
         }
+        // Default-on: only an explicit opt-out disables the
+        // Sun stack. Unset and any other value means enabled.
         final String v = SystemProperties.getProperty("jnode.graphics.sun2d");
-        return (v != null) && !"off".equals(v) && !"false".equals(v)
-            && !"0".equals(v) && !"".equals(v);
+        return v == null || (!"off".equalsIgnoreCase(v)
+            && !"false".equalsIgnoreCase(v) && !"0".equals(v));
     }
 
     /**
@@ -149,10 +142,12 @@ public final class Sun2dGraphics {
             nested = nested.getCause();
         }
         final StackTraceElement[] st = cause.getStackTrace();
-        final int lim = Math.min(st.length, 16);
+        final int lim = Math.min(st.length, 40);
         for (int i = 0; i < lim; i++) {
             org.jnode.vm.Unsafe.debug("SUN2D at " + st[i].getClassName()
-                + "." + st[i].getMethodName() + "\n");
+                + "." + st[i].getMethodName()
+                + (st[i].getLineNumber() >= 0
+                    ? ":" + st[i].getLineNumber() : "") + "\n");
         }
     }
 
@@ -183,6 +178,11 @@ public final class Sun2dGraphics {
             "org.jnode.awt.java2d.loops.JNodeScaledBlit",
             "org.jnode.awt.java2d.loops.JNodeFillSpans",
             "org.jnode.awt.java2d.loops.JNodeBlitBg",
+            // Java TransformHelper: upstream's is native-only and
+            // unregistered here, so generic transformed drawImage
+            // (renderImageXform) found a null helper. Instantiating
+            // it runs its static registration block.
+            "org.jnode.awt.java2d.loops.JNodeTransformHelper",
         };
         for (int i = 0; i < loopClasses.length; i++) {
             final Class<?> lc = Class.forName(loopClasses[i]);
