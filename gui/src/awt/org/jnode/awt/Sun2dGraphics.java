@@ -28,15 +28,24 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 /**
- * SunGraphics2D stack for BufferedImage graphics: the
- * default since the classlib OJDK7 font pipeline landed.
- * Gated by the {@code jnode.graphics.sun2d} system property
- * (unset = enabled, the default; {@code off}/{@code false}/
- * {@code 0} = disabled, falling back to the
- * SurfaceGraphics2D family; {@code buffered}/{@code true}/
- * {@code on} = enabled). The property is read on every
- * creation, so it can be set at runtime
- * ({@code System.setProperty}) before creating images.
+ * SunGraphics2D stack for BufferedImage graphics, gated by
+ * the {@code jnode.graphics.sun2d} system property
+ * (unset/{@code off}/{@code false}/{@code 0} = disabled, the
+ * default; {@code buffered}/{@code true}/{@code on} = try the
+ * classlib SunGraphics2D over BufImgSurfaceData with Pisces
+ * rendering). The property is read on every creation, so it
+ * can be set at runtime ({@code System.setProperty}) before
+ * creating images.
+ *
+ * <p>Default-on was tried on 2026-12-20 and reverted the same
+ * day: with the compat fixes in place it no longer crashed,
+ * but the desktop regressed badly - VESA repaint became
+ * barely usable (SafeSunGraphics2D snapshots the whole image
+ * around every painting operation while the Sun delegate is
+ * live) and Sun2D text rendering looked visibly peculiar
+ * compared to the legacy TTF renderer. Re-enable by default
+ * only after the snapshot cost is addressed and the text
+ * rendering differences are understood.
  *
  * <p>Screen/peer graphics are unchanged in both modes (there
  * is no screen SurfaceData for SunGraphics2D yet). Any
@@ -75,11 +84,10 @@ public final class Sun2dGraphics {
         if (failed) {
             return false;
         }
-        // Default-on: only an explicit opt-out disables the
-        // Sun stack. Unset and any other value means enabled.
+        // Opt-in (see class javadoc): unset/empty disables.
         final String v = SystemProperties.getProperty("jnode.graphics.sun2d");
-        return v == null || (!"off".equalsIgnoreCase(v)
-            && !"false".equalsIgnoreCase(v) && !"0".equals(v));
+        return v != null && !"".equals(v) && !"off".equalsIgnoreCase(v)
+            && !"false".equalsIgnoreCase(v) && !"0".equals(v);
     }
 
     /**

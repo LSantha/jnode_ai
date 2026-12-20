@@ -42,8 +42,7 @@ import org.jnode.awt.image.BufferedImageGraphics2D;
 
 /**
  * Failover wrapper around a classlib SunGraphics2D (see
- * Sun2dGraphics), the default stack for BufferedImage
- * graphics. Classlib-side failures can reach this code as
+ * Sun2dGraphics). Classlib-side failures can reach this code as
  * exceptions from painting operations. On the first such
  * failure the wrapper disables the Sun stack globally for
  * the boot (Sun2dGraphics),
