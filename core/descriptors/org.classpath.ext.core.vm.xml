@@ -36,7 +36,6 @@
         <export name="java.awt.image.*"/>
         <export name="sun.awt.*"/>
         <export name="sun.awt.image.*"/>
-        <export name="sun.font.*"/>
         <export name="sun.java2d.*"/>
         <export name="sun.java2d.loops.*"/>
         <export name="sun.java2d.pipe.*"/>

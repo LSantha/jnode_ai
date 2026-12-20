@@ -74,6 +74,7 @@
       <export name="com.sun.security.auth.login.ConfigFile"/>
       <export name="sun.nio.ch.*"/>
       <exclude name="sun.nio.ch.Interruptible"/>
+      <exclude name="sun.nio.ch.DirectBuffer"/>
     </library>
   </runtime>
     
