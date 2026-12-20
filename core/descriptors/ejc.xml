@@ -30,6 +30,9 @@
   <runtime>
     <library name="ejc.jar">
       <export name="*"/>
+      <!-- IDE integration only, needs org.eclipse.jdt.core which is not shipped -->
+      <exclude name="org.eclipse.jdt.internal.compiler.parser.SourceTypeConverter"/>
+      <exclude name="org.eclipse.jdt.internal.compiler.SourceElementParser"/>
     </library>
   </runtime>  
 

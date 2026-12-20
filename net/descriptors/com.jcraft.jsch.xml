@@ -36,6 +36,8 @@
   <runtime>
     <library name="jsch-0.1.24.jar">
       <export name="*"/>
+      <!-- compression support needs jzlib, which is not part of JNode -->
+      <exclude name="com.jcraft.jsch.jcraft.Compression"/>
     </library>
   </runtime>
   

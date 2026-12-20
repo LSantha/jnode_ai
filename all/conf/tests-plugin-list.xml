@@ -28,6 +28,7 @@
   <include file="full-plugin-list.xml"/>
 
   <plugin id="org.junit"/>
+  <plugin id="org.mockito"/>
   <plugin id="gnu.mauve"/>   
   <plugin id="gnu.mauve.plugin"/>
   

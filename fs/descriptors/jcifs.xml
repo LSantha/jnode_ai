@@ -29,7 +29,6 @@
         
   <requires>
     <import plugin="org.jnode.net" version="@VERSION@"/>
-    <import plugin="org.jnode.protocol" version="@VERSION@"/>  
   </requires>
         
   <runtime>

@@ -44,6 +44,9 @@
       <export name="sun.security.jgss.spi.*"/>
       <export name="sun.security.jgss.spnego.*"/>
       <export name="sun.security.jgss.wrapper.*"/>
+      <export name="com.sun.security.jgss.*"/>
+      <export name="sun.net.www.protocol.http.spnego.*"/>
+      <export name="sun.security.provider.certpath.ldap.*"/>
       <export name="sun.security.krb5.*"/>
       <export name="sun.security.krb5.internal.*"/>
       <export name="sun.security.krb5.internal.ccache.*"/>

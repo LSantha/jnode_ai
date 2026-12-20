@@ -32,6 +32,9 @@
   <runtime>
     <library name="oncrpc.jar">
       <export name="org.acplt.oncrpc.*"/>
+      <!-- the HTTP transport classes need org.acplt.oncrpc.web, which is not in oncrpc.jar -->
+      <exclude name="org.acplt.oncrpc.OncRpcHttpClient"/>
+      <exclude name="org.acplt.oncrpc.XdrHttpDecodingStream"/>
     </library>
   </runtime>
 

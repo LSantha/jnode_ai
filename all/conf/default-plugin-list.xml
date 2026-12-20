@@ -53,7 +53,6 @@ The default list of (non-system) plugins to be included in the init-jar.
     <plugin id="org.apache.commons.net"/>
     <plugin id="org.xbill.dns"/>
 
-    <plugin id="org.jnode.driver.console"/>
     <plugin id="org.jnode.driver.console.core"/>
     <plugin id="org.jnode.driver.console.textscreen"/>
     <plugin id="org.jnode.driver.console.swing"/>

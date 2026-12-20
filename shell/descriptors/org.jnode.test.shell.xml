@@ -32,6 +32,7 @@
     <import plugin="org.jnode.shell.help"/>
     <import plugin="org.jnode.shell.syntax"/>
     <import plugin="org.junit" version="4.5"/>
+    <import plugin="org.mockito" version="1.8.5"/>
     <import plugin="net.n3.nanoxml" version="2.2.3"/>
     <import plugin="org.jnode.shell.help"/>
     <import plugin="org.jnode.testrunner"/>

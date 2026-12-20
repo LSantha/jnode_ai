@@ -41,7 +41,6 @@
     <import plugin="org.jnode.driver.block.scsi.cdrom"/> 
     <import plugin="org.jnode.driver.block.usb.storage"/> 
         
-	<import plugin="org.junit" version="4.5"/>
 	<import plugin="net.sf.cglib" version="2.1"/>	
 	<import plugin="org.jmock" version="1.0.1"/>
 	<import plugin="org.jmock.cglib" version="1.0.1"/>

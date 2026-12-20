@@ -29,7 +29,7 @@
         
   <requires>
     <import plugin="org.jnode.driver.console.core" version="@VERSION@"/>
-    <import plugin="org.jnode.driver.console" version="@VERSION@"/>
+    <import plugin="org.jnode.driver.console.textscreen" version="@VERSION@"/>
     <import plugin="org.jnode.shell" version="@VERSION@"/>
   </requires>
         

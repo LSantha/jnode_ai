@@ -30,6 +30,8 @@
     <runtime>
         <library name="js.jar">
             <export name="*"/>
+            <!-- E4X XML support needs xmlbeans, which is not part of JNode -->
+            <exclude name="org.mozilla.javascript.xmlimpl.**"/>
         </library>
     </runtime>
 

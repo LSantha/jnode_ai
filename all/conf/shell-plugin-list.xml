@@ -36,7 +36,6 @@
     <plugin id="org.jnode.command.system"/>
     
     <plugin id="org.jnode.driver.character"/>
-    <plugin id="org.jnode.driver.console"/>
     <plugin id="org.jnode.driver.console.core"/>
     <plugin id="org.jnode.driver.console.textscreen"/>
     <plugin id="org.jnode.driver.finder"/>

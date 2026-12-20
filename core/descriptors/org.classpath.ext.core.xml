@@ -111,6 +111,7 @@
 	  <export name="sun.audio.*"/>
 
 	  <export name="com.sun.beans.editors.*"/>
+	  <export name="sun.beans.editors.*"/>
 	  <export name="com.sun.jndi.ldap.*"/>
 	  <export name="com.sun.jndi.ldap.ext.*"/>
 	  <export name="com.sun.jndi.ldap.pool.*"/>

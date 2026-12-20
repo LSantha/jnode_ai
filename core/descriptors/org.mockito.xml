@@ -20,14 +20,19 @@
 -->
 <!DOCTYPE plugin SYSTEM "jnode.dtd">
 
-<plugin id="org.jnode.driver.console" 
-        name="JNode X86 Console driver"
-        version="@VERSION@"
-        license-name="lgpl"
-        provider-name="JNode.org">
-        
-  <requires>
-    <import plugin="org.jnode.driver.console.textscreen"/>
-  </requires>
-        
+<plugin id="org.mockito"
+        name="Mockito"
+        version="1.8.5"
+        provider-name="mockito.org"
+        provider-url="http://mockito.org"
+        license-name="apache2.0">
+
+  <runtime>
+    <library name="mockito-all-1.8.5.jar">
+      <export name="*"/>
+      <!-- hamcrest is provided by the org.junit plugin -->
+      <exclude name="org.hamcrest.**"/>
+    </library>
+  </runtime>
+
 </plugin>

@@ -35,7 +35,6 @@
       <import plugin="org.jnode.net.ipv4.config"/>
       <import plugin="org.jnode.command.util"/>
       <import plugin="org.jnode.shell.help"/>
-      <import plugin="org.jnode.util"/>
     </requires>
 
     <runtime>

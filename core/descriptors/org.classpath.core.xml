@@ -32,8 +32,10 @@
     <library name="classlib.jar">
 	  <export name="com.sun.beans.*"/>
 	  <export name="com.sun.beans.finder.*"/>
+	  <export name="com.sun.beans.decoder.*"/>
 	  <export name="com.sun.java.util.jar.pack.*"/>
 	  <export name="com.sun.naming.internal.*"/>
+	  <export name="com.sun.nio.file.*"/>
       <export name="com.sun.security.auth.PolicyFile"/>
       <export name="com.sun.security.auth.PolicyParser"/>
       <export name="com.sun.security.auth.PolicyPermissions"/>
@@ -128,6 +130,7 @@
       <export name="java.lang.annotation.*"/>
       <export name="java.lang.instrument.*"/>
       <export name="java.lang.invoke.*"/>
+      <export name="jdk.internal.org.objectweb.asm.*"/>
       <export name="java.lang.ref.*"/>
       <export name="java.lang.reflect.*"/>
       <export name="java.math.*"/>
@@ -136,7 +139,11 @@
       <export name="java.nio.channels.*"/>
       <export name="java.nio.channels.spi.*"/>
       <export name="java.nio.charset.*"/>
-      <export name="java.nio.charset.spi.*"/>      
+      <export name="java.nio.charset.spi.*"/>
+      <export name="java.nio.file.*"/>
+      <export name="java.nio.file.attribute.*"/>
+      <export name="java.nio.file.spi.*"/>
+      <export name="sun.nio.fs.*"/>
       <export name="java.security.*"/>
       <export name="java.security.acl.*"/>
       <export name="java.security.cert.*"/>

@@ -33,6 +33,8 @@
   <runtime>
     <library name="jnode-net.jar">
       <export name="org.jnode.driver.net.usb.bluetooth.*"/>
+      <!-- UsbNetConstant is implemented by the bluetooth driver -->
+      <export name="org.jnode.driver.net.usb.*"/>
     </library>
   </runtime>
 

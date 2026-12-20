@@ -62,6 +62,8 @@
       
       <export name="org.ietf.jgss.*"/>
 
+      <export name="com.sun.java.swing.SwingUtilities3"/>
+      <export name="sun.java2d.pipe.hw.*"/>
       <export name="com.sun.java.swing.plaf.windows.DesktopProperty"/>
       <export name="com.sun.java.swing.plaf.motif.*"/>
       <export name="com.sun.java.swing.plaf.*"/>
