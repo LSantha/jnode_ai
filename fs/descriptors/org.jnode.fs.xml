@@ -43,6 +43,7 @@
       <exclude name="org.jnode.fs.service.def.FileSystemManagerTest"/>
       <export name="org.jnode.fs.spi.*"/>
       <export name="org.jnode.fs.util.*"/>
+      <export name="org.jnode.fs.nio.*"/>
     </library>
   </runtime>
         

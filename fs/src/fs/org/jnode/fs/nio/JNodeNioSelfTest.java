@@ -1,0 +1,133 @@
+/*
+ * $Id$
+ *
+ * Copyright (C) 2003-2026 JNode.org
+ *
+ * This library is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as published
+ * by the Free Software Foundation; either version 2.1 of the License, or
+ * (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public
+ * License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with this library; If not, write to the Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ */
+
+package org.jnode.fs.nio;
+
+import java.io.File;
+import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.Charset;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+
+/**
+ * A small self test of the JNode NIO.2 provider, runnable inside JNode:
+ * <pre>
+ *     java org.jnode.fs.nio.JNodeNioSelfTest /jnode
+ * </pre>
+ * The optional argument is a writable base directory (default: the current
+ * directory). Every check prints PASS or FAIL; the exit code is the number
+ * of failures.
+ */
+public final class JNodeNioSelfTest {
+
+    private static final Charset UTF8 = Charset.forName("UTF-8");
+
+    private static int failures;
+
+    private JNodeNioSelfTest() {
+    }
+
+    public static void main(String[] args) throws Exception {
+        final File base = (args.length > 0) ? new File(args[0]) : new File(".");
+        final File dir = new File(base, "nio-selftest");
+        deleteRecursive(dir);
+        if (!dir.mkdirs()) {
+            throw new IOException("Cannot create " + dir);
+        }
+
+        try {
+            final JNodeFileSystemProvider provider = new JNodeFileSystemProvider();
+            final JNodeFileSystem fs =
+                (JNodeFileSystem) provider.getFileSystem(URI.create("file:///"));
+            final Path root = fs.getPath(dir.getAbsolutePath());
+
+            check("path normalize", fs.getPath("/a/b/../c").normalize().toString()
+                .equals("/a/c"));
+            check("path resolve", fs.getPath("/a").resolve("b").toString().equals("/a/b"));
+            check("root listed", fs.getRootDirectories().iterator().hasNext());
+
+            final Path file = root.resolve("hello.txt");
+            final byte[] data = "Hello JNode NIO.2".getBytes(UTF8);
+            Files.write(file, data);
+            check("file exists", Files.exists(file));
+            check("file size", Files.size(file) == data.length);
+            check("file content", new String(Files.readAllBytes(file), UTF8)
+                .equals("Hello JNode NIO.2"));
+
+            final BasicFileAttributes attributes =
+                Files.readAttributes(file, BasicFileAttributes.class);
+            check("is regular file", attributes.isRegularFile());
+            check("not a directory", !attributes.isDirectory());
+
+            final Path copy = root.resolve("copy.txt");
+            Files.copy(file, copy);
+            check("copy exists", Files.exists(copy));
+            final Path moved = root.resolve("moved.txt");
+            Files.move(copy, moved, StandardCopyOption.REPLACE_EXISTING);
+            check("move", Files.exists(moved) && !Files.exists(copy));
+            Files.delete(moved);
+            check("delete", !Files.exists(moved));
+
+            final Path sub = root.resolve("sub");
+            Files.createDirectory(sub);
+            Files.write(sub.resolve("one.txt"), data);
+            Files.write(sub.resolve("two.txt"), data);
+            Files.write(sub.resolve("skip.dat"), data);
+            int count = 0;
+            final DirectoryStream<Path> stream = Files.newDirectoryStream(sub, "*.txt");
+            try {
+                for (Path entry : stream) {
+                    count++;
+                }
+            } finally {
+                stream.close();
+            }
+            check("directory stream filter", count == 2);
+
+            check("glob matcher", fs.getPathMatcher("glob:**/Foo.java")
+                .matches(fs.getPath("a/b/Foo.java")));
+        } finally {
+            deleteRecursive(dir);
+        }
+
+        System.out.println(failures == 0 ? "ALL PASSED" : failures + " FAILED");
+    }
+
+    private static void check(String name, boolean condition) {
+        System.out.println((condition ? "PASS " : "FAIL ") + name);
+        if (!condition) {
+            failures++;
+        }
+    }
+
+    private static void deleteRecursive(File file) {
+        final File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteRecursive(child);
+            }
+        }
+        file.delete();
+    }
+}

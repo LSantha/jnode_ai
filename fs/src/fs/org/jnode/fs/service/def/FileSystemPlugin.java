@@ -39,11 +39,13 @@ import org.jnode.fs.FileSystem;
 import org.jnode.fs.FileSystemException;
 import org.jnode.fs.FileSystemType;
 import org.jnode.fs.service.FileSystemService;
+import org.jnode.fs.nio.JNodeFileSystemProvider;
 import org.jnode.java.io.VMFileSystemAPI;
 import org.jnode.naming.InitialNaming;
 import org.jnode.plugin.Plugin;
 import org.jnode.plugin.PluginDescriptor;
 import org.jnode.plugin.PluginException;
+import sun.nio.fs.DefaultFileSystemProvider;
 
 /**
  * @author epr
@@ -199,6 +201,8 @@ public class FileSystemPlugin extends Plugin implements FileSystemService {
     protected void startPlugin() throws PluginException {
         try {
             DeviceUtils.getDeviceManager().register(vfsDev);
+            // The NIO.2 default file system is backed by this file system
+            DefaultFileSystemProvider.setJNodeProvider(JNodeFileSystemProvider.getInstance());
             VMIOUtils.setAPI(getApi(), this);
             mounter = new FileSystemMounter(this);
             InitialNaming.bind(NAME, this);
@@ -219,6 +223,7 @@ public class FileSystemPlugin extends Plugin implements FileSystemService {
         mounter.stop();
         InitialNaming.unbind(NAME);
         VMIOUtils.resetAPI(this);
+        DefaultFileSystemProvider.setJNodeProvider(null);
         mounter = null;
         try {
             DeviceUtils.getDeviceManager().unregister(vfsDev);
