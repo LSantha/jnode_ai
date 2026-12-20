@@ -40,7 +40,6 @@
         <export name="sun.java2d.*"/>
         <export name="sun.java2d.loops.*"/>
         <export name="sun.java2d.pipe.*"/>
-      <export name="sun.java2d.pisces.*"/>
         <export name="sun.rmi.server.*"/>
         <export name="org.jnode.imageio.jpeg.*"/>
     </library>
