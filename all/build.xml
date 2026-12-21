@@ -1121,7 +1121,7 @@ clean             Remove all intermediate build results.
 		<!--
         TODO: remove duplicate classes from mmtk related plugins and enable their checking. 
         -->
-		<checkDeps>
+		<checkDeps baseline="${root.dir}/all/conf/plugin-check-baseline.txt">
 			<plugins dir="${plugins.dir}/">
 				<include name="*.jar" />
 				<exclude name="*mmtk*.jar" />

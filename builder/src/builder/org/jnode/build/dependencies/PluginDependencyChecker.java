@@ -20,8 +20,11 @@
  
 package org.jnode.build.dependencies;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -31,6 +34,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
@@ -68,6 +72,11 @@ public class PluginDependencyChecker extends AbstractPluginTask {
     private List<Fragment> fragments;
     private Set<Plugin> systemPlugins;
 
+    /** All dependency issues found, as keys for the baseline. */
+    private final Set<String> issues = new TreeSet<String>();
+    private File baselineFile;
+    private boolean failOnNewIssues = true;
+
     public FileSet createDescriptors() {
         final FileSet fs = new FileSet();
         descriptorSets.add(fs);
@@ -78,6 +87,26 @@ public class PluginDependencyChecker extends AbstractPluginTask {
         final FileSet fs = new FileSet();
         pluginSets.add(fs);
         return fs;
+    }
+
+    /**
+     * Sets the baseline file: issues listed there are accepted, only new ones
+     * are reported (and fail the task). Entries that are no longer found are
+     * reported as stale.
+     *
+     * @param baselineFile the baseline file
+     */
+    public void setBaseline(File baselineFile) {
+        this.baselineFile = baselineFile;
+    }
+
+    /**
+     * Sets whether new issues fail the task. Defaults to true.
+     *
+     * @param failOnNewIssues true to fail on new issues
+     */
+    public void setFailonerror(boolean failOnNewIssues) {
+        this.failOnNewIssues = failOnNewIssues;
     }
 
     /**
@@ -98,6 +127,61 @@ public class PluginDependencyChecker extends AbstractPluginTask {
             System.err.println("\nCan't proceed with more in-depth checks. Please fix above errors first.");
         } else {
             analyzePlugins(containedClasses, plugins);
+        }
+        checkBaseline();
+    }
+
+    /**
+     * Compares the issues found with the baseline (when one is set) and fails
+     * on new issues.
+     */
+    private void checkBaseline() throws BuildException {
+        if (baselineFile == null) {
+            return;
+        }
+
+        final Set<String> baseline = new TreeSet<String>();
+        if (baselineFile.exists()) {
+            try {
+                final BufferedReader in = new BufferedReader(new InputStreamReader(
+                    new FileInputStream(baselineFile), "US-ASCII"));
+                try {
+                    String line;
+                    while ((line = in.readLine()) != null) {
+                        line = line.trim();
+                        if ((line.length() > 0) && !line.startsWith("#")) {
+                            baseline.add(line);
+                        }
+                    }
+                } finally {
+                    in.close();
+                }
+            } catch (IOException ex) {
+                throw new BuildException("Unable to read baseline " + baselineFile, ex);
+            }
+        }
+
+        final Set<String> stale = new TreeSet<String>(baseline);
+        stale.removeAll(issues);
+        for (String key : stale) {
+            System.out.println("STALE BASELINE " + key +
+                " : now fixed or gone, remove it from " + baselineFile);
+        }
+
+        final Set<String> unexpected = new TreeSet<String>(issues);
+        unexpected.removeAll(baseline);
+        for (String key : unexpected) {
+            System.out.println("UNEXPECTED " + key);
+        }
+
+        System.out.println("Plugin dependency check: " + issues.size() +
+            " issue(s), " + (issues.size() - unexpected.size()) +
+            " known from the baseline, " + unexpected.size() + " new");
+
+        if (!unexpected.isEmpty() && failOnNewIssues) {
+            throw new BuildException(unexpected.size() +
+                " new plugin dependency issue(s); update " + baselineFile +
+                " if they are accepted");
         }
     }
 
@@ -265,6 +349,12 @@ public class PluginDependencyChecker extends AbstractPluginTask {
             errorFound |= isNotUseful(buffer);
 
             Set<String> allClasses = getAllUsedClasses();
+            // A plugin's fragments have no class loader of their own: their
+            // classes are resolved in the owning plugin's context, so the
+            // classes they use count for the owner's prerequisite checks too.
+            for (Fragment fragment : findFragmentsOwnedByPlugin(this)) {
+                allClasses.addAll(fragment.getAllUsedClasses());
+            }
             errorFound |= assortClassesContainedInImportedPlugins(buffer, this, true, allClasses);
 
             for (Plugin plugin : findSystemPlugins()) {
@@ -286,6 +376,7 @@ public class PluginDependencyChecker extends AbstractPluginTask {
             if (descr.hasCustomPluginClass())
                 return false;
             buffer.append(" * neither exports classes, nor is an extension, nor provides a plugin class\n");
+            issues.add(fullPluginId + "#not-useful");
             return true;
         }
 
@@ -326,6 +417,7 @@ public class PluginDependencyChecker extends AbstractPluginTask {
             List<String> keys = new ArrayList<String>(unmatchedDependencies.keySet());
             Collections.sort(keys);
             for (String className : keys) {
+                issues.add(fullPluginId + "#unresolved:" + className);
                 List<String> usedClasses = unmatchedDependencies.get(className);
                 Collections.sort(usedClasses);
                 buffer.append("     " + className + "\n");
@@ -361,6 +453,7 @@ public class PluginDependencyChecker extends AbstractPluginTask {
 
                 if (usedPlugin == null) {
                     buffer.append(" * references unknown plugin " + idOfUsedPlugin + "\n");
+                    issues.add(fullPluginId + "#unknown-plugin:" + idOfUsedPlugin);
                     error = true;
                     continue;
                 }
@@ -371,6 +464,7 @@ public class PluginDependencyChecker extends AbstractPluginTask {
                         (usedPlugin.descr.getPrerequisites() == null
                             || usedPlugin.descr.getPrerequisites().length == 0)) {
                         buffer.append(" * references plugin " + idOfUsedPlugin + ", which is not actually required\n");
+                        issues.add(fullPluginId + "#unnecessary-ref:" + idOfUsedPlugin);
                         error = true;
                         // don't need to analyze recursively, since the plugin
                         // imports no other plugins
@@ -393,7 +487,7 @@ public class PluginDependencyChecker extends AbstractPluginTask {
             }
         }
 
-        private Set<String> getAllUsedClasses() {
+        final Set<String> getAllUsedClasses() {
             HashSet<String> allClasses = new HashSet<String>();
             for (Set<String> classNames : usedClasses.values()) {
                 allClasses.addAll(classNames);
@@ -558,7 +652,8 @@ public class PluginDependencyChecker extends AbstractPluginTask {
 
         private Fragment(JarFile jarFile, FragmentDescriptor descr) {
             super(jarFile, descr);
-            this.fullPluginIdOfOwningPlugin = createFullPluginId(descr.getPluginReference());
+            this.fullPluginIdOfOwningPlugin = descr.getPluginId() + "_" +
+                descr.getPluginVersion();
         }
 
         private String getFullPluginIdOfOwningPlugin() {

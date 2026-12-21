@@ -1,0 +1,18 @@
+# Known and accepted plugin dependency issues.
+# Format: <plugin-id>#<kind>[:<detail>]
+# check-plugins fails on issues that are not listed here and reports
+# entries that are no longer found as stale (remove them then).
+derby_10.3.2.1#unresolved:org.apache.xalan.serialize.DOMSerializer
+derby_10.3.2.1#unresolved:org.apache.xalan.serialize.Serializer
+derby_10.3.2.1#unresolved:org.apache.xalan.serialize.SerializerFactory
+derby_10.3.2.1#unresolved:org.apache.xalan.templates.OutputProperties
+derby_10.3.2.1#unresolved:org.apache.xml.utils.PrefixResolver
+derby_10.3.2.1#unresolved:org.apache.xml.utils.PrefixResolverDefault
+derby_10.3.2.1#unresolved:org.apache.xpath.XPath
+derby_10.3.2.1#unresolved:org.apache.xpath.XPathContext
+derby_10.3.2.1#unresolved:org.apache.xpath.objects.XNodeSet
+derby_10.3.2.1#unresolved:org.apache.xpath.objects.XObject
+derby_10.3.2.1#unresolved:org.osgi.framework.BundleActivator
+derby_10.3.2.1#unresolved:org.osgi.framework.BundleContext
+net.sf.cglib_2.1#unresolved:org.objectweb.asm.util.TraceClassVisitor
+org.classpath.ext.security_0.2.9-dev#unresolved:sun.security.pkcs11.wrapper.CK_AES_CTR_PARAMS
