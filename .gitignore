@@ -21,3 +21,5 @@ __pycache__/
 # GitHub Pages build output
 .github/pages/site_out/
 junit*.properties
+tests/indy/build/
+tests/indy/results/
