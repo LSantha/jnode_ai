@@ -703,6 +703,37 @@ public final class SwingToolkit extends JNodeToolkit {
             scroller = (javax.swing.JScrollPane) peerComp.getParent().getParent();
         }
         if (scroller == null) {
+            // The found component can also be content *inside* a
+            // scroll pane's viewport whose AWT bounds underlap the
+            // bar strip (content wider/taller than the viewport,
+            // e.g. a 28pt label wider than the pane): hit-testing
+            // lands on the content, the visible Swing bar never
+            // sees clicks/drags (wheel still works, it retargets
+            // by ancestor). Find the enclosing ScrollPane peer and
+            // retarget only when the deepest Swing component at
+            // the point is (inside) its scroll bar.
+            for (Component c = comp; c != null && !(c instanceof java.awt.Window);
+                 c = c.getParent()) {
+                if (c instanceof ScrollPane
+                        && c.getPeer() instanceof SwingComponentPeer) {
+                    final javax.swing.JComponent pc =
+                        (javax.swing.JComponent) ((SwingComponentPeer<?, ?>) c.getPeer()).peerComponent;
+                    if (pc instanceof javax.swing.JScrollPane) {
+                        scroller = (javax.swing.JScrollPane) pc;
+                    }
+                    break;
+                }
+            }
+            if (scroller != null) {
+                final Point p3 = new Point(x, y);
+                SwingUtilities.convertPointFromScreen(p3, scroller);
+                Component deep = SwingUtilities.getDeepestComponentAt(scroller, p3.x, p3.y);
+                for (Component d = deep; d != null && d != scroller; d = d.getParent()) {
+                    if (d instanceof javax.swing.JScrollBar) {
+                        return d;
+                    }
+                }
+            }
             return comp;
         }
         final Point p2 = new Point(x, y);
