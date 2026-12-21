@@ -124,12 +124,23 @@ public class MouseInterpreter implements PointerInterpreter {
             return null;
         }
 
-        // build the data block
-        data[pos++] = (byte) (scancode & 0xff);
-        pos %= data.length;
-        if (pos != 0) {
+        final int b = scancode & 0xff;
+        if (pos == 0 && (b & 0x08) == 0) {
+            // Resynchronise: byte 0 of a PS/2 packet always has
+            // bit 3 set. A dropped byte (e.g. ByteQueue overflow
+            // while the input daemon is stalled by a GC pause)
+            // otherwise misaligns every following packet forever,
+            // producing garbage deltas biased in one direction
+            // (cursor pinned in a corner on any real movement).
             return null;
         }
+
+        // build the data block
+        data[pos++] = (byte) b;
+        if (pos < data.length) {
+            return null;
+        }
+        pos = 0;
 
         //System.out.println("data:" + NumberUtils.hex(data));
         // this debug output is for debugging the mouse protocol
