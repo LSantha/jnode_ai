@@ -648,7 +648,17 @@ class NativeUnsafe {
                         }
                     });
         }
-        return ((VmClassLoader) loader.getVmClassLoader()).
+        final VmClassLoader vmLoader;
+        if (loader == null) {
+            // The bootstrap/system loader is represented by a null ClassLoader in
+            // the JDK API (java.lang.invoke passes BoundMethodHandle.class.getClassLoader(),
+            // which is null for boot-loaded classes). Define into the VM's system
+            // class loader instead.
+            vmLoader = org.jnode.vm.VmSystem.getSystemClassLoader();
+        } else {
+            vmLoader = (VmClassLoader) loader.getVmClassLoader();
+        }
+        return vmLoader.
                 defineClass(name, b, off, len, protDomain).asClass();
 
     }
