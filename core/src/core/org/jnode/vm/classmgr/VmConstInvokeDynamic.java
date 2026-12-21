@@ -8,16 +8,16 @@
  * by the Free Software Foundation; either version 2.1 of the License, or
  * (at your option) any later version.
  *
- * This library is distributed in the hope that it will be useful, but 
+ * This library is distributed in the hope that it will be useful, but
  * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
- * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public 
+ * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public
  * License for more details.
  *
  * You should have received a copy of the GNU Lesser General Public License
- * along with this library; If not, write to the Free Software Foundation, Inc., 
+ * along with this library; If not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
- 
+
 package org.jnode.vm.classmgr;
 
 /**
@@ -33,12 +33,19 @@ public final class VmConstInvokeDynamic extends VmConstObject {
 
     private final String descriptor;
 
-    VmConstInvokeDynamic(int bootstrapMethodAttrIndex, int nameAndTypeIndex,
+    /**
+     * Constant pool index of this entry. Used as the site's stable identity
+     * when linking the call site.
+     */
+    private final int cpIndex;
+
+    VmConstInvokeDynamic(int cpIndex, int bootstrapMethodAttrIndex, int nameAndTypeIndex,
                          String name, String descriptor) {
         this.bootstrapMethodAttrIndex = bootstrapMethodAttrIndex;
         this.nameAndTypeIndex = nameAndTypeIndex;
         this.name = name;
         this.descriptor = descriptor;
+        this.cpIndex = cpIndex;
     }
 
     public int getBootstrapMethodAttrIndex() {
@@ -55,6 +62,10 @@ public final class VmConstInvokeDynamic extends VmConstObject {
 
     public String getDescriptor() {
         return descriptor;
+    }
+
+    public int getCpIndex() {
+        return cpIndex;
     }
 
     public int getConstType() {

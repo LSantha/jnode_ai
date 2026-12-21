@@ -396,7 +396,7 @@ public final class ClassDecoder {
                 final int nat = cp.getInt(v & 0xFFFF);
                 final String name = cp.getUTF8(nat >>> 16);
                 final String descriptor = cp.getUTF8(nat & 0xFFFF);
-                cp.setConstInvokeDynamic(i, new VmConstInvokeDynamic(v >>> 16,
+                cp.setConstInvokeDynamic(i, new VmConstInvokeDynamic(i, v >>> 16,
                     v & 0xFFFF, name, descriptor));
             }
         }
@@ -475,11 +475,17 @@ public final class ClassDecoder {
             } else if (VmArray.equals(BootstrapMethodsAttrName, attrName)) {
                 final int end = data.position() + length;
                 final int numBootstrapMethods = data.getChar();
+                VmBootstrapMethod[] bootstrapMethods = new VmBootstrapMethod[numBootstrapMethods];
                 for (int b = 0; b < numBootstrapMethods; b++) {
-                    data.getChar();
+                    final int bsmMethod = data.getChar();
                     final int numArgs = data.getChar();
-                    skip(data, numArgs * 2);
+                    int[] staticArgs = new int[numArgs];
+                    for (int k = 0; k < numArgs; k++) {
+                        staticArgs[k] = data.getChar();
+                    }
+                    bootstrapMethods[b] = new VmBootstrapMethod(bsmMethod, staticArgs);
                 }
+                cp.setBootstrapMethods(bootstrapMethods);
                 data.position(end);
             } else {
                 skip(data, length);

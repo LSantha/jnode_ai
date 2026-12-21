@@ -8,16 +8,16 @@
  * by the Free Software Foundation; either version 2.1 of the License, or
  * (at your option) any later version.
  *
- * This library is distributed in the hope that it will be useful, but 
+ * This library is distributed in the hope that it will be useful, but
  * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
- * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public 
+ * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public
  * License for more details.
  *
  * You should have received a copy of the GNU Lesser General Public License
- * along with this library; If not, write to the Free Software Foundation, Inc., 
+ * along with this library; If not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
- 
+
 package org.jnode.vm.classmgr;
 
 import org.jnode.vm.InternString;
@@ -61,6 +61,13 @@ public final class VmCP extends VmSystemObject {
     private Object[] cp;
 
     private int used;
+
+    /**
+     * The BootstrapMethods attribute, or {@code null} when the class does not
+     * declare one. Indexed by the bootstrap-method index stored in a
+     * CONSTANT_InvokeDynamic entry.
+     */
+    private VmBootstrapMethod[] bootstrapMethods;
 
     /**
      * Construct a new VmCP with a given number of entries
@@ -230,6 +237,23 @@ public final class VmCP extends VmSystemObject {
 
     public VmConstInvokeDynamic getConstInvokeDynamic(int index) {
         return (VmConstInvokeDynamic) get(index);
+    }
+
+    /**
+     * Set the BootstrapMethods attribute of this constant pool.
+     *
+     * @param methods the parsed bootstrap methods, in class-file order
+     */
+    public void setBootstrapMethods(VmBootstrapMethod[] methods) {
+        this.bootstrapMethods = methods;
+    }
+
+    /**
+     * Get the parsed BootstrapMethods attribute, or {@code null} when the
+     * class has none.
+     */
+    public VmBootstrapMethod[] getBootstrapMethods() {
+        return bootstrapMethods;
     }
 
     protected void setConstInvokeDynamic(int index, VmConstInvokeDynamic value) {
