@@ -59,9 +59,6 @@
     <pathelement location="${my-src.dir}/classpath/vm"/>
     <pathelement location="${my-src.dir}/openjdk/vm"/>
   </path>
-  <path id="classpath-sources-corba">
-    <pathelement location="${my-src.dir}/openjdk/corba"/>
-  </path>
   <path id="classpath-sources-jaxws">
     <pathelement location="${my-src.dir}/openjdk/jaxws"/>
   </path>
@@ -183,10 +180,6 @@
         <classpath refid="my-cp"/>
       </jnode.compile.test>
       <!--
-      <jnode.compile>
-        <src refid="classpath-sources-corba" />
-        <classpath refid="my-cp"/>
-      </jnode.compile>
       <jnode.compile>
         <src refid="classpath-sources-jaxws" />
         <classpath refid="my-cp"/>

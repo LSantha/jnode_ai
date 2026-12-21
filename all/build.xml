@@ -1010,9 +1010,6 @@ clean             Remove all intermediate build results.
 				<fileset dir="${root.dir}/core/src/openjdk/langtools">
 					<patternset refid="cp-includes-pattern"/>
 				</fileset>
-				<fileset dir="${root.dir}/core/src/openjdk/corba">
-					<patternset refid="cp-includes-pattern"/>
-				</fileset>
 			</vmsources>
 			<vmspecificsources>
 				<fileset dir="${root.dir}/core/src/openjdk/vm">
@@ -1021,10 +1018,6 @@ clean             Remove all intermediate build results.
 			</vmspecificsources>
 			<classpathsources>
 				<fileset dir="${root.dir}/../openjdk/jdk/src/share/classes/">
-					<patternset refid="cp-includes-pattern"/>
-					<patternset refid="cp-sources-pattern"/>
-				</fileset>
-				<fileset dir="${root.dir}/../openjdk/corba/src/share/classes/">
 					<patternset refid="cp-includes-pattern"/>
 					<patternset refid="cp-sources-pattern"/>
 				</fileset>

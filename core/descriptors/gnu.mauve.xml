@@ -38,6 +38,20 @@
     <library name="mauve.jar">
       <export name="*"/>
       <exclude name="junit.framework.*"/>
+      <!-- The CORBA testlets cannot run: the classlib has no CORBA.
+           gnu.testlet.org.omg.CORBA.Asserter is kept: it is a generic
+           assertion helper extended by the swing robot tests, not CORBA. -->
+      <exclude name="gnu.testlet.org.omg.CORBA.Any.**"/>
+      <exclude name="gnu.testlet.org.omg.CORBA.ORB.**"/>
+      <exclude name="gnu.testlet.org.omg.CORBA.ServiceInformationHelper.**"/>
+      <exclude name="gnu.testlet.org.omg.CORBA.TypeCode.**"/>
+      <exclude name="gnu.testlet.org.omg.CORBA.portable.**"/>
+      <exclude name="gnu.testlet.org.omg.CORBA_2_3.**"/>
+      <exclude name="gnu.testlet.org.omg.DynamicAny.**"/>
+      <exclude name="gnu.testlet.org.omg.IOP.**"/>
+      <exclude name="gnu.testlet.org.omg.PortableInterceptor.**"/>
+      <exclude name="gnu.testlet.org.omg.PortableServer.**"/>
+      <exclude name="gnu.testlet.javax.rmi.**"/>
     </library>
   </runtime>
 
