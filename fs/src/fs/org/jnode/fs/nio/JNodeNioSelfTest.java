@@ -22,7 +22,10 @@ package org.jnode.fs.nio;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.net.URI;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -107,11 +110,50 @@ public final class JNodeNioSelfTest {
 
             check("glob matcher", fs.getPathMatcher("glob:**/Foo.java")
                 .matches(fs.getPath("a/b/Foo.java")));
+
+            checkFileChannel(root);
         } finally {
             deleteRecursive(dir);
         }
 
         System.out.println(failures == 0 ? "ALL PASSED" : failures + " FAILED");
+    }
+
+    /**
+     * Exercises the sun.nio.ch.FileChannelImpl native replacements. The
+     * sun.nio.ch package is only visible in the all-plugins configuration,
+     * so the test is skipped when the class cannot be loaded.
+     */
+    private static void checkFileChannel(Path root) {
+        try {
+            Class.forName("sun.nio.ch.FileChannelImpl");
+        } catch (Throwable ex) {
+            System.out.println("SKIP FileChannel (sun.nio.ch not available)");
+            return;
+        }
+
+        try {
+            final Path file = root.resolve("channel.txt");
+            final RandomAccessFile raf = new RandomAccessFile(file.toFile(), "rw");
+            try {
+                final FileChannel channel = raf.getChannel();
+                final byte[] data = "channel".getBytes(UTF8);
+                channel.write(ByteBuffer.wrap(data));
+                channel.force(false);
+                check("channel size", channel.size() == data.length);
+                channel.position(0);
+                final ByteBuffer buffer = ByteBuffer.allocate(data.length);
+                final int n = channel.read(buffer);
+                check("channel read", n == data.length);
+                channel.truncate(3);
+                check("channel truncate", channel.size() == 3);
+                channel.close();
+            } finally {
+                raf.close();
+            }
+        } catch (Throwable ex) {
+            check("FileChannel operations (" + ex + ")", false);
+        }
     }
 
     private static void check(String name, boolean condition) {
