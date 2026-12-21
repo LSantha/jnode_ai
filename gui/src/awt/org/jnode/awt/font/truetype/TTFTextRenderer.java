@@ -116,6 +116,15 @@ public class TTFTextRenderer extends AbstractTextRenderer {
 
             final int textLength = text.length();
             final WritableRaster alphaRaster = createAlphaRaster();
+            // Clip in user space (pen coordinates; getClip() has
+            // already been inverse-transformed by the caller).
+            // Bounds-only: exact for the rectangular clips used
+            // throughout the toolkit; non-rectangular shapes get
+            // their bounding box. Previously clip was ignored
+            // entirely, so oversized text spilled over pane
+            // borders and neighbouring components.
+            final java.awt.Rectangle clipBounds =
+                (clip == null) ? null : clip.getBounds();
             // the pen is tracked with sub pixel precision and rounded only
             // when painting, so spacing stays even over a whole line
             double penX = x;
@@ -134,7 +143,7 @@ public class TTFTextRenderer extends AbstractTextRenderer {
                         .getAdvanceWidth(encTable.getTableFormat()
                             .getGlyphIndex(glyphChar)) + 0.5);
                     drawBoxGlyph(surface, alphaRaster, tx, ch, (int) penX, y,
-                        boxAdvance, ascent, descent, color);
+                        boxAdvance, ascent, descent, color, clipBounds);
                     penX += boxAdvance;
                     continue;
                 }
@@ -212,8 +221,12 @@ public class TTFTextRenderer extends AbstractTextRenderer {
                 final int dstX = (int) (penX + minX + 0.5);
                 final int dstY = y - d.height + (int) (minY + 0.5);
 
-                surface.drawAlphaRaster(alphaRaster, tx, 0, 0, dstX, dstY,
-                    d.width, d.height, color);
+                final int[] sub = clipSubRect(dstX, dstY, d.width, d.height,
+                    clipBounds);
+                if (sub != null) {
+                    surface.drawAlphaRaster(alphaRaster, tx, sub[0], sub[1],
+                        sub[2], sub[3], sub[4], sub[5], color);
+                }
                 penX += (int) (scale * hmTable.getAdvanceWidth(index) + 0.5);
             }
         } catch (Exception ex) {
@@ -230,10 +243,43 @@ public class TTFTextRenderer extends AbstractTextRenderer {
      * consecutive cells connect, horizontals the full advance, and the
      * corners/side tees stroke only towards the panel they join.</p>
      */
+    /**
+     * Intersect a glyph destination rect with the clip bounds.
+     * Returns {srcX, srcY, dstX, dstY, w, h} or null if fully outside.
+     */
+    private static int[] clipSubRect(int dx, int dy, int w, int h,
+                                     java.awt.Rectangle clipBounds) {
+        if (clipBounds == null) {
+            return new int[] { 0, 0, dx, dy, w, h };
+        }
+        int x0 = dx;
+        int y0 = dy;
+        int x1 = dx + w;
+        int y1 = dy + h;
+        if (x0 < clipBounds.x) {
+            x0 = clipBounds.x;
+        }
+        if (y0 < clipBounds.y) {
+            y0 = clipBounds.y;
+        }
+        int cx1 = clipBounds.x + clipBounds.width;
+        int cy1 = clipBounds.y + clipBounds.height;
+        if (x1 > cx1) {
+            x1 = cx1;
+        }
+        if (y1 > cy1) {
+            y1 = cy1;
+        }
+        if (x1 <= x0 || y1 <= y0) {
+            return null;
+        }
+        return new int[] { x0 - dx, y0 - dy, x0, y0, x1 - x0, y1 - y0 };
+    }
+
     private void drawBoxGlyph(Surface surface, WritableRaster alphaRaster,
                               AffineTransform tx, char ch, int x, int y,
                               double advance, double ascent, double descent,
-                              Color color) {
+                              Color color, java.awt.Rectangle clipBounds) {
         final int w = Math.max(2, (int) advance);
         final int h = Math.max(2, (int) (ascent + descent));
         final int cx = w / 2;
@@ -276,8 +322,11 @@ public class TTFTextRenderer extends AbstractTextRenderer {
                 alphaRaster.setSample(xx, yy, 0, glyph[yy * w + xx]);
             }
         }
-        surface.drawAlphaRaster(alphaRaster, tx, 0, 0, x, y - (int) ascent, w,
-            h, color);
+        final int[] sub = clipSubRect(x, y - (int) ascent, w, h, clipBounds);
+        if (sub != null) {
+            surface.drawAlphaRaster(alphaRaster, tx, sub[0], sub[1],
+                sub[2], sub[3], sub[4], sub[5], color);
+        }
     }
 
     private void vline(int[] glyph, int w, int x, int y0, int y1) {
