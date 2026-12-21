@@ -22,6 +22,7 @@ package sun.nio.ch;
 
 import java.io.FileDescriptor;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
 import java.util.WeakHashMap;
@@ -46,11 +47,57 @@ class NativeIOUtil {
     }
 
     private static long makePipe(boolean blocking) {
-        throw new UnsupportedOperationException("Pipes are not supported here");
+        synchronized (PIPES) {
+            final WakeupPipe pipe = new WakeupPipe();
+            final int readId = nextPipeId--;
+            final int writeId = nextPipeId--;
+            PIPES.put(readId, pipe);
+            PIPES.put(writeId, pipe);
+            // read end in the high 32 bits, write end in the low 32 bits
+            return ((long) readId << 32) | (writeId & 0xFFFFFFFFL);
+        }
     }
 
     private static boolean drain(int fd) throws IOException {
-        throw new UnsupportedOperationException("Pipes are not supported here");
+        final WakeupPipe pipe = getPipe(fd);
+        return (pipe != null) && pipe.drain();
+    }
+
+    /**
+     * The state of a wakeup pipe (the interrupt pipe of the poll selector).
+     */
+    static final class WakeupPipe {
+        private int pending;
+
+        synchronized void signal() {
+            pending++;
+        }
+
+        synchronized boolean drain() {
+            final boolean wasReadable = pending > 0;
+            pending = 0;
+            return wasReadable;
+        }
+
+        synchronized boolean readable() {
+            return pending > 0;
+        }
+    }
+
+    private static final Map<Integer, WakeupPipe> PIPES =
+        new HashMap<Integer, WakeupPipe>();
+    private static int nextPipeId = -1;
+
+    /**
+     * Gets the wakeup pipe registered for a descriptor value.
+     *
+     * @param id the descriptor value
+     * @return the pipe, or null
+     */
+    static WakeupPipe getPipe(int id) {
+        synchronized (PIPES) {
+            return PIPES.get(id);
+        }
     }
 
     private static void configureBlocking(FileDescriptor fd, boolean blocking)
@@ -58,7 +105,12 @@ class NativeIOUtil {
         // blocking mode is fixed for JNode file descriptors
     }
 
-    private static int fdVal(FileDescriptor fd) {
+    static int fdVal(FileDescriptor fd) {
+        final sun.misc.JavaIOFileDescriptorAccess access =
+            sun.misc.SharedSecrets.getJavaIOFileDescriptorAccess();
+        if (access != null) {
+            return access.get(fd);
+        }
         synchronized (FD_VALUES) {
             Integer value = FD_VALUES.get(fd);
             if (value == null) {
@@ -69,7 +121,12 @@ class NativeIOUtil {
         }
     }
 
-    private static void setfdVal(FileDescriptor fd, int value) {
+    static void setfdVal(FileDescriptor fd, int value) {
+        final sun.misc.JavaIOFileDescriptorAccess access =
+            sun.misc.SharedSecrets.getJavaIOFileDescriptorAccess();
+        if (access != null) {
+            access.set(fd, value);
+        }
         synchronized (FD_VALUES) {
             FD_VALUES.put(fd, value);
         }

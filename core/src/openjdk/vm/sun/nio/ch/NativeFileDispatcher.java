@@ -39,6 +39,18 @@ import org.jnode.java.io.VMFileHandle;
 class NativeFileDispatcher {
 
     static int read0(FileDescriptor fd, long address, int len) throws IOException {
+        final NativeNet.SocketState socketState = NativeNet.getSocket(fd);
+        if ((socketState != null) && (socketState.getSocket() != null)) {
+            if (len == 0) {
+                return 0;
+            }
+            final byte[] data = new byte[len];
+            final int n = socketState.getSocket().getInputStream().read(data);
+            if (n > 0) {
+                NativeIO.writeMemory(data, 0, address, n);
+            }
+            return n;
+        }
         final VMFileHandle handle = NativeIO.getHandle(fd);
         if (len == 0) {
             return 0;
@@ -68,6 +80,16 @@ class NativeFileDispatcher {
     }
 
     static int write0(FileDescriptor fd, long address, int len) throws IOException {
+        final NativeNet.SocketState socketState = NativeNet.getSocket(fd);
+        if ((socketState != null) && (socketState.getSocket() != null)) {
+            if (len == 0) {
+                return 0;
+            }
+            final byte[] data = new byte[len];
+            NativeIO.readMemory(address, data, 0, len);
+            socketState.getSocket().getOutputStream().write(data);
+            return len;
+        }
         final VMFileHandle handle = NativeIO.getHandle(fd);
         if (len == 0) {
             return 0;
@@ -95,6 +117,10 @@ class NativeFileDispatcher {
     }
 
     static void close0(FileDescriptor fd) throws IOException {
+        if (NativeNet.getSocket(fd) != null) {
+            NativeNet.close(fd);
+            return;
+        }
         final VMFileHandle handle = NativeIO.getHandle(fd);
         if (!handle.isClosed()) {
             handle.close();
