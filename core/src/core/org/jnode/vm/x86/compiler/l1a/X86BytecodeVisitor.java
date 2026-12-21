@@ -58,6 +58,7 @@ import org.jnode.vm.classmgr.VmStaticMethod;
 import org.jnode.vm.classmgr.VmType;
 import org.jnode.vm.compiler.CompileError;
 import org.jnode.vm.compiler.CompiledMethod;
+import org.jnode.vm.compiler.SignaturePolymorphic;
 import org.jnode.vm.compiler.EntryPoints;
 import org.jnode.vm.compiler.InlineBytecodeVisitor;
 import org.jnode.vm.facade.TypeSizeInfo;
@@ -2803,7 +2804,177 @@ final class X86BytecodeVisitor extends InlineBytecodeVisitor {
      * @see org.jnode.vm.bytecode.BytecodeVisitor#visit_invokedynamic(org.jnode.vm.classmgr.VmConstInvokeDynamic)
      */
     public final void visit_invokedynamic(VmConstInvokeDynamic indy) {
-        throw new UnsupportedOperationException("invokedynamic is not supported");
+        if (!VmUtils.isRunningVm()) {
+            throw new UnsupportedOperationException(
+                "invokedynamic is only supported when compiling on a running VM");
+        }
+        final VmMethod trampoline = org.jnode.vm.InvokeDynamicSupport.getOrCreateTrampoline(
+                currentMethod.getDeclaringClass(), indy.getCpIndex(), indy.getName(), indy.getDescriptor());
+        // The trampoline is a plain static method with the site's descriptor,
+        // so the regular static-call sequence applies unchanged.
+        invokeStaticMethod(trampoline);
+    }
+
+    /**
+     * Compile a signature-polymorphic call site (see {@link SignaturePolymorphic}).
+     * <p>
+     * The erased {@code MethodHandle.invokeExact(Object[])} (and the
+     * {@code linkTo*} family) are the only entry points this VM can call, so a
+     * site like {@code mh.invokeExact(int, Object)String} is compiled to:
+     * <ol>
+     * <li>push the receiver and all arguments to the machine stack (raw layout),</li>
+     * <li>allocate an {@code Object[]} and box every primitive argument into it,</li>
+     * <li>discard the raw arguments and call the erased method with
+     *     {@code (this, argsArray)},</li>
+     * <li>adapt the returned {@code Object} to the descriptor's return type.</li>
+     * </ol>
+     *
+     * @param methodRef the (unresolved) method reference of the site
+     * @param virtual true for invokevirtual/invokespecial, false for invokestatic
+     */
+    private final void visitSignaturePolymorphic(VmConstMethodRef methodRef, boolean virtual) {
+        final String desc = methodRef.getSignature();
+        final int[] argTypes = JvmType.getArgumentTypes(desc);
+        final int returnType = JvmType.getReturnType(desc);
+        final int slotSize = helper.SLOTSIZE;
+        final int argSlots = SignaturePolymorphic.argumentSlots(argTypes);
+        final int[] argOffsets = SignaturePolymorphic.argumentSlotOffsets(argTypes);
+        final int argBytes = argSlots * slotSize;
+        final X86Register.GPR ACX = helper.ACX;
+        final X86Register.GPR ADX = helper.ADX;
+
+        // Flush everything to the machine stack: [a0..an-1][recv]
+        vstack.push(eContext);
+
+        // Drop items (values are now on the machine stack)
+        for (int i = argTypes.length - 1; i >= 0; i--) {
+            vstack.pop(JvmType.TypeToContainingType(argTypes[i])).release1(eContext);
+        }
+        if (virtual) {
+            vstack.popRef().release1(eContext);
+        }
+
+        // Allocate the Object[] via the VM helper
+        final VmMethod allocMethod = SignaturePolymorphic.helper(loader, "allocateObjectArray", "(I)[Ljava/lang/Object;");
+        if (allocMethod == null) {
+            throw new CompileError("Signature-polymorphic call site requires " +
+                "org.jnode.vm.PolyInvokeSupport on the boot classpath (" + methodRef + ")");
+        }
+        vstack.push(ifac.createIConst(eContext, argTypes.length));
+        vstack.push(eContext);      // flush the constant onto the machine stack
+        os.noteCallArgs(1);
+        os.writeCALL(helper.STATICS, helper.getSharedStaticsOffset(allocMethod));
+        os.writePUSH(helper.AAX);   // push arrayref (raw)
+
+        // Box each argument into the array. After the arrayref push the raw
+        // stack layout is: [arrayref][a0]...[aN-1][receiver?]
+        final int dataOff = arrayDataOffset;
+        for (int i = 0; i < argTypes.length; i++) {
+            final int o = slotSize + argOffsets[i] * slotSize;
+            final int t = argTypes[i];
+            switch (t) {
+                case JvmType.REFERENCE:
+                    os.writeMOV(helper.ADDRSIZE, ACX, helper.SP, o);   // ACX = value
+                    os.writeMOV(helper.ADDRSIZE, helper.AAX, ACX);      // value -> AAX for the common store below
+                    break;
+                case JvmType.LONG:
+                case JvmType.DOUBLE:
+                    os.writePUSH(helper.SP, o + slotSize);             // push MSW
+                    os.writePUSH(helper.SP, o);                        // push LSW
+                    callBoxHelper(t);
+                    break;
+                default: {  // INT-family (int/boolean/byte/short/char/float)
+                    os.writeMOV(helper.ADDRSIZE, ACX, helper.SP, o);   // ACX = value
+                    os.writePUSH(ACX);
+                    callBoxHelper(t);
+                    break;
+                }
+            }
+            // store the (boxed) value in AAX into args[i]
+            os.writeMOV(helper.ADDRSIZE, ACX, helper.SP, 0);        // ACX = arrayref
+            os.writeMOV(helper.ADDRSIZE, ACX, dataOff + i * slotSize, helper.AAX); // [ACX + off] = value
+        }
+
+        // Fetch receiver + arrayref, drop the raw args
+        final int recvOff = (virtual ? (slotSize + argBytes) : -1);
+        final int total = slotSize + argBytes + (virtual ? slotSize : 0);
+        if (virtual) {
+            os.writeMOV(helper.ADDRSIZE, ADX, helper.SP, recvOff);   // receiver -> DX
+        }
+        os.writeMOV(helper.ADDRSIZE, helper.AAX, helper.SP, 0);      // AAX = arrayref
+        os.writeLEA(helper.SP, helper.SP, total);                    // discard everything above flush base
+        if (virtual) {
+            os.writePUSH(ADX);          // receiver pushed first (highest slot)
+        }
+        os.writePUSH(helper.AAX);      // arrayref
+
+        // Call the erased entry point
+        final VmMethod erased = SignaturePolymorphic.erasedMethod(loader, methodRef.getName());
+        if (erased == null) {
+            throw new CompileError("Signature-polymorphic method not resolvable: " + methodRef);
+        }
+        os.noteCallArgs(virtual ? 2 : 1);
+        os.writeCALL(helper.STATICS, helper.getSharedStaticsOffset(erased));
+
+        // Adapt the returned Object to the descriptor's return type
+        emitSignaturePolymorphicReturn(returnType);
+    }
+
+    /** Call the {@code PolyInvokeSupport.box<Type>} helper for the given JVM type. */
+    private final void callBoxHelper(int jvmType) {
+        final VmMethod box = SignaturePolymorphic.boxHelper(loader, jvmType, true);
+        if (box == null) {
+            throw new CompileError("PolyInvokeSupport box helper not found for type " + jvmType);
+        }
+        os.noteCallArgs((jvmType == JvmType.LONG || jvmType == JvmType.DOUBLE) ? 2 : 1);
+        os.writeCALL(helper.STATICS, helper.getSharedStaticsOffset(box));
+    }
+
+    /** Adapt the value returned by the erased call (in AAX) to the descriptor's return type. */
+    private final void emitSignaturePolymorphicReturn(int returnType) {
+        switch (returnType) {
+            case JvmType.VOID:
+                // result object is discarded
+                return;
+            case JvmType.REFERENCE:
+                pushRegItem(JvmType.REFERENCE, helper.AAX);
+                return;
+            case JvmType.LONG:
+            case JvmType.DOUBLE: {
+                final VmMethod unbox = SignaturePolymorphic.boxHelper(loader, returnType, false);
+                os.noteCallArgs(1);
+                os.writePUSH(helper.AAX);
+                os.writeCALL(helper.STATICS, helper.getSharedStaticsOffset(unbox));
+                // result in ADX:AAX (long) / ADX:AAX (double)
+                pushRegPairItem(returnType, helper.AAX, helper.ADX);
+                return;
+            }
+            default:
+                final VmMethod unbox = SignaturePolymorphic.boxHelper(loader, returnType, false);
+                os.noteCallArgs(1);
+                os.writePUSH(helper.AAX);
+                os.writeCALL(helper.STATICS, helper.getSharedStaticsOffset(unbox));
+                pushRegItem(returnType, helper.AAX);
+                return;
+        }
+    }
+
+    /** Push a fresh vstack item for a value held in a single register. */
+    private final void pushRegItem(int jvmType, X86Register.GPR reg) {
+        final WordItem item = (WordItem) ifac.createReg(eContext, jvmType, reg);
+        L1AHelper.requestRegister(eContext, reg, item);
+        vstack.push(item);
+    }
+
+    /** Push a fresh vstack item for a 64-bit value held in a register pair. */
+    private final void pushRegPairItem(int jvmType, X86Register.GPR lsb, X86Register.GPR msb) {
+        if (!os.isCode32()) {
+            throw new CompileError("64-bit register pairs are not supported by this compiler");
+        }
+        final DoubleWordItem item = (DoubleWordItem) ifac.createReg(eContext, jvmType, lsb, msb);
+        L1AHelper.requestRegister(eContext, lsb, item);
+        L1AHelper.requestRegister(eContext, msb, item);
+        vstack.push(item);
     }
 
     /**
@@ -2811,6 +2982,10 @@ final class X86BytecodeVisitor extends InlineBytecodeVisitor {
      * @see org.jnode.vm.bytecode.BytecodeVisitor#visit_invokespecial(org.jnode.vm.classmgr.VmConstMethodRef)
      */
     public final void visit_invokespecial(VmConstMethodRef methodRef) {
+        if (SignaturePolymorphic.isPolymorphicSite(methodRef, loader)) {
+            visitSignaturePolymorphic(methodRef, true);
+            return;
+        }
         // Flush the stack before an invoke
         vstack.push(eContext);
 
@@ -2835,6 +3010,10 @@ final class X86BytecodeVisitor extends InlineBytecodeVisitor {
      * @see org.jnode.vm.bytecode.BytecodeVisitor#visit_invokestatic(org.jnode.vm.classmgr.VmConstMethodRef)
      */
     public final void visit_invokestatic(VmConstMethodRef methodRef) {
+        if (SignaturePolymorphic.isPolymorphicSite(methodRef, loader)) {
+            visitSignaturePolymorphic(methodRef, false);
+            return;
+        }
         methodRef.resolve(loader);
         final VmStaticMethod method = (VmStaticMethod) methodRef
             .getResolvedVmMethod();
@@ -2842,15 +3021,19 @@ final class X86BytecodeVisitor extends InlineBytecodeVisitor {
         if (method.getDeclaringClass().isMagicType()) {
             magicHelper.emitMagic(eContext, method, true, this, currentMethod);
         } else {
-            // Flush the stack before an invoke
-            vstack.push(eContext);
-
-            dropParameters(method, false);
-
-            // Call the methods native code from the statics table
-            helper.invokeJavaMethod(method);
-            // Result is already on the stack.
+            invokeStaticMethod(method);
         }
+    }
+
+    private final void invokeStaticMethod(VmMethod method) {
+        // Flush the stack before an invoke
+        vstack.push(eContext);
+
+        dropParameters(method, false);
+
+        // Call the methods native code from the statics table
+        helper.invokeJavaMethod(method);
+        // Result is already on the stack.
     }
 
     /**
@@ -2858,6 +3041,10 @@ final class X86BytecodeVisitor extends InlineBytecodeVisitor {
      * @see org.jnode.vm.bytecode.BytecodeVisitor#visit_invokevirtual(org.jnode.vm.classmgr.VmConstMethodRef)
      */
     public final void visit_invokevirtual(VmConstMethodRef methodRef) {
+        if (SignaturePolymorphic.isPolymorphicSite(methodRef, loader)) {
+            visitSignaturePolymorphic(methodRef, true);
+            return;
+        }
         methodRef.resolve(loader);
         final VmMethod mts = methodRef.getResolvedVmMethod();
 

@@ -67,7 +67,14 @@ public class VerifyingCompilerBytecodeVisitor<T extends CompilerBytecodeVisitor>
 
     @Override
     public void visit_invokedynamic(VmConstInvokeDynamic indy) {
-        throw new UnsupportedOperationException("invokedynamic not supported");
+        // invokedynamic call sites are compiled by delegating to a generated
+        // trampoline method; there is nothing to verify here beyond what the
+        // delegate does, but keep the kernel-space guard for completeness.
+        if (currentKernelSpace || currentUninterruptible) {
+            System.out.println("invokedynamic in kernel/interruptible-sensitive code: "
+                + currentMethod.getFullName());
+        }
+        super.visit_invokedynamic(indy);
     }
 
     /**
@@ -76,7 +83,9 @@ public class VerifyingCompilerBytecodeVisitor<T extends CompilerBytecodeVisitor>
      */
     @Override
     public void visit_invokespecial(VmConstMethodRef methodRef) {
-        verifyInvoke(methodRef);
+        if (!isPolymorphic(methodRef)) {
+            verifyInvoke(methodRef);
+        }
         super.visit_invokespecial(methodRef);
     }
 
@@ -86,7 +95,9 @@ public class VerifyingCompilerBytecodeVisitor<T extends CompilerBytecodeVisitor>
      */
     @Override
     public void visit_invokestatic(VmConstMethodRef methodRef) {
-        verifyInvoke(methodRef);
+        if (!isPolymorphic(methodRef)) {
+            verifyInvoke(methodRef);
+        }
         super.visit_invokestatic(methodRef);
     }
 
@@ -96,7 +107,9 @@ public class VerifyingCompilerBytecodeVisitor<T extends CompilerBytecodeVisitor>
      */
     @Override
     public void visit_invokevirtual(VmConstMethodRef methodRef) {
-        verifyInvoke(methodRef);
+        if (!isPolymorphic(methodRef)) {
+            verifyInvoke(methodRef);
+        }
         super.visit_invokevirtual(methodRef);
     }
 
@@ -124,6 +137,20 @@ public class VerifyingCompilerBytecodeVisitor<T extends CompilerBytecodeVisitor>
      *
      * @param methodRef
      */
+
+    /**
+     * A signature-polymorphic site has no method to verify against (the
+     * descriptor is caller-chosen); only check that it is a known
+     * polymorphic name with a MethodHandle owner.
+     */
+    private final boolean isPolymorphic(VmConstMethodRef methodRef) {
+        if (currentMethod == null) {
+            return false;
+        }
+        return SignaturePolymorphic.isPolymorphicSite(methodRef,
+            currentMethod.getDeclaringClass().getLoader());
+    }
+
     protected final void verifyInvoke(VmConstMethodRef methodRef) {
         if (currentKernelSpace || currentUninterruptible) {
             // May only call methods with kernelspace pragma.

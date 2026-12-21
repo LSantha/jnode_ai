@@ -102,12 +102,16 @@ public class X86Level1ACompilerVisitorTest {
     }
 
     @Test(expected = UnsupportedOperationException.class)
-    public void testInvokedynamicIsRejectedByL1aVisitor() {
+    public void testInvokedynamicRequiresRunningVm() {
+        // invokedynamic lowers to a call to a generated trampoline class
+        // (InvokeDynamicSupport.getOrCreateTrampoline), which is only
+        // available when compiling on a running VM. Off-VM, the visitor
+        // fails fast instead of emitting a broken call.
         newVisitor().visit_invokedynamic(null);
     }
 
     @Test(expected = UnsupportedOperationException.class)
-    public void testInvokedynamicIsRejectedByVerifyingWrapper() {
+    public void testInvokedynamicRequiresRunningVmThroughVerifyingWrapper() {
         final CompilerBytecodeVisitor wrapped =
             new VerifyingCompilerBytecodeVisitor<CompilerBytecodeVisitor>(newVisitor());
 
