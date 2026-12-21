@@ -39,15 +39,21 @@
       <export name="com.sun.security.auth.PolicyFile"/>
       <export name="com.sun.security.auth.PolicyParser"/>
       <export name="com.sun.security.auth.PolicyPermissions"/>
-      <export name="com.sun.security.auth.PrincipalComparator"/>  
+      <export name="com.sun.security.auth.PrincipalComparator"/>
       <export name="com.sun.security.auth.SubjectCodeSource"/>
       <export name="com.sun.security.auth.UserPrincipal"/>
-      
+
 	  <export name="sun.awt.EventListenerAggregate" />
       <export name="sun.invoke.*"/>
       <export name="sun.invoke.anon.*"/>
       <export name="sun.invoke.empty.*"/>
       <export name="sun.invoke.util.*"/>
+      <export name="jdk.internal.org.objectweb.asm.*"/>
+      <export name="jdk.internal.org.objectweb.asm.commons.*"/>
+      <export name="jdk.internal.org.objectweb.asm.signature.*"/>
+      <export name="jdk.internal.org.objectweb.asm.tree.*"/>
+      <export name="jdk.internal.org.objectweb.asm.tree.analysis.*"/>
+      <export name="jdk.internal.org.objectweb.asm.util.*"/>
       <export name="sun.misc.*"/>
       <export name="sun.reflect.*"/>
       <export name="sun.reflect.annotation.*"/>
@@ -100,17 +106,17 @@
       <export name="sun.util.resources.*"/>
 
       <export name="gnu.classpath.*"/>
-      <export name="gnu.classpath.debug.*"/>      
+      <export name="gnu.classpath.debug.*"/>
 
       <export name="gnu.java.io.*"/>
       <export name="gnu.java.math.*"/>
-      <export name="gnu.java.net.*"/>      
+      <export name="gnu.java.net.*"/>
       <export name="gnu.java.nio.*"/>
       <export name="gnu.java.nio.channels.*"/>
       <export name="gnu.java.lang.*"/>
       <export name="gnu.java.lang.reflect.*"/>
       <export name="org.jnode.java.nio.VmChannel"/>
-      
+
       <export name="gnu.java.security.*"/>
       <export name="gnu.java.security.action.*"/>
       <export name="gnu.java.security.provider.*"/>
@@ -130,7 +136,6 @@
       <export name="java.lang.annotation.*"/>
       <export name="java.lang.instrument.*"/>
       <export name="java.lang.invoke.*"/>
-      <export name="jdk.internal.org.objectweb.asm.*"/>
       <export name="java.lang.ref.*"/>
       <export name="java.lang.reflect.*"/>
       <export name="java.math.*"/>
@@ -148,7 +153,7 @@
       <export name="java.security.acl.*"/>
       <export name="java.security.cert.*"/>
       <export name="java.security.interfaces.*"/>
-      <export name="java.security.spec.*"/>      
+      <export name="java.security.spec.*"/>
       <export name="java.text.*"/>
       <export name="java.text.spi.*"/>
       <export name="java.util.*"/>
@@ -161,7 +166,7 @@
 
       <export name="java.util.concurrent.*"/>
       <export name="java.util.concurrent.atomic.*"/>
-      <export name="java.util.concurrent.locks.*"/>  
+      <export name="java.util.concurrent.locks.*"/>
 
 	  <export name="javax.naming.*"/>
       <export name="javax.naming.spi.*"/>
@@ -177,7 +182,7 @@
       <export name="javax.naming.NameImplEnumerator"/>
       -->
 
-      <export name="javax.net.ssl.SSLException"/>  
+      <export name="javax.net.ssl.SSLException"/>
       <export name="javax.net.ssl.SSLPeerUnverifiedException"/>
 
       <export name="javax.xml.parsers.*"/>
@@ -191,21 +196,21 @@
       <export name="javax.crypto.*"/>
       <export name="javax.crypto.interfaces.*"/>
       <export name="javax.crypto.spec.*"/>
-        
+
       <export name="javax.security.auth.*"/>
       <export name="javax.security.auth.callback.*"/>
       <export name="javax.security.auth.login.*"/>
       <export name="javax.security.auth.x500.*"/>
 
       <export name="org.xml.sax.*"/>
-      
+
       <export name="org.jnode.java.io.*"/>
       <export name="org.jnode.annotation.*"/>
 
       <export name="org.w3c.dom.*"/>
       <export name="org.w3c.dom.bootstrap.*"/>
       <export name="org.w3c.dom.ls.*"/>
-        
+
     </library>
   </runtime>
 </plugin>
