@@ -14,6 +14,10 @@ run on a live JNode VM (not mocked, not the host JVM). They exercise:
 - `IndyVoidProbe` – void-returning SAM through the indy trampoline.
 - `LambdaStress` – lambdas in a hot loop + an exception thrown through the
   lambda call path.
+- `GenericProbe` – generic/erased SAM through a real javac indy site
+  (`altMetafactory` bridges).
+- `ClinitProbe` – failing `<clinit>` must yield `ExceptionInInitializerError`
+  once, then `NoClassDefFoundError` (JVMS 5.5).
 
 ## Running
 
@@ -39,67 +43,54 @@ script exits non-zero if any probe fails.
 Prerequisites: a built ISO (`sh build.sh cd-x86-lite`), VirtualBox, and the
 serial-agent skill (`.opencode/skills/jnode-serial/`).
 
-## Observed status (2026-12-19/20, current tree)
+## Observed status (2026-12-22, after probe fixes + clinit erroneous-state fix)
 
-**The probes reproduce VM bugs, they do not currently gate a green build.**
-Latest measured run (fresh boot, current HEAD tree):
+**All probes pass on a fresh boot** (2026-12-22 run, `results/20261222-075941`):
 
 ```
 HandleProbe   PASS
-MetaProbe     FAIL  (first indy link in the boot → clinit NPE, VM survived)
-MetaProbe2    FAIL  (VM wedged inside metafactory — had to power-cycle)
-MetaProbe3    FAIL  (fresh boot after reboot → clinit NPE again)
-IndyProbe2    PASS  (after a failed link earlier in the same boot)
+MetaProbe     PASS
+MetaProbe2    PASS
+MetaProbe3    PASS
+IndyProbe2    PASS
 IndyVoidProbe PASS
 LambdaStress  PASS
+GenericProbe  PASS
+ClinitProbe   PASS
 ```
 
-Pattern that holds every time so far:
+What was fixed to get here:
 
-1. **The first `invokedynamic` link in a fresh VM always throws.**
-   `InnerClassLambdaMetafactory.<clinit>` calls
-   `AccessController.doPrivileged(action, null)`; the native bridge
-   (`NativeAccessController.doPrivileged(action, context)`) dereferences
-   `context.getVmContext()` without a null check. A null-guard removes that
-   specific NPE, but the failed clinit leaves `VmType`'s `INITIALIZING` bit
-   set forever (`VmType.doInitialize` never clears it on the exception path),
-   so subsequent initialization of that class is a no-op and the class is used
-   half-initialized.
-2. **The wedge is timing-dependent.** After the first failed link, one boot
-   hung on the *second* metafactory call (`MetaProbe2`, 0% CPU, serial
-   silent, required poweroff), another boot survived several subsequent links.
-   With the null-guard applied instead, the first link proceeds further and
-   the VM dies with `Real panic: getStackTrace` — the exception walker NPEs
-   inside `VmStackReader.getCompiledCode` while building the trace for the
-   exception thrown out of the lambda path. See also the
-   `Exception in getStackTrace` handler in `VmThread.getStackTrace`
-   (`Unsafe.die("getStackTrace")`).
-3. Because of (1)+(2) the suite is **not** a regression gate yet. It is a
-   characterization harness: it exists to demonstrate these bugs and to verify
-   the fix once landed. Expect a fresh boot to fail the first probe that
-   links a lambda, and expect the suite to leave the VM in an unusable state;
-   the runner reboots the VM between probes when a probe wedges.
+1. **MetaProbe/MetaProbe2 were invalid probes.** They passed
+   `samMethodType=(Object)Object` for an interface declaring `apply(int)int`
+   and called the target through erased `invokeExact(Object[])`. The
+   generated lambda class then only implements `apply(Object)Object`, so
+   interface dispatch hits the abstract stub (`AbstractMethodError`) — the
+   host JVM rejects the same probes with `WrongMethodTypeException`. The
+   probes now pass the correct SAM type and use `invokeWithArguments`.
+2. **Failing `<clinit>` poisoned the class.** `VmType.doInitialize` never
+   cleared `INITIALIZING` (and had no erroneous state), so after a clinit
+   failure later active uses silently proceeded with half-written statics.
+   It now marks the type erroneous (shared and isolated state) and later
+   uses throw `NoClassDefFoundError`, per JVMS 5.5 (`ClinitProbe` covers
+   this: first use `ExceptionInInitializerError`, second `NoClassDefFoundError`).
+3. Earlier blockers, fixed in the salvaged stack-walking work: null-context
+   guard in the `AccessController` native bridge, bounded stack walks, and
+   `VmThread.getStackTrace` no longer dying on walker faults.
 
-4. `java.util.function.Function` and friends do **not** exist in this classlib
-   (JDK 7-era), so the probes use hand-written SAM interfaces. Anything
-   importing `java.util.function` cannot run here.
-5. HandleProbe exercises only the erased `(Object[])Object` calling
-   convention (the only one the trampoline emits for `invokeExact`), which is
-   why it survives while real lambda bootstrapping does not.
-6. The AWT desktop boots and paints on this same tree; the indy failure is
-   independent of it (different subsystems, same VM).
+Remaining known limitations (not covered by these probes):
 
-What *is* believed to work: constant-pool parsing of `CONSTANT_InvokeDynamic`
-/ `BootstrapMethods` (`ClassDecoder`, `VmCP`), the indy trampoline generation
-and linking path (`InvokeDynamicSupport` — bootstrap runs, call sites link),
-the erased `MethodHandle.invokeExact` dispatch, and the LambdaForm
-interpreter. Once the clinit/wedge issue is fixed these probes are expected
-to pass without other changes.
+- L2 still rejects `invokedynamic`; L1a/L1b compile it via trampolines.
+- `Unsafe.defineAnonymousClass` is unsupported; species/lambda classes use
+  `Unsafe.defineClass` instead.
+- Erased `MethodHandle.invokeExact` does not enforce exact type equality
+  (by design on JNode — it behaves like `invoke`).
+
+`java.util.function.*` does not exist in this classlib, so probes use
+hand-written SAM interfaces (including the generic `GenericProbe.Fn<T>`).
 
 When you change the indy implementation: rebuild (`sh build.sh cd-x86-lite`),
-then `tests/indy/run.sh --fresh`. Until the status above says otherwise, a
-green run means "probes happened to pass after a lucky first link", not "the
-feature is correct".
+then `tests/indy/run.sh --fresh`.
 
 ## Files
 

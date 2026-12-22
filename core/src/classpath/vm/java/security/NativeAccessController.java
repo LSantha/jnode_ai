@@ -49,7 +49,8 @@ public class NativeAccessController {
      * @see java.security.AccessController#doPrivileged(PrivilegedAction, AccessControlContext)
      */
     private static <T> T doPrivileged(PrivilegedAction<T> action, AccessControlContext context) {
-        return (T) VmAccessController.doPrivileged(action, (VmAccessControlContext) context.getVmContext());
+        VmAccessControlContext vmc = (context == null) ? null : (VmAccessControlContext) context.getVmContext();
+        return (T) VmAccessController.doPrivileged(action, vmc);
     }
 
     /**
@@ -64,7 +65,8 @@ public class NativeAccessController {
      */
     public static <T> T doPrivileged(PrivilegedExceptionAction<T> action, AccessControlContext context)
         throws PrivilegedActionException {
-        return (T)VmAccessController.doPrivileged(action, (VmAccessControlContext) context.getVmContext());
+        VmAccessControlContext vmc = (context == null) ? null : (VmAccessControlContext) context.getVmContext();
+        return (T)VmAccessController.doPrivileged(action, vmc);
     }
 
     /**
