@@ -39,67 +39,54 @@ script exits non-zero if any probe fails.
 Prerequisites: a built ISO (`sh build.sh cd-x86-lite`), VirtualBox, and the
 serial-agent skill (`.opencode/skills/jnode-serial/`).
 
-## Observed status (2026-12-19/20, current tree)
+## Observed status (2026-12-22, salvaged stack-walking tree)
 
-**The probes reproduce VM bugs, they do not currently gate a green build.**
-Latest measured run (fresh boot, current HEAD tree):
+**The probes characterize a partially working indy implementation; they are
+not yet a green gate.** Latest measured run (fresh boot, salvaged
+stack-walking changes + `NativeAccessController` null guard):
 
 ```
 HandleProbe   PASS
-MetaProbe     FAIL  (first indy link in the boot → clinit NPE, VM survived)
-MetaProbe2    FAIL  (VM wedged inside metafactory — had to power-cycle)
-MetaProbe3    FAIL  (fresh boot after reboot → clinit NPE again)
-IndyProbe2    PASS  (after a failed link earlier in the same boot)
+MetaProbe     FAIL  (AbstractMethodError inside metafactory via erased invokeExact)
+MetaProbe2    FAIL  (AbstractMethodError on lambda apply via erased invokeExact)
+MetaProbe3    PASS  (invokeWithArguments path)
+IndyProbe2    PASS
 IndyVoidProbe PASS
 LambdaStress  PASS
 ```
 
-Pattern that holds every time so far:
+The suite now completes in one boot without wedging or rebooting the VM.
+Remaining failure mode:
 
-1. **The first `invokedynamic` link in a fresh VM always throws.**
-   `InnerClassLambdaMetafactory.<clinit>` calls
-   `AccessController.doPrivileged(action, null)`; the native bridge
-   (`NativeAccessController.doPrivileged(action, context)`) dereferences
-   `context.getVmContext()` without a null check. A null-guard removes that
-   specific NPE, but the failed clinit leaves `VmType`'s `INITIALIZING` bit
-   set forever (`VmType.doInitialize` never clears it on the exception path),
-   so subsequent initialization of that class is a no-op and the class is used
-   half-initialized.
-2. **The wedge is timing-dependent.** After the first failed link, one boot
-   hung on the *second* metafactory call (`MetaProbe2`, 0% CPU, serial
-   silent, required poweroff), another boot survived several subsequent links.
-   With the null-guard applied instead, the first link proceeds further and
-   the VM dies with `Real panic: getStackTrace` — the exception walker NPEs
-   inside `VmStackReader.getCompiledCode` while building the trace for the
-   exception thrown out of the lambda path. See also the
-   `Exception in getStackTrace` handler in `VmThread.getStackTrace`
-   (`Unsafe.die("getStackTrace")`).
-3. Because of (1)+(2) the suite is **not** a regression gate yet. It is a
-   characterization harness: it exists to demonstrate these bugs and to verify
-   the fix once landed. Expect a fresh boot to fail the first probe that
-   links a lambda, and expect the suite to leave the VM in an unusable state;
-   the runner reboots the VM between probes when a probe wedges.
-
-4. `java.util.function.Function` and friends do **not** exist in this classlib
+1. **Erased-`invokeExact` lambda dispatch throws `AbstractMethodError`.**
+   Probes that obtain the metafactory target through the erased
+   `invokeExact(Object[])` form (`MetaProbe`, `MetaProbe2`) fail when the
+   forwarding handle dispatches to an abstract-method stub. The same probes
+   pass through `invokeWithArguments` (`MetaProbe3`), and real `invokedynamic`
+   lambdas (`IndyProbe2`, `IndyVoidProbe`, `LambdaStress`) work end-to-end.
+2. Earlier failure mode (fixed here, kept for history): the first indy link
+   in a VM threw `NullPointerException` from
+   `InnerClassLambdaMetafactory.<clinit>` because the native access-controller
+   bridge dereferenced a null `AccessControlContext`; the poisoned walker
+   could then panic the VM (`Real panic: getStackTrace`) or wedge it. The
+   null guard plus the salvaged stack-walking hardening (bounded walks,
+   `inException` always cleared, empty trace instead of `Unsafe.die`) removed
+   the wedge/panic. Note `VmType.doInitialize` still never clears
+   `INITIALIZING` on the exception path — irrelevant while clinit succeeds,
+   but a latent trap for any future clinit failure.
+3. `java.util.function.Function` and friends do **not** exist in this classlib
    (JDK 7-era), so the probes use hand-written SAM interfaces. Anything
    importing `java.util.function` cannot run here.
-5. HandleProbe exercises only the erased `(Object[])Object` calling
-   convention (the only one the trampoline emits for `invokeExact`), which is
-   why it survives while real lambda bootstrapping does not.
-6. The AWT desktop boots and paints on this same tree; the indy failure is
-   independent of it (different subsystems, same VM).
+4. The AWT desktop boots and paints on this same tree.
 
-What *is* believed to work: constant-pool parsing of `CONSTANT_InvokeDynamic`
-/ `BootstrapMethods` (`ClassDecoder`, `VmCP`), the indy trampoline generation
-and linking path (`InvokeDynamicSupport` — bootstrap runs, call sites link),
-the erased `MethodHandle.invokeExact` dispatch, and the LambdaForm
-interpreter. Once the clinit/wedge issue is fixed these probes are expected
-to pass without other changes.
+What works: constant-pool parsing of `CONSTANT_InvokeDynamic` /
+`BootstrapMethods` (`ClassDecoder`, `VmCP`), indy trampoline generation and
+linkage (`InvokeDynamicSupport`), `LambdaMetafactory` spinning via ASM +
+`Unsafe.defineClass`, the LambdaForm interpreter, and `invokeWithArguments`
+dispatch. Erased `invokeExact` forwarding dispatch is the open bug.
 
 When you change the indy implementation: rebuild (`sh build.sh cd-x86-lite`),
-then `tests/indy/run.sh --fresh`. Until the status above says otherwise, a
-green run means "probes happened to pass after a lucky first link", not "the
-feature is correct".
+then `tests/indy/run.sh --fresh`.
 
 ## Files
 
