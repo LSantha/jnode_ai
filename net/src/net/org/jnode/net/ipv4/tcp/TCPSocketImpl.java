@@ -32,7 +32,10 @@ import java.net.SocketOptions;
 import java.nio.channels.UnresolvedAddressException;
 
 import org.apache.log4j.Logger;
+import org.jnode.net.ethernet.EthernetConstants;
 import org.jnode.net.ipv4.IPv4Address;
+import org.jnode.net.ipv4.IPv4ProtocolAddressInfo;
+import org.jnode.net.ipv4.IPv4Route;
 
 /**
  * @author epr
@@ -178,7 +181,24 @@ public class TCPSocketImpl extends SocketImpl implements TCPConstants {
             throw new UnresolvedAddressException();
         }
         if (controlBlock == null) {
-            bind(InetAddress.getLocalHost(), 0);
+            // Bind to the local address of the route to the destination.
+            // The wildcard is rejected by IPv4ControlBlock.connect, and
+            // InetAddress.getLocalHost() resolves to loopback in this VM,
+            // which never matches the SYN-ACK addressed to a real interface
+            // (see bind()).
+            IPv4Address lAddr = IPv4Address.ANY;
+            try {
+                final IPv4Route route = protocol.getIPv4Service().getRoutingTable()
+                    .search(new IPv4Address(sa.getAddress()));
+                final Object addrInfo =
+                    route.getDeviceAPI().getProtocolAddressInfo(EthernetConstants.ETH_P_IP);
+                if (addrInfo instanceof IPv4ProtocolAddressInfo) {
+                    lAddr = (IPv4Address) ((IPv4ProtocolAddressInfo) addrInfo).getDefaultAddress();
+                }
+            } catch (SocketException ex) {
+                // no route: the connect below reports the failure
+            }
+            controlBlock = protocol.bind(lAddr, 0, reuseAddress);
         }
         controlBlock.appConnect(new IPv4Address(sa.getAddress()), sa.getPort(), timeout);
     }

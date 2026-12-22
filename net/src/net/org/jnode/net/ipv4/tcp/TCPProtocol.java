@@ -118,6 +118,15 @@ public class TCPProtocol implements IPv4Protocol, IPv4Constants, TCPConstants {
     }
 
     /**
+     * Gets the IPv4 service this protocol runs on.
+     *
+     * @return the service
+     */
+    IPv4Service getIPv4Service() {
+        return ipService;
+    }
+
+    /**
      * @see org.jnode.net.TransportLayer#getName()
      */
     public String getName() {
