@@ -51,7 +51,7 @@
       <exclude name="gnu.testlet.org.omg.IOP.**"/>
       <exclude name="gnu.testlet.org.omg.PortableInterceptor.**"/>
       <exclude name="gnu.testlet.org.omg.PortableServer.**"/>
-      <exclude name="gnu.testlet.javax.rmi.**"/>
+      <exclude name="gnu.testlet.javax.rmi.CORBA.**"/>
     </library>
   </runtime>
 
