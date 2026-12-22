@@ -86,25 +86,11 @@ public class RAMFSPlugin extends Plugin {
                 FSDirectory root_dir = fs.getRootEntry().getDirectory();
                 root_dir.addDirectory("home");
                 root_dir.addDirectory("tmp");
-                // adding files to /jnode/lib/ required by thecore classes
+                // adding files to /jnode/lib/ required by the core classes
                 FSDirectory libDir = (FSDirectory) root_dir.addDirectory("lib");
-                InputStream is = RAMFSPlugin.class.getResourceAsStream("flavormap.properties");
-                if (is != null) {
-                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                    byte[] buf = new byte[1024];
-                    int c;
-                    while ((c = is.read(buf)) > -1)
-                        baos.write(buf, 0, c);
-
-                    is.close();
-                    baos.flush();
-                    baos.close();
-
-                    ByteBuffer data = ByteBuffer.wrap(baos.toByteArray());
-                    FSFile fmp = (FSFile) libDir.addFile("flavormap.properties");
-                    fmp.write(0, data);
-                    fmp.flush();
-                }
+                copyResource(libDir, "flavormap.properties");
+                // the mime table read by sun.net.www.MimeTable (fileNameMap)
+                copyResource(libDir, "content-types.properties");
             } catch (DeviceAlreadyRegisteredException ex) {
                 log.error("RAMFS is allready running.");
             } catch (FileSystemException ex) {
@@ -118,6 +104,33 @@ public class RAMFSPlugin extends Plugin {
             log.error("Filsystemservice not found");
         } catch (FileSystemException e) {
             log.error("Filesystemtype not found");
+        }
+    }
+
+    /**
+     * Copies a class resource into the given directory of the ram filesystem.
+     *
+     * @param dir the target directory
+     * @param name the resource name, also used as the file name
+     * @throws IOException on write errors
+     */
+    private static void copyResource(FSDirectory dir, String name) throws IOException {
+        InputStream is = RAMFSPlugin.class.getResourceAsStream(name);
+        if (is != null) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int c;
+            while ((c = is.read(buf)) > -1)
+                baos.write(buf, 0, c);
+
+            is.close();
+            baos.flush();
+            baos.close();
+
+            ByteBuffer data = ByteBuffer.wrap(baos.toByteArray());
+            FSFile f = (FSFile) dir.addFile(name);
+            f.write(0, data);
+            f.flush();
         }
     }
 
