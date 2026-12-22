@@ -1087,6 +1087,47 @@ public abstract class VmType<T> extends VmAnnotatedElement implements
     }
 
     /**
+     * Clear a bit in the isolated state of this type.
+     */
+    @Inline
+    private final void clearIsolatedState(int value) {
+        if (VmMagic.isRunningJNode()) {
+            final Address ptr = VmMagic
+                .getIsolatedStaticFieldAddress(isolatedStaticsIndex);
+            ptr.store(ptr.loadInt() & ~value);
+        } else {
+            final VmIsolatedStatics statics;
+            final int index = isolatedStaticsIndex;
+            statics = loader.getIsolatedStatics();
+            statics.setInt(index, statics.getInt(index) & ~value);
+        }
+    }
+
+    /**
+     * Whether initialization of this type has failed. Once erroneous, every
+     * later active use must fail with NoClassDefFoundError (JVMS 5.5) rather
+     * than observe half-written static fields.
+     */
+    @Inline
+    final boolean isErroneous() {
+        if (isSharedStatics()) {
+            return ((state & VmTypeState.SST_ERRONEOUS) != 0);
+        } else {
+            return ((getIsolatedState() & VmTypeState.IST_ERRONEOUS) != 0);
+        }
+    }
+
+    private void markInitializationFailed(boolean sharedStatics) {
+        if (sharedStatics) {
+            state &= ~VmTypeState.SST_INITIALIZING;
+            state |= VmTypeState.SST_ERRONEOUS;
+        } else {
+            clearIsolatedState(VmTypeState.IST_INITIALIZING);
+            addIsolatedState(VmTypeState.IST_ERRONEOUS);
+        }
+    }
+
+    /**
      * Is this type initializing.
      *
      * @return boolean
@@ -2246,6 +2287,10 @@ public abstract class VmType<T> extends VmAnnotatedElement implements
     @Inline
     public final void initialize() {
         if (!isInitialized()) {
+            if (isErroneous()) {
+                throw new NoClassDefFoundError(
+                    "Could not initialize class " + getName());
+            }
             if (!isInitializing()) {
                 linkAndInitialize();
             } else {
@@ -2292,6 +2337,12 @@ doInitialize is synchronized on this type and holds the
      * Invoke the static initializer of this class.
      */
     private synchronized void doInitialize() {
+        if (isErroneous()) {
+            // Another thread ran <clinit> first and it failed (or this is a
+            // direct call after a failure here): never retry, never proceed.
+            throw new NoClassDefFoundError(
+                "Could not initialize class " + getName());
+        }
         if (!isInitialized()) {
             if (!isInitializing()) {
                 final boolean sharedStatics = isSharedStatics();
@@ -2308,6 +2359,7 @@ doInitialize is synchronized on this type and holds the
                     try {
                         VmReflection.invokeStatic(initMethod);
                     } catch (InvocationTargetException ex) {
+                        markInitializationFailed(sharedStatics);
                         final Throwable targetEx = ex.getTargetException();
                         if (targetEx != null) {
                             ex.getTargetException().printStackTrace();
@@ -2318,11 +2370,16 @@ doInitialize is synchronized on this type and holds the
                             throw new ExceptionInInitializerError(
                                 "targetEx == null");
                         }
+                    } catch (Error e) {
+                        markInitializationFailed(sharedStatics);
+                        throw e;
                     }
                 }
                 if (sharedStatics) {
+                    state &= ~VmTypeState.SST_INITIALIZING;
                     state |= VmTypeState.SST_INITIALIZED;
                 } else {
+                    clearIsolatedState(VmTypeState.IST_INITIALIZING);
                     addIsolatedState(VmTypeState.IST_INITIALIZED);
                 }
             }

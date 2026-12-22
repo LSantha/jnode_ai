@@ -41,6 +41,9 @@ public interface VmTypeState {
     // Isolate specific states
     public static final char IST_INITIALIZED = 0x0100;
     public static final char IST_INITIALIZING = 0x0200;
+    // Initialization failed; JVMS 5.5: later active uses must throw
+    // NoClassDefFoundError instead of proceeding half-initialized.
+    public static final char IST_ERRONEOUS = 0x0400;
 
 
     // Shared specific states
@@ -55,4 +58,5 @@ public interface VmTypeState {
      * inside that window).
      */
     public static final char SST_INITIALIZING = 0x0400;
+    public static final char SST_ERRONEOUS = 0x0800;
 }
