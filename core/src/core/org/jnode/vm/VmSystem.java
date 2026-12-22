@@ -470,16 +470,22 @@ public final class VmSystem {
     protected static VmClassLoader getContextClassLoader() {
         final VmStackReader reader = VmProcessor.current().getArchitecture()
             .getStackReader();
+        final VmThread current = VmThread.currentThread();
+        final VmStackFrameEnumerator sfEnum = new VmStackFrameEnumerator(reader,
+            VmMagic.getCurrentFrame(), null,
+            VmThread.stackLow(current), VmThread.stackHigh(current));
         final VmSystemClassLoader systemLoader = VmSystem.systemLoader;
-        Address f = VmMagic.getCurrentFrame();
-        while (reader.isValid(f)) {
-            final VmMethod method = reader.getMethod(f);
+        int count = 0;
+        while (sfEnum.isValid() && count++ < VmThread.STACKTRACE_LIMIT) {
+            final VmMethod method = sfEnum.getMethod();
+            if (method == null) {
+                break;
+            }
             final VmClassLoader loader = method.getDeclaringClass().getLoader();
             if ((loader != null) && (loader != systemLoader)) {
                 return loader;
-            } else {
-                f = reader.getPrevious(f);
             }
+            sfEnum.next();
         }
         return systemLoader;
     }
@@ -493,16 +499,44 @@ public final class VmSystem {
      *
      * @return Class[]
      */
+    // NOTE: the walk below must stay inlined in this method. JNode's inliner
+    // and sun.reflect's caller-sensitive bridge rely on the exact frame layout
+    // produced by starting the walk at this frame; routing it through a helper
+    // method shifts every frame by one and silently corrupts caller
+    // sensitivity (boot dies with UnsupportedCharsetException: UTF-8).
     public static Class[] getClassContext() {
         final VmStackReader reader = VmProcessor.current().getArchitecture()
             .getStackReader();
-        final VmStackFrame[] stack = reader.getVmStackTrace(VmMagic
-            .getCurrentFrame(), null, VmThread.STACKTRACE_LIMIT);
-        final int count = stack.length;
-        final Class[] result = new Class[count];
+        final VmThread current = VmThread.currentThread();
+        final VmStackFrameEnumerator sfEnum = new VmStackFrameEnumerator(reader,
+            VmMagic.getCurrentFrame(), null,
+            VmThread.stackLow(current), VmThread.stackHigh(current));
+        final VmStackFrame[] stack = new VmStackFrame[VmThread.STACKTRACE_LIMIT];
+        int count = 0;
+        try {
+            while (sfEnum.isValid() && count < stack.length) {
+                stack[count] = new VmStackFrame(sfEnum.getMethod(),
+                    sfEnum.getProgramCounter(), sfEnum.getFramePtr());
+                count++;
+                sfEnum.next();
+            }
+        } catch (Throwable t) {
+            // Keep the frames collected so far (partial context), as the
+            // historical getVmStackTrace-based walk did on truncation.
+        }
 
+        final Class[] result = new Class[count];
+        int real_count = 0;
         for (int i = 0; i < count; i++) {
-            result[i] = stack[i].getMethod().getDeclaringClass().asClass();
+            final VmMethod method = stack[i].getMethod();
+            if (method != null) {
+                result[real_count++] = method.getDeclaringClass().asClass();
+            }
+        }
+        if (real_count != count) {
+            final Class[] compact = new Class[real_count];
+            System.arraycopy(result, 0, compact, 0, real_count);
+            return compact;
         }
 
         return result;
@@ -514,16 +548,35 @@ public final class VmSystem {
      *
      * @return Class[]
      */
+    // NOTE: same inline-walk constraint as getClassContext; see the comment
+    // there. Depth alignment of the returned array is load-bearing.
     public static Class[] getRealClassContext() {
         final VmStackReader reader = VmProcessor.current().getArchitecture()
             .getStackReader();
-        final VmStackFrame[] stack = reader.getVmStackTrace(VmMagic
-            .getCurrentFrame(), null, VmThread.STACKTRACE_LIMIT);
-        final int count = stack.length;
+        final VmThread current = VmThread.currentThread();
+        final VmStackFrameEnumerator sfEnum = new VmStackFrameEnumerator(reader,
+            VmMagic.getCurrentFrame(), null,
+            VmThread.stackLow(current), VmThread.stackHigh(current));
+        final VmStackFrame[] frames = new VmStackFrame[VmThread.STACKTRACE_LIMIT];
+        int count = 0;
+        try {
+            while (sfEnum.isValid() && count < frames.length) {
+                frames[count] = new VmStackFrame(sfEnum.getMethod(),
+                    sfEnum.getProgramCounter(), sfEnum.getFramePtr());
+                count++;
+                sfEnum.next();
+            }
+        } catch (Throwable t) {
+            // Keep the frames collected so far (partial context), as the
+            // historical getVmStackTrace-based walk did on truncation.
+        }
         final Class[] result = new Class[count];
         int real_count = 0;
         for (int i = 0; i < count; i++) {
-            VmMethod method = stack[i].getMethod();
+            VmMethod method = frames[i].getMethod();
+            if (method == null) {
+                continue;
+            }
             VmType<?> clazz = method.getDeclaringClass();
             if ((method.getName().equals("invoke") && (
                 clazz.getName().equals("java.lang.reflect.Method") ||

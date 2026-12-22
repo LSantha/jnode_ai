@@ -65,10 +65,19 @@ public final class VmAccessController {
             // that does not require any memory allocations.
             final VmStackReader reader = VmProcessor.current()
                 .getArchitecture().getStackReader();
-            final VmStackFrameEnumerator sfEnum = new VmStackFrameEnumerator(reader);
+            final VmThread thisThread = VmThread.currentThread();
+            // Bounded walk (same starting frame as the historical unbounded
+            // enumerator): wild or cyclic frame chains stop the walk instead
+            // of dereferencing garbage or looping forever.
+            final VmStackFrameEnumerator sfEnum = new VmStackFrameEnumerator(reader,
+                VmThread.stackLow(thisThread), VmThread.stackHigh(thisThread));
             int recursionCount = 0;
-            while (sfEnum.isValid()) {
+            int walked = 0;
+            while (sfEnum.isValid() && walked++ < VmThread.STACKTRACE_LIMIT) {
                 final VmMethod method = sfEnum.getMethod();
+                if (method == null) {
+                    break;
+                }
                 if (method.hasDoPrivilegedPragma()) {
                     // Stop here with the current thread's stacktrace.
                     break;
@@ -99,7 +108,6 @@ public final class VmAccessController {
                 }
                 sfEnum.next();
             }
-
             final VmThread thread = VmThread.currentThread();
             final VmAccessControlContext inheritedCtx = thread.getContext();
             if (inheritedCtx != null) {
@@ -119,13 +127,27 @@ public final class VmAccessController {
     public static VmAccessControlContext getContext() {
         final VmStackReader reader = VmProcessor.current()
             .getArchitecture().getStackReader();
-        final VmStackFrame[] stack = reader.getVmStackTrace(VmMagic
-            .getCurrentFrame(), null, Integer.MAX_VALUE);
-        final int count = stack.length;
+        final VmThread current = VmThread.currentThread();
+        // Bounded walk starting at this frame (as the historical
+        // getVmStackTrace-based version did).
+        final VmStackFrameEnumerator sfEnum = new VmStackFrameEnumerator(reader,
+            VmThread.stackLow(current), VmThread.stackHigh(current));
+        final int limit = VmThread.STACKTRACE_LIMIT;
+        final VmStackFrame[] frames = new VmStackFrame[limit];
+        int count = 0;
+        while (sfEnum.isValid() && count < limit) {
+            frames[count] = new VmStackFrame(sfEnum.getMethod(), sfEnum.getProgramCounter(),
+                    sfEnum.getFramePtr());
+            count++;
+            sfEnum.next();
+        }
         final ProtectionDomain domains[] = new ProtectionDomain[count];
 
         for (int i = 0; i < count; i++) {
-            final VmMethod method = stack[i].getMethod();
+            final VmMethod method = frames[i].getMethod();
+            if (method == null) {
+                break;
+            }
             if (method.hasDoPrivilegedPragma()) {
                 // Stop here
                 break;
