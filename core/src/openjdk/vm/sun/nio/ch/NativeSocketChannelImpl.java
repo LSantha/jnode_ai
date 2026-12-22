@@ -30,36 +30,26 @@ import java.net.Socket;
  */
 class NativeSocketChannelImpl {
 
-    private static final int SHUT_RD = 0;
-    private static final int SHUT_WR = 1;
-
     private static int checkConnect(FileDescriptor fd, boolean block, boolean ready)
         throws IOException {
-        final NativeNet.SocketState state = NativeNet.getSocket(fd);
-        final Socket socket = (state != null) ? state.getSocket() : null;
+        final int id = FdValues.get(fd);
+        final NativeNet.SocketState state;
+        synchronized (SocketStates.STATES) {
+            state = SocketStates.STATES.get(id);
+        }
+        final Socket socket = (state != null) ? state.socket : null;
         // a blocking java.net connect has already completed
         return ((socket != null) && socket.isConnected()) ? 1 : 0;
     }
 
-    private static void shutdown(FileDescriptor fd, int how) throws IOException {
-        final NativeNet.SocketState state = NativeNet.getSocket(fd);
-        final Socket socket = (state != null) ? state.getSocket() : null;
-        if (socket == null) {
-            throw new IOException("Socket not initialized");
-        }
-        if (how == SHUT_RD) {
-            socket.shutdownInput();
-        } else if (how == SHUT_WR) {
-            socket.shutdownOutput();
-        } else {
-            socket.close();
-        }
-    }
-
     private static int sendOutOfBandData(FileDescriptor fd, byte data)
         throws IOException {
-        final NativeNet.SocketState state = NativeNet.getSocket(fd);
-        final Socket socket = (state != null) ? state.getSocket() : null;
+        final int id = FdValues.get(fd);
+        final NativeNet.SocketState state;
+        synchronized (SocketStates.STATES) {
+            state = SocketStates.STATES.get(id);
+        }
+        final Socket socket = (state != null) ? state.socket : null;
         if (socket == null) {
             throw new IOException("Socket not initialized");
         }

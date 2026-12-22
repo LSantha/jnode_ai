@@ -33,12 +33,49 @@ import org.jnode.java.io.VMFileHandle;
  * {@code IOUtil} are direct buffer memory, so each call copies between that
  * memory and a temporary byte array around the handle operation.
  * <p>
+ * The pipe and socket lookups are delegated to {@link NativeIOUtil} and
+ * {@link NativeNet} instead of reading the descriptor value here: a helper
+ * called from a transplanted native body must itself live in another class.
+ * <p>
  * The vectored variants are not implemented; {@code IOUtil.iovMax()} returns 1
  * in JNode, which makes {@code IOUtil} use the scalar variants only.
  */
 class NativeFileDispatcherImpl {
 
     private static int read0(FileDescriptor fd, long address, int len) throws IOException {
+        // pipe read end (Pipe.open and the selector wakeup pipe)
+        final PipeState.WakeupPipe pipe = PipeState.getReadPipe(fd);
+        if (pipe != null) {
+            if (len == 0) {
+                return 0;
+            }
+            final byte[] data = new byte[len];
+            int n = 0;
+            while (n == 0) {
+                n = pipe.read(data, 0, len);
+                if (n == 0) {
+                    try {
+                        Thread.sleep(10);
+                    } catch (InterruptedException ex) {
+                        throw new java.io.InterruptedIOException();
+                    }
+                }
+            }
+            NativeIO.writeMemory(data, 0, address, n);
+            return n;
+        }
+        final NativeNet.SocketState socketState = NativeNet.getSocket(fd);
+        if ((socketState != null) && (socketState.socket != null)) {
+            if (len == 0) {
+                return 0;
+            }
+            final byte[] data = new byte[len];
+            final int n = socketState.socket.getInputStream().read(data);
+            if (n > 0) {
+                NativeIO.writeMemory(data, 0, address, n);
+            }
+            return n;
+        }
         final VMFileHandle handle = NativeIO.getHandle(fd);
         if (len == 0) {
             return 0;
@@ -53,11 +90,21 @@ class NativeFileDispatcherImpl {
 
     private static int pread0(FileDescriptor fd, long address, int len, long position)
         throws IOException {
+        // Inlined file read: a same-class helper call from a transplanted
+        // native body does not resolve on JNode.
         final VMFileHandle handle = NativeIO.getHandle(fd);
         final long saved = handle.getPosition();
         try {
             handle.setPosition(position);
-            return read0(fd, address, len);
+            if (len == 0) {
+                return 0;
+            }
+            final byte[] data = new byte[len];
+            final int n = handle.read(ByteBuffer.wrap(data));
+            if (n > 0) {
+                NativeIO.writeMemory(data, 0, address, n);
+            }
+            return n;
         } finally {
             handle.setPosition(saved);
         }
@@ -68,6 +115,26 @@ class NativeFileDispatcherImpl {
     }
 
     private static int write0(FileDescriptor fd, long address, int len) throws IOException {
+        // pipe write end (Pipe.open and the selector wakeup pipe)
+        final PipeState.WakeupPipe pipe = PipeState.getWritePipe(fd);
+        if (pipe != null) {
+            if (len == 0) {
+                return 0;
+            }
+            final byte[] data = new byte[len];
+            NativeIO.readMemory(address, data, 0, len);
+            return pipe.write(data, 0, len);
+        }
+        final NativeNet.SocketState socketState = NativeNet.getSocket(fd);
+        if ((socketState != null) && (socketState.socket != null)) {
+            if (len == 0) {
+                return 0;
+            }
+            final byte[] data = new byte[len];
+            NativeIO.readMemory(address, data, 0, len);
+            socketState.socket.getOutputStream().write(data);
+            return len;
+        }
         final VMFileHandle handle = NativeIO.getHandle(fd);
         if (len == 0) {
             return 0;
@@ -80,11 +147,18 @@ class NativeFileDispatcherImpl {
 
     private static int pwrite0(FileDescriptor fd, long address, int len, long position)
         throws IOException {
+        // Inlined file write, see pread0.
         final VMFileHandle handle = NativeIO.getHandle(fd);
         final long saved = handle.getPosition();
         try {
             handle.setPosition(position);
-            return write0(fd, address, len);
+            if (len == 0) {
+                return 0;
+            }
+            final byte[] data = new byte[len];
+            NativeIO.readMemory(address, data, 0, len);
+            handle.write(ByteBuffer.wrap(data));
+            return len;
         } finally {
             handle.setPosition(saved);
         }
@@ -123,6 +197,13 @@ class NativeFileDispatcherImpl {
     }
 
     private static void close0(FileDescriptor fd) throws IOException {
+        if (PipeState.closePipe(fd)) {
+            return;
+        }
+        if (NativeNet.getSocket(fd) != null) {
+            NativeNet.close(fd);
+            return;
+        }
         final VMFileHandle handle = NativeIO.getHandle(fd);
         if (!handle.isClosed()) {
             handle.close();

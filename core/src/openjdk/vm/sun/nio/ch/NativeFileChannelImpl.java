@@ -32,11 +32,9 @@ import org.jnode.java.io.VMFileHandle;
  * Memory mapping is not supported: JNode has no page cache, demand paging or
  * write-back path for shared mappings, so {@code map0} reports a clean
  * IOException instead of violating the contract. {@code transferTo0} is
- * implemented for file to file transfers.
+ * implemented for file to file and file to pipe transfers.
  */
 class NativeFileChannelImpl {
-
-    private static final int UNSUPPORTED = -4;
 
     private static long map0(FileChannelImpl channel, int mode, long position, long size)
         throws IOException {
@@ -47,37 +45,39 @@ class NativeFileChannelImpl {
         return 0;
     }
 
-    private static long transferTo0(FileChannelImpl channel, int srcFd, long position,
-                                    long count, int dstFd) {
+    private static long transferTo0(FileChannelImpl channel, FileDescriptor src,
+                                    long position, long count, FileDescriptor dst)
+        throws IOException {
+        final VMFileHandle source = NativeIO.getHandle(src);
+        final PipeState.WakeupPipe pipe = PipeState.getWritePipe(dst);
+        final VMFileHandle target = (pipe != null) ? null : NativeIO.getHandle(dst);
+        final long saved = source.getPosition();
+        long transferred = 0;
         try {
-            final FileDescriptor src = NativeIOUtil.getDescriptor(srcFd);
-            final FileDescriptor dst = NativeIOUtil.getDescriptor(dstFd);
-            if ((src == null) || (dst == null)) {
-                return UNSUPPORTED;
-            }
-            final VMFileHandle source = NativeIO.getHandle(src);
-            final VMFileHandle target = NativeIO.getHandle(dst);
-            final long saved = source.getPosition();
-            long transferred = 0;
-            try {
-                source.setPosition(position);
-                final byte[] buffer = new byte[8192];
-                while (transferred < count) {
-                    final int max = (int) Math.min(buffer.length, count - transferred);
-                    final int n = source.read(ByteBuffer.wrap(buffer, 0, max));
-                    if (n <= 0) {
-                        break;
-                    }
-                    target.write(ByteBuffer.wrap(buffer, 0, n));
-                    transferred += n;
+            source.setPosition(position);
+            final byte[] buffer = new byte[8192];
+            while (transferred < count) {
+                final int max = (int) Math.min(buffer.length, count - transferred);
+                final int n = source.read(ByteBuffer.wrap(buffer, 0, max));
+                if (n <= 0) {
+                    break;
                 }
-            } finally {
-                source.setPosition(saved);
+                if (pipe != null) {
+                    pipe.write(buffer, 0, n);
+                } else {
+                    target.write(ByteBuffer.wrap(buffer, 0, n));
+                }
+                transferred += n;
             }
-            return transferred;
         } catch (IOException ex) {
-            return UNSUPPORTED;
+            // like the sendfile native: report the bytes already moved
+            if (transferred == 0) {
+                throw ex;
+            }
+        } finally {
+            source.setPosition(saved);
         }
+        return transferred;
     }
 
     private static long position0(FileChannelImpl channel, FileDescriptor fd, long offset)

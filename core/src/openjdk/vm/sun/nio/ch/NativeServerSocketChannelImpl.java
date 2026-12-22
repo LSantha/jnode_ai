@@ -33,26 +33,32 @@ import java.net.Socket;
  */
 class NativeServerSocketChannelImpl {
 
-    private static void listen(FileDescriptor fd, int backlog) throws IOException {
-        NativeNet.bindServer(fd, backlog);
-    }
-
     private static int accept0(ServerSocketChannelImpl channel, FileDescriptor ssfd,
                                FileDescriptor newfd, InetSocketAddress[] isaa)
         throws IOException {
         final NativeNet.SocketState serverState = NativeNet.getSocket(ssfd);
-        if ((serverState == null) || (serverState.getServer() == null)) {
+        if ((serverState == null) || (serverState.server == null)) {
             throw new IOException("Server socket not initialized");
         }
         final Socket accepted;
-        final Socket pending = serverState.getPendingAccept();
+        final Socket pending = serverState.pendingAccept;
         if (pending != null) {
-            serverState.setPendingAccept(null);
+            serverState.pendingAccept = null;
             accepted = pending;
         } else {
-            accepted = serverState.getServer().accept();
+            accepted = serverState.server.accept();
         }
-        NativeNet.state(newfd).setSocket(accepted);
+        // The JNI accept0 writes the new OS descriptor into newfd; JNode has
+        // no raw descriptors, so a fresh synthetic id is assigned there and
+        // the accepted socket registered under it.
+        final int newId;
+        synchronized (SocketStates.STATES) {
+            newId = SocketStates.nextId++;
+            final NativeNet.SocketState newState = new NativeNet.SocketState();
+            newState.socket = accepted;
+            SocketStates.STATES.put(newId, newState);
+        }
+        FdValues.set(newfd, newId);
         isaa[0] = (InetSocketAddress) accepted.getRemoteSocketAddress();
         return 1;
     }
