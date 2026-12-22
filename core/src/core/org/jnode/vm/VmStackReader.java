@@ -29,6 +29,7 @@ import org.jnode.vm.classmgr.VmType;
 import org.jnode.vm.facade.VmUtils;
 import org.jnode.vm.objects.VmSystemObject;
 import org.jnode.vm.scheduler.VmThread;
+import org.jnode.vm.Unsafe;
 import org.vmmagic.unboxed.Address;
 import org.vmmagic.unboxed.Offset;
 
@@ -57,6 +58,17 @@ public abstract class VmStackReader extends VmSystemObject {
     }
 
     /**
+     * Checks whether the given frame pointer is usable. A null or zero
+     * address is never valid; dereferencing it traps.
+     *
+     * @param sf the frame pointer to check
+     * @return true when the frame pointer is non-null and non-zero
+     */
+    private final boolean isUsable(Address sf) {
+        return (sf != null) && !sf.isZero();
+    }
+
+    /**
      * Gets the method of a given stackframe.
      *
      * @param sf Stackframe pointer
@@ -64,6 +76,9 @@ public abstract class VmStackReader extends VmSystemObject {
      */
     @KernelSpace
     final VmMethod getMethod(Address sf) {
+        if (!isUsable(sf)) {
+            return null;
+        }
         final int ccid = sf.loadInt(getMethodIdOffset(sf));
         if (ccid == 0) {
             return null;
@@ -90,6 +105,9 @@ public abstract class VmStackReader extends VmSystemObject {
      * @return The compiled code
      */
     final VmCompiledCode getCompiledCode(Address sf) {
+        if (!isUsable(sf)) {
+            return null;
+        }
         final int ccid = sf.loadInt(getMethodIdOffset(sf));
         if (ccid == 0) {
             return null;
@@ -106,6 +124,9 @@ public abstract class VmStackReader extends VmSystemObject {
      */
     @Internal
     public final Address getReturnAddress(Address sf) {
+        if (!isUsable(sf)) {
+            return null;
+        }
         return sf.loadAddress(getReturnAddressOffset(sf));
     }
 
@@ -117,7 +138,7 @@ public abstract class VmStackReader extends VmSystemObject {
      */
     @KernelSpace
     final boolean isValid(Address sf) {
-        if (sf == null) {
+        if (!isUsable(sf)) {
             return false;
         }
         if (getMethod(sf) == null) {
@@ -133,7 +154,7 @@ public abstract class VmStackReader extends VmSystemObject {
      * @return boolean
      */
     final boolean isStackBottom(Address sf) {
-        if (sf == null) {
+        if (!isUsable(sf)) {
             return true;
         }
         return (getMethod(sf) == null)
@@ -150,28 +171,54 @@ public abstract class VmStackReader extends VmSystemObject {
      */
     @Internal
     public final VmStackFrame[] getVmStackTrace(Address frame, Address ip, int limit) {
+        return getVmStackTrace(frame, ip, limit, null, null);
+    }
 
-        final VmStackFrameEnumerator sfEnum = new VmStackFrameEnumerator(this, frame, ip);
-        int count = 0;
-        while (sfEnum.isValid() && (count < limit)) {
-            count++;
-            sfEnum.next();
+    /**
+     * Gets the stack trace, with optional stack bounds used to reject
+     * implausible frame pointers (fail-closed instead of faulting).
+     *
+     * @param frame
+     * @param ip
+     * @param limit
+     * @param stackLo lower bound (inclusive) of plausible frame addresses, or null
+     * @param stackHi upper bound (exclusive) of plausible frame addresses, or null
+     * @return VmStackFrame[]
+     */
+    @Internal
+    public final VmStackFrame[] getVmStackTrace(Address frame, Address ip, int limit,
+                                                Address stackLo, Address stackHi) {
+        try {
+            final VmStackFrameEnumerator sfEnum = new VmStackFrameEnumerator(this, frame, ip, stackLo, stackHi);
+            int count = 0;
+            while (sfEnum.isValid() && (count < limit)) {
+                count++;
+                sfEnum.next();
+            }
+            if (sfEnum.hitUnreadable()) {
+                Unsafe.debug("getVmStackTrace: stopped at an unreadable stack frame (trace truncated)\n");
+            }
+    //      if ((f != null) && !isStackBottom(f) && (count < limit)) {
+    //          Unsafe.debug("Corrupted stack!, st.length=");
+    //          Unsafe.debug(count);
+    //          Unsafe.debug(" f.magic=");
+    //          //Unsafe.die();
+    //      }
+
+            final VmStackFrame[] stack = new VmStackFrame[count];
+            sfEnum.reset(frame, ip);
+            for (int i = 0; i < count; i++) {
+                stack[i] = new VmStackFrame(sfEnum.getMethod(), sfEnum.getProgramCounter(), sfEnum.getFramePtr());
+                sfEnum.next();
+            }
+
+            return stack;
+        } catch (Throwable t) {
+            // Never let stack-walking kill the VM; a truncated trace is
+            // better than a dead system.
+            Unsafe.debug("getVmStackTrace: exception during stack walk; returning empty trace\n");
+            return new VmStackFrame[0];
         }
-//      if ((f != null) && !isStackBottom(f) && (count < limit)) {
-//          Unsafe.debug("Corrupted stack!, st.length=");
-//          Unsafe.debug(count);
-//          Unsafe.debug(" f.magic=");
-//          //Unsafe.die();
-//      }
-
-        final VmStackFrame[] stack = new VmStackFrame[count];
-        sfEnum.reset(frame, ip);
-        for (int i = 0; i < count; i++) {
-            stack[i] = new VmStackFrame(sfEnum.getMethod(), sfEnum.getProgramCounter(), sfEnum.getFramePtr());
-            sfEnum.next();
-        }
-
-        return stack;
     }
 
     /**

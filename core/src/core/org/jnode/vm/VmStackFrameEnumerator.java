@@ -33,6 +33,17 @@ final class VmStackFrameEnumerator {
      */
     private final VmStackReader reader;
     /**
+     * Stack bounds (optional): frames outside [stackLo, stackHi) are treated as
+     * unreadable instead of dereferenced. May be null (no bounds check).
+     */
+    private final Address stackLo;
+    private final Address stackHi;
+    /**
+     * True when the walk had to stop because a frame pointer pointed outside
+     * the plausible stack region.
+     */
+    private boolean unreadable;
+    /**
      * Address of current stack frame
      */
     private Address framePtr;
@@ -46,14 +57,19 @@ final class VmStackFrameEnumerator {
     private VmCompiledCode cc;
 
     /**
-     * Initialize this instance.
+     * Initialize this instance, with stack bounds for sanity checking.
      *
      * @param reader
      * @param framePtr
      * @param instrPtr
+     * @param stackLo lower bound (inclusive) of plausible frame addresses, or null
+     * @param stackHi upper bound (exclusive) of plausible frame addresses, or null
      */
-    public VmStackFrameEnumerator(VmStackReader reader, Address framePtr, Address instrPtr) {
+    public VmStackFrameEnumerator(VmStackReader reader, Address framePtr, Address instrPtr,
+                                  Address stackLo, Address stackHi) {
         this.reader = reader;
+        this.stackLo = stackLo;
+        this.stackHi = stackHi;
         reset(framePtr, instrPtr);
     }
 
@@ -64,9 +80,50 @@ final class VmStackFrameEnumerator {
      * @param reader
      */
     public VmStackFrameEnumerator(VmStackReader reader) {
+        this(reader, null, null);
+    }
+
+    /**
+     * Initialize this instance, with stack bounds.
+     * Set the enumerator to enumerate the stack of the current thread.
+     *
+     * @param reader
+     * @param stackLo lower bound (inclusive) of plausible frame addresses, or null
+     * @param stackHi upper bound (exclusive) of plausible frame addresses, or null
+     */
+    public VmStackFrameEnumerator(VmStackReader reader, Address stackLo, Address stackHi) {
         this.reader = reader;
+        this.stackLo = stackLo;
+        this.stackHi = stackHi;
         final Address curFrame = VmMagic.getCurrentFrame();
         reset(reader.getPrevious(curFrame), reader.getReturnAddress(curFrame));
+    }
+
+    /**
+     * Whether the walk stopped early because of an unreadable frame pointer.
+     * Distinguishes "ran out of stack" (clean) from "frame pointer garbage".
+     */
+    public final boolean hitUnreadable() {
+        return unreadable;
+    }
+
+    /**
+     * Whether the given frame pointer lies inside the plausible stack
+     * region. With no bounds configured, any non-null, non-zero pointer is
+     * accepted (historical behaviour).
+     */
+    private boolean withinBounds(Address f) {
+        if (stackLo == null || stackHi == null) {
+            return true;
+        }
+        return !f.LT(stackLo) && f.LT(stackHi);
+    }
+
+    /**
+     * Whether the given frame pointer may safely be dereferenced.
+     */
+    private boolean canDeref(Address f) {
+        return (f != null) && !f.isZero() && withinBounds(f);
     }
 
     /**
@@ -77,6 +134,7 @@ final class VmStackFrameEnumerator {
      */
     public final void reset(Address framePtr, Address instrPtr) {
         this.framePtr = framePtr;
+        this.unreadable = false;
         initializeCodeIndex(instrPtr);
     }
 
@@ -86,7 +144,17 @@ final class VmStackFrameEnumerator {
      * @return
      */
     public final boolean isValid() {
-        return reader.isValid(framePtr);
+        final Address f = framePtr;
+        if (f == null || f.isZero()) {
+            // End of the stack (or never set)
+            return false;
+        }
+        if (!withinBounds(f)) {
+            // Non-zero pointer outside the stack: treat as unreadable
+            unreadable = true;
+            return false;
+        }
+        return reader.isValid(f);
     }
 
     /**
@@ -102,15 +170,27 @@ final class VmStackFrameEnumerator {
      * Move to the next stack position.
      */
     public final void next() {
-        if (reader.isValid(framePtr)) {
+        if (isValid()) {
             if (cc != null) {
-                final int newIndex = cc.getAddressMap().getCallSiteIndex(codeIndex);
-                if (newIndex >= 0) {
-                    codeIndex = newIndex;
-                    return;
+                try {
+                    final int newIndex = cc.getAddressMap().getCallSiteIndex(codeIndex);
+                    if (newIndex >= 0) {
+                        codeIndex = newIndex;
+                        return;
+                    }
+                } catch (Throwable t) {
+                    cc = null;
+                    codeIndex = -1;
                 }
             }
-            final Address nextIP = reader.getReturnAddress(framePtr).add(-1);
+            final Address retAddr = reader.getReturnAddress(framePtr);
+            if (retAddr == null) {
+                this.framePtr = null;
+                this.cc = null;
+                this.codeIndex = -1;
+                return;
+            }
+            final Address nextIP = retAddr.add(-1);
             this.framePtr = reader.getPrevious(framePtr);
             initializeCodeIndex(nextIP);
         }
@@ -124,12 +204,16 @@ final class VmStackFrameEnumerator {
     public final VmMethod getMethod() {
         VmMethod m = null;
         if (cc != null) {
-            m = cc.getAddressMap().getMethodAtIndex(codeIndex);
+            try {
+                m = cc.getAddressMap().getMethodAtIndex(codeIndex);
+                if (m == null) {
+                    m = cc.getMethod();
+                }
+            } catch (Throwable t) {
+                m = null;
+            }
         }
-        if (m == null) {
-            m = cc.getMethod();
-        }
-        if (m == null) {
+        if (m == null && canDeref(framePtr)) {
             m = reader.getMethod(framePtr);
         }
         return m;
@@ -141,8 +225,12 @@ final class VmStackFrameEnumerator {
      * @return
      */
     public final int getProgramCounter() {
-        if (cc != null) {
-            return cc.getAddressMap().getProgramCounterAtIndex(codeIndex);
+        if (cc != null && codeIndex >= 0) {
+            try {
+                return cc.getAddressMap().getProgramCounterAtIndex(codeIndex);
+            } catch (Throwable t) {
+                return -1;
+            }
         } else {
             return -1;
         }
@@ -154,13 +242,41 @@ final class VmStackFrameEnumerator {
      * @return
      */
     public final int getLineNumber() {
-        return getMethod().getBytecode().getLineNr(getProgramCounter());
+        final VmMethod m = getMethod();
+        if (m == null) {
+            return -1;
+        }
+        return m.getBytecode().getLineNr(getProgramCounter());
     }
 
     private void initializeCodeIndex(Address instrPtr) {
-        cc = reader.getCompiledCode(framePtr);
+        if (framePtr == null || framePtr.isZero()) {
+            cc = null;
+            codeIndex = -1;
+            return;
+        }
+        if (!withinBounds(framePtr)) {
+            // Never dereference a frame pointer outside the stack region:
+            // reading the code id there could trap in the kernel.
+            unreadable = true;
+            cc = null;
+            codeIndex = -1;
+            return;
+        }
+        try {
+            cc = reader.getCompiledCode(framePtr);
+        } catch (Throwable t) {
+            cc = null;
+            codeIndex = -1;
+            return;
+        }
         if (cc != null) {
-            codeIndex = cc.getAddressMapIndex(instrPtr);
+            try {
+                codeIndex = cc.getAddressMapIndex(instrPtr);
+            } catch (Throwable t) {
+                cc = null;
+                codeIndex = -1;
+            }
         } else {
             codeIndex = -1;
         }

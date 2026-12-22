@@ -36,6 +36,7 @@ import org.jnode.vm.VmExit;
 import org.jnode.vm.VmIOContext;
 import org.jnode.vm.VmImpl;
 import org.jnode.vm.VmMagic;
+import org.vmmagic.unboxed.ObjectReference;
 import org.jnode.vm.VmStackFrame;
 import org.jnode.vm.VmStackReader;
 import org.jnode.vm.VmSystem;
@@ -1405,97 +1406,143 @@ public abstract class VmThread extends VmSystemObject implements org.jnode.vm.fa
         return getStackTrace(current, false);
     }
 
+    /**
+     * Low end (inclusive) of the given thread's stack data area, or
+     * {@code null} when the thread has no stack object (e.g. never started).
+     * The walker uses the range to reject wild frame pointers instead of
+     * dereferencing them. Processor boot threads keep their stack in a
+     * {@code byte[]}, whose data area starts after the array header;
+     * regular threads use a raw stack object whose reference already points
+     * at the first stack slot.
+     */
+    public static Address stackLow(VmThread t) {
+        final Object stack = t.getStack();
+        if (stack == null) {
+            return null;
+        }
+        if (stack instanceof byte[]) {
+            return VmMagic.getArrayData(stack);
+        }
+        return ObjectReference.fromObject(stack).toAddress();
+    }
+
+    /**
+     * High end (exclusive) of the given thread's stack data area, or
+     * {@code null} when the thread has no stack object.
+     */
+    public static Address stackHigh(VmThread t) {
+        final Address lo = stackLow(t);
+        return (lo == null) ? null : lo.add(t.getStackSize());
+    }
+
+    /**
+     * Compute the plausible frame address range for the given thread, or
+     * {@code null} when the thread has no stack object (e.g. never started).
+     *
+     * @param t the thread whose stack is being walked
+     * @return {stackLo (inclusive), stackHi (exclusive)} or null
+     */
+    public static Address[] stackBounds(VmThread t) {
+        final Address lo = stackLow(t);
+        return (lo == null) ? null : new Address[] { lo, lo.add(t.getStackSize()) };
+    }
+
     private static Object[] getStackTrace(VmThread current, boolean forThrowable) {
         if (current.inException) {
-            Unsafe.debug("Exception in getStackTrace");
-            VmProcessor.current().getArchitecture().getStackReader()
-                .debugStackTrace();
-            Unsafe.die("getStackTrace");
-            return null;
-        } else {
-            current.inException = true;
+            // We are already handling an exception when asked for a stack
+            // trace (e.g. the walk itself provoked another exception). Do
+            // not re-enter the walker and never kill the VM for this: hand
+            // back an empty trace so exception construction can finish.
+            return new VmStackFrame[0];
         }
-
-        if (VmUtils.getVm().getHeapManager().isLowOnMemory()) {
-            return null;
-        }
-
-        final VmProcessor proc = VmProcessor.current();
-        final VmStackReader reader = proc.getArchitecture().getStackReader();
-        final VmStackFrame[] mt;
-        boolean inSystemException = false;
-        // Address lastIP = null;
-        if (current.isInSystemException()) {
-            proc.disableReschedule(false);
-            try {
-                mt = reader.getVmStackTrace(current.getExceptionStackFrame(),
-                    current.getExceptionInstructionPointer(),
-                    STACKTRACE_LIMIT);
-            } finally {
-                proc.enableReschedule(false);
+        current.inException = true;
+        try {
+            if (VmUtils.getVm().getHeapManager().isLowOnMemory()) {
+                // Not an empty stack trace by choice, but the only safe answer
+                // when we cannot allocate: callers must tolerate an empty array.
+                return new VmStackFrame[0];
             }
-            inSystemException = true;
-        } else if (current == proc.getCurrentThread()) {
-            final Address curFrame = VmMagic.getCurrentFrame();
-            mt = reader.getVmStackTrace(reader.getPrevious(curFrame), reader
-                .getReturnAddress(curFrame), STACKTRACE_LIMIT);
-        } else {
-            proc.disableReschedule(false);
-            try {
-                mt = reader.getVmStackTrace(current.getStackFrame(), current
-                    .getInstructionPointer(), STACKTRACE_LIMIT);
-                // lastIP = current.getInstructionPointer();
-            } finally {
-                proc.enableReschedule(false);
+
+            final VmProcessor proc = VmProcessor.current();
+            final VmStackReader reader = proc.getArchitecture().getStackReader();
+            final Address stackLo = stackLow(current);
+            final Address stackHi = stackHigh(current);
+            final VmStackFrame[] mt;
+            boolean inSystemException = false;
+            // Address lastIP = null;
+            if (current.isInSystemException()) {
+                proc.disableReschedule(false);
+                try {
+                    mt = reader.getVmStackTrace(current.getExceptionStackFrame(),
+                        current.getExceptionInstructionPointer(),
+                        STACKTRACE_LIMIT, stackLo, stackHi);
+                } finally {
+                    proc.enableReschedule(false);
+                }
+                inSystemException = true;
+            } else if (current == proc.getCurrentThread()) {
+                final Address curFrame = VmMagic.getCurrentFrame();
+                mt = reader.getVmStackTrace(reader.getPrevious(curFrame), reader
+                    .getReturnAddress(curFrame), STACKTRACE_LIMIT, stackLo, stackHi);
+            } else {
+                proc.disableReschedule(false);
+                try {
+                    mt = reader.getVmStackTrace(current.getStackFrame(), current
+                        .getInstructionPointer(), STACKTRACE_LIMIT, stackLo, stackHi);
+                    // lastIP = current.getInstructionPointer();
+                } finally {
+                    proc.enableReschedule(false);
+                }
             }
-        }
-        final int cnt = (mt == null) ? 0 : mt.length;
+            final int cnt = (mt == null) ? 0 : mt.length;
 
-        VmType<?> lastClass = null;
+            VmType<?> lastClass = null;
 
-        // skip the first element which is VMThrowable.fillInStackTrace() ...
-        // unless this is a system exception
-        int i = 0;
-        if (forThrowable) {
-            i = inSystemException ? 0 : 1;
-            while (i < cnt) {
-                final VmStackFrame f = mt[i];
-                if (f == null) {
-                    break;
+            // skip the first element which is VMThrowable.fillInStackTrace() ...
+            // unless this is a system exception
+            int i = 0;
+            if (forThrowable) {
+                i = inSystemException ? 0 : 1;
+                while (i < cnt) {
+                    final VmStackFrame f = mt[i];
+                    if (f == null) {
+                        break;
+                    }
+                    final VmMethod method = f.getMethod();
+                    if (method == null) {
+                        break;
+                    }
+                    final VmType<?> vmClass = method.getDeclaringClass();
+                    if (vmClass == null) {
+                        break;
+                    }
+                    final VmType<?> sClass = vmClass.getSuperClass();
+                    if (lastClass != null && sClass != lastClass && vmClass != lastClass) {
+                        break;
+                    }
+                    final String mname = method.getName();
+                    if (mname == null) {
+                        break;
+                    }
+                    if (!("<init>".equals(mname) || "fillInStackTrace".equals(mname) || "getStackTrace"
+                        .equals(mname))) {
+                        break;
+                    }
+                    lastClass = vmClass;
+                    i++;
                 }
-                final VmMethod method = f.getMethod();
-                if (method == null) {
-                    break;
-                }
-                final VmType<?> vmClass = method.getDeclaringClass();
-                if (vmClass == null) {
-                    break;
-                }
-                final VmType<?> sClass = vmClass.getSuperClass();
-                if (lastClass != null && sClass != lastClass && vmClass != lastClass) {
-                    break;
-                }
-                final String mname = method.getName();
-                if (mname == null) {
-                    break;
-                }
-                if (!("<init>".equals(mname) || "fillInStackTrace".equals(mname) || "getStackTrace"
-                    .equals(mname))) {
-                    break;
-                }
-                lastClass = vmClass;
-                i++;
             }
-        }
 
-        final VmStackFrame[] st = new VmStackFrame[cnt - i];
-        int j = 0;
-        for (; i < cnt; i++) {
-            st[j++] = mt[i];
-        }
+            final VmStackFrame[] st = new VmStackFrame[cnt - i];
+            int j = 0;
+            for (; i < cnt; i++) {
+                st[j++] = mt[i];
+            }
 
-        current.inException = false;
-        return st;
+            return st;
+        } finally {
+            current.inException = false;
+        }
     }
 
     /**
