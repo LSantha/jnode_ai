@@ -30,7 +30,7 @@ class NativeNetworkInterface {
     /**
      * @see java.net.NetworkInterface#getByIndex(int)
      */
-    private static NetworkInterface getByIndex(int arg1) {
+    private static NetworkInterface getByIndex0(int arg1) {
         //todo implement it
         //return null;
         throw new UnsupportedOperationException();
@@ -79,24 +79,6 @@ class NativeNetworkInterface {
         } else {
             throw new SocketException("No network interface found for InetAddress: " + inetAddress);
         }
-    }
-
-    /**
-     * @see java.net.NetworkInterface#getSubnet0(java.lang.String, int)
-     */
-    private static long getSubnet0(String arg1, int arg2) {
-        //todo implement it
-        //return 0;
-        throw new UnsupportedOperationException();
-    }
-
-    /**
-     * @see java.net.NetworkInterface#getBroadcast0(java.lang.String, int)
-     */
-    private static Inet4Address getBroadcast0(String arg1, int arg2) {
-        //todo implement it
-        //return null;
-        throw new UnsupportedOperationException();
     }
 
     /**
