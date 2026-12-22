@@ -14,6 +14,10 @@ run on a live JNode VM (not mocked, not the host JVM). They exercise:
 - `IndyVoidProbe` – void-returning SAM through the indy trampoline.
 - `LambdaStress` – lambdas in a hot loop + an exception thrown through the
   lambda call path.
+- `GenericProbe` – generic/erased SAM through a real javac indy site
+  (`altMetafactory` bridges).
+- `ClinitProbe` – failing `<clinit>` must yield `ExceptionInInitializerError`
+  once, then `NoClassDefFoundError` (JVMS 5.5).
 
 ## Running
 
@@ -39,51 +43,51 @@ script exits non-zero if any probe fails.
 Prerequisites: a built ISO (`sh build.sh cd-x86-lite`), VirtualBox, and the
 serial-agent skill (`.opencode/skills/jnode-serial/`).
 
-## Observed status (2026-12-22, salvaged stack-walking tree)
+## Observed status (2026-12-22, after probe fixes + clinit erroneous-state fix)
 
-**The probes characterize a partially working indy implementation; they are
-not yet a green gate.** Latest measured run (fresh boot, salvaged
-stack-walking changes + `NativeAccessController` null guard):
+**All probes pass on a fresh boot** (2026-12-22 run, `results/20261222-075941`):
 
 ```
 HandleProbe   PASS
-MetaProbe     FAIL  (AbstractMethodError inside metafactory via erased invokeExact)
-MetaProbe2    FAIL  (AbstractMethodError on lambda apply via erased invokeExact)
-MetaProbe3    PASS  (invokeWithArguments path)
+MetaProbe     PASS
+MetaProbe2    PASS
+MetaProbe3    PASS
 IndyProbe2    PASS
 IndyVoidProbe PASS
 LambdaStress  PASS
+GenericProbe  PASS
+ClinitProbe   PASS
 ```
 
-The suite now completes in one boot without wedging or rebooting the VM.
-Remaining failure mode:
+What was fixed to get here:
 
-1. **Erased-`invokeExact` lambda dispatch throws `AbstractMethodError`.**
-   Probes that obtain the metafactory target through the erased
-   `invokeExact(Object[])` form (`MetaProbe`, `MetaProbe2`) fail when the
-   forwarding handle dispatches to an abstract-method stub. The same probes
-   pass through `invokeWithArguments` (`MetaProbe3`), and real `invokedynamic`
-   lambdas (`IndyProbe2`, `IndyVoidProbe`, `LambdaStress`) work end-to-end.
-2. Earlier failure mode (fixed here, kept for history): the first indy link
-   in a VM threw `NullPointerException` from
-   `InnerClassLambdaMetafactory.<clinit>` because the native access-controller
-   bridge dereferenced a null `AccessControlContext`; the poisoned walker
-   could then panic the VM (`Real panic: getStackTrace`) or wedge it. The
-   null guard plus the salvaged stack-walking hardening (bounded walks,
-   `inException` always cleared, empty trace instead of `Unsafe.die`) removed
-   the wedge/panic. Note `VmType.doInitialize` still never clears
-   `INITIALIZING` on the exception path — irrelevant while clinit succeeds,
-   but a latent trap for any future clinit failure.
-3. `java.util.function.Function` and friends do **not** exist in this classlib
-   (JDK 7-era), so the probes use hand-written SAM interfaces. Anything
-   importing `java.util.function` cannot run here.
-4. The AWT desktop boots and paints on this same tree.
+1. **MetaProbe/MetaProbe2 were invalid probes.** They passed
+   `samMethodType=(Object)Object` for an interface declaring `apply(int)int`
+   and called the target through erased `invokeExact(Object[])`. The
+   generated lambda class then only implements `apply(Object)Object`, so
+   interface dispatch hits the abstract stub (`AbstractMethodError`) — the
+   host JVM rejects the same probes with `WrongMethodTypeException`. The
+   probes now pass the correct SAM type and use `invokeWithArguments`.
+2. **Failing `<clinit>` poisoned the class.** `VmType.doInitialize` never
+   cleared `INITIALIZING` (and had no erroneous state), so after a clinit
+   failure later active uses silently proceeded with half-written statics.
+   It now marks the type erroneous (shared and isolated state) and later
+   uses throw `NoClassDefFoundError`, per JVMS 5.5 (`ClinitProbe` covers
+   this: first use `ExceptionInInitializerError`, second `NoClassDefFoundError`).
+3. Earlier blockers, fixed in the salvaged stack-walking work: null-context
+   guard in the `AccessController` native bridge, bounded stack walks, and
+   `VmThread.getStackTrace` no longer dying on walker faults.
 
-What works: constant-pool parsing of `CONSTANT_InvokeDynamic` /
-`BootstrapMethods` (`ClassDecoder`, `VmCP`), indy trampoline generation and
-linkage (`InvokeDynamicSupport`), `LambdaMetafactory` spinning via ASM +
-`Unsafe.defineClass`, the LambdaForm interpreter, and `invokeWithArguments`
-dispatch. Erased `invokeExact` forwarding dispatch is the open bug.
+Remaining known limitations (not covered by these probes):
+
+- L2 still rejects `invokedynamic`; L1a/L1b compile it via trampolines.
+- `Unsafe.defineAnonymousClass` is unsupported; species/lambda classes use
+  `Unsafe.defineClass` instead.
+- Erased `MethodHandle.invokeExact` does not enforce exact type equality
+  (by design on JNode — it behaves like `invoke`).
+
+`java.util.function.*` does not exist in this classlib, so probes use
+hand-written SAM interfaces (including the generic `GenericProbe.Fn<T>`).
 
 When you change the indy implementation: rebuild (`sh build.sh cd-x86-lite`),
 then `tests/indy/run.sh --fresh`.
