@@ -26,6 +26,7 @@ import java.io.RandomAccessFile;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.channels.Pipe;
 import java.nio.charset.Charset;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -147,6 +148,34 @@ public final class JNodeNioSelfTest {
                 check("channel read", n == data.length);
                 channel.truncate(3);
                 check("channel truncate", channel.size() == 3);
+
+                // transferTo goes through the transferTo0 native replacement
+                final Path copy = root.resolve("channel-copy.txt");
+                final RandomAccessFile rafCopy = new RandomAccessFile(copy.toFile(), "rw");
+                try {
+                    final long transferred = channel.transferTo(0, 3, rafCopy.getChannel());
+                    check("channel transferTo file", transferred == 3);
+                    rafCopy.seek(0);
+                    final byte[] copied = new byte[3];
+                    rafCopy.readFully(copied);
+                    check("channel transferTo content", "cha".equals(new String(copied, UTF8)));
+                } finally {
+                    rafCopy.close();
+                }
+
+                final Pipe pipe = Pipe.open();
+                try {
+                    final long piped = channel.transferTo(0, 3, pipe.sink());
+                    check("channel transferTo pipe", piped == 3);
+                    final ByteBuffer pipedData = ByteBuffer.allocate(3);
+                    pipe.source().read(pipedData);
+                    pipedData.flip();
+                    check("channel transferTo pipe content",
+                        "cha".equals(new String(pipedData.array(), 0, pipedData.limit(), UTF8)));
+                } finally {
+                    pipe.source().close();
+                    pipe.sink().close();
+                }
                 channel.close();
             } finally {
                 raf.close();
