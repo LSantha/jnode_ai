@@ -25,7 +25,6 @@ import java.io.Serializable;
 import java.io.Writer;
 import java.lang.reflect.InvocationTargetException;
 import java.security.ProtectionDomain;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import org.jnode.annotation.Inline;
@@ -2210,10 +2209,35 @@ public abstract class VmType<T> extends VmAnnotatedElement implements
      */
     protected final void setMethodTable(VmMethod[] methodTable) {
         if (this.methodTable == null) {
+            // Never java.util.Arrays.sort here: this runs inside the class
+            // loader (ClassDecoder -> readMethods -> setMethodTable), and
+            // first touching java.util.Arrays at that point runs its
+            // <clinit> in the middle of class definition. Since JDK 8 that
+            // includes Arrays$LegacyMergeSort's <clinit>, which reads a
+            // system property; the read then becomes the FIRST property
+            // access and nests inside gnu.classpath.SystemProperties.<clinit>
+            // (preInit -> Class.forName -> defineClass -> setMethodTable ->
+            // Arrays clinit -> Boolean.getBoolean -> getProperty), faulting
+            // on the not yet assigned properties table. A VM-internal
+            // insertion sort keeps user classes out of the class-loading
+            // path. Method tables are small, so O(n^2) is fine.
+            sortMethodTable(methodTable);
             this.methodTable = methodTable;
-            Arrays.sort(methodTable, new MethodComparator());
         } else {
             throw new IllegalArgumentException("Cannot overwrite method table");
+        }
+    }
+
+    private static void sortMethodTable(VmMethod[] methods) {
+        final MethodComparator cmp = new MethodComparator();
+        for (int i = 1; i < methods.length; i++) {
+            final VmMethod method = methods[i];
+            int j = i - 1;
+            while (j >= 0 && cmp.compare(methods[j], method) > 0) {
+                methods[j + 1] = methods[j];
+                j--;
+            }
+            methods[j + 1] = method;
         }
     }
 
