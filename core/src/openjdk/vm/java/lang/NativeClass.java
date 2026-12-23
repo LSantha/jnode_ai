@@ -105,6 +105,15 @@ class NativeClass {
      */
     private static ClassLoader getClassLoader0(Class<?> instance) {
         VmClassLoader loader = VmType.fromClass(instance).getLoader();
+        // Bootstrap/image classes have no VmClassLoader at all; their
+        // Class.getClassLoader() must return null, exactly like the boot
+        // class loader in a stock JVM. Dereferencing the null loader here
+        // broke every runtime <clinit> that reads its own class loader
+        // (e.g. sun.misc.Unsafe.getUnsafe -> Reflection.getCallerClass ->
+        // caller.getClassLoader) for classes baked into the boot image.
+        if (loader == null) {
+            return null;
+        }
         return loader.isSystemClassLoader() ? null : loader.asClassLoader();
     }
     
