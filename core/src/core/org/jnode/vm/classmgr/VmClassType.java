@@ -170,7 +170,12 @@ public abstract class VmClassType<T> extends VmType<T> {
                 final int cnt = icls.getNoDeclaredMethods();
                 for (int j = 0; j < cnt; j++) {
                     final VmMethod mts = icls.getDeclaredMethod(j);
-                    if (!mts.isStatic()) {
+                    // Java 8 default methods are non-abstract with code: they
+                    // have no VMT slot of their own and are dispatched through
+                    // the IMT (prepareIMT adds the implementation for every
+                    // interface method). Cloning them here is impossible (the
+                    // clone ctor requires an abstract source) and pointless.
+                    if (!mts.isStatic() && mts.isAbstract()) {
                         final VmInstanceMethod method = (VmInstanceMethod) mts;
                         final String name = method.getName();
                         final String signature = method.getSignature();
@@ -214,22 +219,52 @@ public abstract class VmClassType<T> extends VmType<T> {
      * @return The builder
      */
     protected IMTBuilder prepareIMT(HashSet<VmInterfaceClass<?>> allInterfaces) {
-        final IMTBuilder imtBuilder = new IMTBuilder();
+        /*
+         * The interface closure is a HashSet, so its iteration order differs
+         * from run to run. A method can be declared by several interfaces in
+         * the closure, e.g. Spliterator.forEachRemaining(Consumer) (abstract)
+         * and Spliterator.OfInt.forEachRemaining(Consumer) (default). Adding
+         * whichever comes first made the IMT nondeterministic: when the
+         * abstract declaration won, the first call on the receiver hit the
+         * abstract-method stub and surfaced as a flaky AbstractMethodError
+         * (seen with stream spliterators on cold boots). Resolve every
+         * name+signature once, always preferring a non-abstract method, and
+         * only then build the table.
+         */
+        final java.util.HashMap<String, VmInstanceMethod> selected =
+            new java.util.HashMap<String, VmInstanceMethod>();
         for (VmType<?> intf : allInterfaces) {
             final int max = intf.getNoDeclaredMethods();
-            // Add all method of the current interface
             for (int m = 0; m < max; m++) {
                 final VmMethod intfMethod = intf.getDeclaredMethod(m);
-                if (!intfMethod.isStatic()) {
-                    final VmMethod clsMethod = getMethod(intfMethod.getName(), intfMethod.getSignature());
-                    if (clsMethod instanceof VmInstanceMethod) {
-                        imtBuilder.add((VmInstanceMethod) clsMethod);
-                    } else {
-                        throw new ClassFormatError(
-                            "Interface method " + intfMethod.getName() + " in class " + getName() + " is static");
-                    }
+                if (intfMethod.isStatic()) {
+                    continue;
+                }
+                VmMethod clsMethod = getMethod(intfMethod.getName(), intfMethod.getSignature());
+                if ((clsMethod == null || clsMethod.isAbstract())
+                    && !intfMethod.isAbstract()
+                    && (intfMethod instanceof VmInstanceMethod)) {
+                    // The class hierarchy has no implementation (or only a
+                    // synthetic abstract stub), while the interface method
+                    // carries a default body: dispatch to the default.
+                    clsMethod = intfMethod;
+                }
+                if (!(clsMethod instanceof VmInstanceMethod)) {
+                    throw new ClassFormatError(
+                        "Interface method " + intfMethod.getName() + " in class " + getName() + " is static");
+                }
+                final VmInstanceMethod candidate = (VmInstanceMethod) clsMethod;
+                final String key = intfMethod.getName() + intfMethod.getSignature();
+                final VmInstanceMethod existing = selected.get(key);
+                if ((existing == null)
+                    || (existing.isAbstract() && !candidate.isAbstract())) {
+                    selected.put(key, candidate);
                 }
             }
+        }
+        final IMTBuilder imtBuilder = new IMTBuilder();
+        for (VmInstanceMethod method : selected.values()) {
+            imtBuilder.add(method);
         }
         return imtBuilder;
     }

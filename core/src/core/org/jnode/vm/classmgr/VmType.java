@@ -1760,6 +1760,19 @@ public abstract class VmType<T> extends VmAnnotatedElement implements
         /* Build the allInterfaceTable */
         final HashSet<VmInterfaceClass<?>> all = new HashSet<VmInterfaceClass<?>>();
         getAllInterfaces(all, this);
+        // Every interface in the closure must be prepared so that its method
+        // table is complete before prepareTIB/prepareIMT read it. The
+        // resolution above links the directly declared interfaces, but a
+        // concurrently prepared or lazily linked super-interface could still
+        // expose an empty table here; the IMT would then be missing entries
+        // and dispatch would fall through to the abstract-method stub
+        // (flaky AbstractMethodError, e.g. stream spliterators on a cold
+        // boot).
+        for (VmInterfaceClass<?> ic : all) {
+            if ((ic != null) && !ic.isPrepared()) {
+                ic.prepare();
+            }
+        }
         this.allInterfaceTable = new VmInterfaceClass[all.size()];
         all.toArray(allInterfaceTable);
 
