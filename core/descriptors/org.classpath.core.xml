@@ -163,6 +163,7 @@
       <export name="java.util.prefs.*"/>
       <export name="java.util.regex.*"/>
       <export name="java.util.spi.*"/>
+      <export name="java.util.stream.*"/>
       <export name="java.util.zip.*"/>
 
       <export name="java.util.concurrent.*"/>
