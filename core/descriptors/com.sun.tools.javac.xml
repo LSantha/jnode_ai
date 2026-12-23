@@ -40,15 +40,6 @@
       <export name="com.sun.source.tree.*"/>
       <export name="com.sun.source.util.*"/>
       <export name="com.sun.tools.apt.*"/>
-      <export name="com.sun.tools.apt.comp.*"/>
-      <export name="com.sun.tools.apt.main.*"/>
-      <export name="com.sun.tools.apt.mirror.*"/>
-      <export name="com.sun.tools.apt.mirror.apt.*"/>
-      <export name="com.sun.tools.apt.mirror.declaration.*"/>
-      <export name="com.sun.tools.apt.mirror.type.*"/>
-      <export name="com.sun.tools.apt.mirror.util.*"/>
-      <export name="com.sun.tools.apt.resources.*"/>
-      <export name="com.sun.tools.apt.util.*"/>
       <export name="com.sun.tools.javac.*"/>
       <export name="com.sun.tools.javac.api.*"/>
       <export name="com.sun.tools.javac.code.*"/>
@@ -78,6 +69,12 @@
       <export name="com.sun.tools.doclets.internal.toolkit.util.links.*"/>
       <export name="com.sun.tools.doclets.standard.*"/>
       <export name="com.sun.tools.javadoc.*"/>
+      <export name="com.sun.tools.classfile.*"/>
+      <export name="com.sun.tools.doclint.*"/>
+      <export name="com.sun.tools.javah.*"/>
+      <export name="com.sun.tools.javap.*"/>
+      <export name="com.sun.tools.jdeps.*"/>
+      <export name="com.sun.tools.sjavac.*"/>
       <export name="com.sun.tools.javadoc.resources.*"/>
     </library>
   </runtime>
