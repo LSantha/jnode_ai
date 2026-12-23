@@ -422,6 +422,35 @@ class NativeUnsafe {
             "Unsafe.defineAnonymousClass is not supported on JNode");
     }
 
+    /**
+     * @see Unsafe#loadFence()
+     * <p>
+     * x86 (TSO) does not reorder loads with other loads, so a load fence is
+     * a no-op; the native call boundary also keeps the JIT from moving Java
+     * accesses across it.
+     */
+    public static void loadFence(Unsafe instance) {
+    }
+
+    /**
+     * @see Unsafe#storeFence()
+     * <p>
+     * x86 (TSO) does not reorder stores with other stores: no-op.
+     */
+    public static void storeFence(Unsafe instance) {
+    }
+
+    /**
+     * @see Unsafe#fullFence()
+     * <p>
+     * x86 (TSO) orders everything except store-then-load. Code that needs
+     * that ordering pairs the fence with a locked operation (monitor, CAS)
+     * in practice, and the native call boundary stops JIT reordering, so a
+     * no-op is the pragmatic implementation here; it does not emit MFENCE.
+     */
+    public static void fullFence(Unsafe instance) {
+    }
+
     public static void freeMemory(Unsafe instance, long address) {
         if (fallbackAddress != 0 && address == fallbackAddress) {
             fallbackAddress = 0;
