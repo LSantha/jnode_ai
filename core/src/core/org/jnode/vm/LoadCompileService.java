@@ -74,8 +74,12 @@ public final class LoadCompileService {
      */
     public LoadCompileService(ObjectResolver resolver) {
         this.resolver = resolver;
-        final BaseVmArchitecture arch = VmMagic.currentProcessor()
-            .getArchitecture();
+        // During the bootimage build no processor is current yet; the
+        // architecture still exists on the (hosted) Vm instance.
+        final org.jnode.vm.scheduler.VmProcessor processor = VmMagic.currentProcessor();
+        final BaseVmArchitecture arch = (processor != null)
+            ? processor.getArchitecture()
+            : (BaseVmArchitecture) org.jnode.vm.facade.VmUtils.getVm().getArch();
         this.compilers = arch.getJitCompilers();
         this.allCompilers = arch.getAllCompilers();
         this.testCompilers = arch.getTestCompilers();

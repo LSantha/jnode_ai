@@ -236,11 +236,22 @@ public final class InvokeDynamicSupport {
         }
     }
 
+    /**
+     * Whether per-site support classes can be generated in the current
+     * phase: on a running VM, or during the bootimage build, where the class
+     * manager is live and the generated classes become part of the image
+     * (so no call site needs generation at runtime).
+     */
+    public static boolean canGenerateSites() {
+        return org.jnode.vm.facade.VmUtils.isRunningVm()
+            || org.jnode.vm.facade.VmUtils.isWritingImage();
+    }
+
     private static VmMethod createTrampolineClass(VmType caller, int cpIndex, String descriptor) {
         long id = TRAMPOLINE_COUNTER.getAndIncrement();
         String className = "org/jnode/indy/Site" + id;
 
-        byte[] bytes = new Generator().generate(caller.asClass(), cpIndex, descriptor, className);
+        byte[] bytes = new Generator().generate(caller.getName(), cpIndex, descriptor, className);
         ProtectionDomain pd = callerProtectionDomain(caller);
         try {
             // Define the trampoline in the caller's loader: the trampoline
@@ -715,7 +726,7 @@ public final class InvokeDynamicSupport {
         writeU2(out, 0); // code attributes
     }
 
-    byte[] generate(Class<?> caller, int cpIndex, String descriptor, String className) {
+    byte[] generate(String callerName, int cpIndex, String descriptor, String className) {
         List<String> params = parseParams(descriptor);
         String returnType = returnDescriptor(descriptor);
 
@@ -741,7 +752,7 @@ public final class InvokeDynamicSupport {
         int invokeExact = cpMethodref(methodHandleClass, "invokeExact",
                 "([Ljava/lang/Object;)Ljava/lang/Object;");
         int siteField = cpFieldref(thisClass, "site", "Ljava/lang/invoke/CallSite;");
-        int callerClassConst = cpClass(toInternalName(caller.getName()));
+        int callerClassConst = cpClass(toInternalName(callerName));
         int cpIndexConst = cpInt(cpIndex);
         int codeUtf8 = cpUtf8("Code");
         int trampolineNameUtf8 = cpUtf8("trampoline");

@@ -2804,10 +2804,11 @@ final class X86BytecodeVisitor extends InlineBytecodeVisitor {
      * @see org.jnode.vm.bytecode.BytecodeVisitor#visit_invokedynamic(org.jnode.vm.classmgr.VmConstInvokeDynamic)
      */
     public final void visit_invokedynamic(VmConstInvokeDynamic indy) {
-        if (!VmUtils.isRunningVm()) {
+        if (!org.jnode.vm.InvokeDynamicSupport.canGenerateSites()) {
             throw new UnsupportedOperationException(
                 "invokedynamic is only supported when compiling on a running VM");
         }
+
         final VmMethod trampoline = org.jnode.vm.InvokeDynamicSupport.getOrCreateTrampoline(
                 currentMethod.getDeclaringClass(), indy.getCpIndex(), indy.getName(), indy.getDescriptor());
         // The trampoline is a plain static method with the site's descriptor,

@@ -1619,7 +1619,7 @@ public class IRGenerator<T> extends BytecodeVisitor {
      * for virtual sites). Same synthetic-ref trick as invokedynamic.
      */
     private void visitPolymorphicSite(VmConstMethodRef methodRef, boolean virtual) {
-        if (currentMethod == null || !org.jnode.vm.facade.VmUtils.isRunningVm()) {
+        if (currentMethod == null || !InvokeDynamicSupport.canGenerateSites()) {
             throw new UnsupportedOperationException(
                 "signature-polymorphic sites are only supported when compiling on a running VM");
         }
@@ -1637,7 +1637,7 @@ public class IRGenerator<T> extends BytecodeVisitor {
         // code (mh.invokeExact(...) with a caller-chosen descriptor) are
         // NOT lowered here; they fail this compile and the runtime falls
         // back to L1A (see LoadCompileService.compileWithFallback).
-        if (currentMethod == null || !org.jnode.vm.facade.VmUtils.isRunningVm()) {
+        if (currentMethod == null || !InvokeDynamicSupport.canGenerateSites()) {
             throw new UnsupportedOperationException(
                 "invokedynamic is only supported when compiling on a running VM");
         }
