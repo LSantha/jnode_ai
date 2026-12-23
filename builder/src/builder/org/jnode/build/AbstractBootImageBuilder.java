@@ -554,7 +554,12 @@ public abstract class AbstractBootImageBuilder extends AbstractPluginsTask {
         //   construction, and host copy only leaks build-thread scratch.
         // - ServiceFactory (LOGGER): null-safe iff log() never fires; the
         //   boot test decides. Revert on NPE.
-        noCopyPatterns.add("sun.misc.SharedSecrets");
+        // Reverted 2026-12-23 (Java 8 classlib): SharedSecrets is
+        // initialized at runtime again (Class.forName + <clinit> through
+        // VmType.doInitialize), so the no-copy statics made its <clinit>
+        // fault. The comment above says to revert this line on any
+        // SharedSecrets NPE at boot; it did.
+        // noCopyPatterns.add("sun.misc.SharedSecrets");
         noCopyPatterns.add("org.jnode.vm.x86.compiler.l1a.ItemFactory");
         noCopyPatterns.add("gnu.classpath.ServiceFactory");
         // Batch 2 (boot-validated below):
@@ -573,6 +578,14 @@ public abstract class AbstractBootImageBuilder extends AbstractPluginsTask {
         // nulled target recreates loaders on demand. Revert on boot NPE in
         // getSystemClassLoader paths.
         noCopyPatterns.add("sun.misc.Launcher");
+        // The hosted builder compiles/defines classes through its own
+        // LoadCompileService, so the static 'service' singleton is reachable
+        // at image build time. Its requestQueue ArrayList is a host JDK
+        // instance whose elementData array does not survive emission (the
+        // type is in-exact); copying it into the image left every on-demand
+        // compile NPEing in ArrayList.ensureCapacityInternal. Nulling the
+        // static makes the guest recreate the service on first use.
+        noCopyPatterns.add("org.jnode.vm.LoadCompileService");
         // Batch 4 (strict-collect target, JDK-6-era classlib against JDK 11):
         // These target types' non-constant statics are assigned entirely inside
         // their own <clinit> in the classlib, and the compiler (l1a/l1b) emits
