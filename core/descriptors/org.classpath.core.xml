@@ -101,6 +101,9 @@
 
       <export name="sun.util.calendar.*"/>
       <export name="sun.util.locale.*"/>
+      <export name="sun.util.locale.provider.*"/>
+      <export name="sun.util.cldr.*"/>
+      <export name="sun.util.spi.*"/>
       <export name="sun.util.logging.*"/>
       <export name="sun.util.*"/>
       <export name="sun.util.resources.*"/>
@@ -165,6 +168,11 @@
       <export name="java.util.spi.*"/>
       <export name="java.util.stream.*"/>
       <export name="java.util.zip.*"/>
+      <export name="java.time.*"/>
+      <export name="java.time.chrono.*"/>
+      <export name="java.time.format.*"/>
+      <export name="java.time.temporal.*"/>
+      <export name="java.time.zone.*"/>
 
       <export name="java.util.concurrent.*"/>
       <export name="java.util.concurrent.atomic.*"/>
