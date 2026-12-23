@@ -8302,6 +8302,15 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
                 // Call the methods native code from the statics table.
                 callJavaMethod(method);
                 // Result is already on the stack.
+            } else if (declClass.isInterface()) {
+                // Interface default method selected by invokevirtual: no TIB
+                // slot in the receiver class; dispatch via the IMT, exactly
+                // like InterfaceCall below (32-bit emission, as there).
+                final int argSlotCount = Signature.getArgSlotCount(typeSizeInfo, methodRef
+                    .getSignature());
+                final X86CompilerHelper helper = stackFrame.getHelper();
+                os.writeMOV(helper.ADDRSIZE, helper.AAX, helper.SP, argSlotCount * helper.SLOTSIZE);
+                X86IMTCompiler32.emitInvokeInterface(os, method);
             } else {
                 // Do a virtual method table invocation
 //                counters.getCounter("virtual-vmt").inc();
@@ -8367,6 +8376,15 @@ public class GenericX86CodeGenerator<T extends X86Register> extends CodeGenerato
                 // Call the methods native code from the statics table.
                 callJavaMethod(method);
                 // Result is already on the stack.
+            } else if (declClass.isInterface()) {
+                // Interface default method selected by invokevirtual: no TIB
+                // slot in the receiver class; dispatch via the IMT, exactly
+                // like InterfaceCall below (32-bit emission, as there).
+                final int argSlotCount = Signature.getArgSlotCount(typeSizeInfo, methodRef
+                    .getSignature());
+                final X86CompilerHelper helper = stackFrame.getHelper();
+                os.writeMOV(helper.ADDRSIZE, helper.AAX, helper.SP, argSlotCount * helper.SLOTSIZE);
+                X86IMTCompiler32.emitInvokeInterface(os, method);
             } else {
                 // Do a virtual method table invocation
 //                counters.getCounter("virtual-vmt").inc();

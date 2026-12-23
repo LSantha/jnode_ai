@@ -3725,6 +3725,27 @@ final class X86BytecodeVisitor extends InlineBytecodeVisitor implements
                 // Call the methods native code from the statics table
                 helper.invokeJavaMethod(method);
                 // Result is already on the stack.
+            } else if (declClass.isInterface()) {
+                // Interface default method selected by invokevirtual on a
+                // concrete receiver type: the method has no TIB slot in the
+                // receiver class, so dispatch through the IMT (prepareIMT
+                // populated it with the default implementation). Same
+                // emission as visit_invokeinterface.
+                if (countBytecode) {
+                    counters.getCounter("invokevirtual-default").inc();
+                }
+
+                final int argSlotCount = Signature.getArgSlotCount(typeSizeInfo, methodRef
+                    .getSignature());
+                os.writeMOV(helper.ADDRSIZE, helper.AAX, helper.SP, argSlotCount
+                    * helper.SLOTSIZE);
+                if (os.isCode32()) {
+                    X86IMTCompiler32.emitInvokeInterface(os, method);
+                } else {
+                    X86IMTCompiler64.emitInvokeInterface(os, method);
+                }
+                stackFrame.writeStackAlignmentTest(getCurInstrLabel());
+                helper.pushReturnValue(methodRef.getSignature());
             } else {
                 // Do a virtual method table invocation
                 if (countBytecode) {
