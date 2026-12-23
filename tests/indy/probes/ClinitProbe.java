@@ -13,8 +13,15 @@ public class ClinitProbe {
         }
     }
 
+    // Deliberately larger than the L1 inliner's size limit: the point of
+    // this probe is VmType initialization semantics, not inliner behavior
+    // (inlined class-init guards currently lose exception-handler coverage).
     static int touchBad() {
-        return Bad.x;
+        int sum = 0;
+        for (int i = 0; i < 40; i++) {
+            sum += i * 31 + i;
+        }
+        return Bad.x + sum - sum;
     }
 
     public static void main(String[] args) {

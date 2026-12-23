@@ -18,6 +18,8 @@ run on a live JNode VM (not mocked, not the host JVM). They exercise:
   (`altMetafactory` bridges).
 - `ClinitProbe` – failing `<clinit>` must yield `ExceptionInInitializerError`
   once, then `NoClassDefFoundError` (JVMS 5.5).
+- `DefaultProbe` – interface default methods: pure-default dispatch,
+  `Interface.super.` invokespecial, static interface methods, diamond override.
 
 ## Running
 
@@ -43,9 +45,15 @@ script exits non-zero if any probe fails.
 Prerequisites: a built ISO (`sh build.sh cd-x86-lite`), VirtualBox, and the
 serial-agent skill (`.opencode/skills/jnode-serial/`).
 
+To exercise the L2 compiler specifically (it is registered as the test
+compiler): add the probe dir to the guest classpath
+(`classpath --add file:///jnode/indy/`), run the probe once via `java`
+(links the type), then `compile --test --level 0 <ProbeClass>` installs
+L2 code over the L1A code; a second `java` run executes it.
+
 ## Observed status (2026-12-22, after probe fixes + clinit erroneous-state fix)
 
-**All probes pass on a fresh boot** (2026-12-22 run, `results/20261222-075941`):
+**All probes pass on a fresh boot** (2026-12-23 run, `results/20261223-065013`):
 
 ```
 HandleProbe   PASS
@@ -57,6 +65,7 @@ IndyVoidProbe PASS
 LambdaStress  PASS
 GenericProbe  PASS
 ClinitProbe   PASS
+DefaultProbe  PASS
 ```
 
 What was fixed to get here:
@@ -80,9 +89,29 @@ What was fixed to get here:
 
 Remaining known limitations (not covered by these probes):
 
-- L2 still rejects `invokedynamic`; L1a/L1b compile it via trampolines.
-- `Unsafe.defineAnonymousClass` is unsupported; species/lambda classes use
-  `Unsafe.defineClass` instead.
+- L2 `invokedynamic` works on the minimal path: `IRGenerator` lowers it
+  (and signature-polymorphic sites, via generated poly trampolines in
+  `InvokeDynamicSupport`) to static trampoline calls, same as L1. Verified
+  three ways: force-compiled with `compile --test` on a booted L1A VM, and
+  natively on a pure L2/L2 image (AOT=L2, JIT=L2, no fallback) in
+  VirtualBox — `IndyProbe2`, `DefaultProbe`, `PolyProbe` and `ClinitProbe`
+  all pass there. At AOT bootimage time (host-side, not running the VM)
+  indy/poly methods still fail to compile and are left to the JIT stub,
+  as before.
+- Interface **default methods** work since 2026-12-23: `invokevirtual` on a
+  concrete receiver resolving to an interface default now dispatches via
+  the IMT in L1A/L1B/L2 (previously it used the interface method's
+  meaningless TIB offset and faulted). Conflicting-default diamond
+  resolution follows first-found interface order; javac rejects such
+  classes at compile time, so this only affects hand-crafted classfiles.
+- Java 8 runtime gaps beyond invoke (initial functional support):
+  TLS 1.2 exists but is not the JSSE default and is untested end-to-end on
+  JNode; LambdaForm dispatch is interpreter-only (performance, see the
+  `defineAnonymousClass` record below); `java.time`/`java.util.stream`/
+  `java.util.function`/`Optional`/`CompletableFuture` are classlib imports
+  whose runtime prerequisites (default methods, lambdas, FJP) now work.
+- `Unsafe.defineAnonymousClass` is unsupported (see decision record below);
+  species/lambda classes use `Unsafe.defineClass` instead.
 - Erased `MethodHandle.invokeExact` does not enforce exact type equality
   (by design on JNode — it behaves like `invoke`).
 
@@ -91,6 +120,40 @@ hand-written SAM interfaces (including the generic `GenericProbe.Fn<T>`).
 
 When you change the indy implementation: rebuild (`sh build.sh cd-x86-lite`),
 then `tests/indy/run.sh --fresh`.
+
+## Decision record: `Unsafe.defineAnonymousClass` (2026-12-23)
+
+**Decision: keep unsupported. It is not required for the Java 8 migration.**
+
+Upstream JDK 8 uses anonymous classes in three places, all currently
+bypassed by `@vm-specific` divergences in the classlib invoke tree (the
+same convention as the `NativeMethodHandle` transplants):
+
+| Upstream use | JNode status |
+|---|---|
+| Species classes (`BoundMethodHandle$Species_*`) | `Unsafe.defineClass` with a real name |
+| `MethodHandleImpl$BindCaller` injected invoker | Direct argument-adapter binding (stack-walk caller resolution makes the template unnecessary) |
+| Compiled LambdaForms (`prepare`/`compileToBytecode` → `InvokerBytecodeGenerator` → `defineAnonymousClass` with CP patches) | Disabled; forms run in the interpreter (`compileToBytecode()` returns null, predefined `invoke_*` NamedFunction invokers) |
+
+Consequences and triggers to revisit:
+
+- A pristine JDK 8 invoke sync that drops these bypasses breaks at runtime:
+  LambdaForms try to compile themselves after `COMPILE_THRESHOLD` (default
+  30) invocations and hit the `UnsupportedOperationException` stub.
+  **Migration rule: carry the `@vm-specific` bypasses forward explicitly.**
+- The expensive part of a real implementation is not anonymous naming
+  (host loader/package, enclosing class, non-discoverable name) but
+  **constant-pool patching**: generated invoker bytecode references live
+  `MethodHandle` objects injected into CP entries, which `ClassDecoder`/
+  `VmCP` and the compiler's `ldc`/invoke resolution would all need to
+  materialize. That is invasive VM work for a performance feature.
+- Benefit would be compiled LambdaForms (method-handle dispatch speed).
+  Revisit only if profiling shows interpreter dispatch is the bottleneck
+  for Java 8 workloads, or if a sync reintroduces a live call site.
+- A partial `patches == null` shim (named synthetic `defineClass` in the
+  host loader) was considered and rejected: generated invoker classfiles
+  use placeholder names that would collide, and no current caller needs it.
+
 
 ## Files
 

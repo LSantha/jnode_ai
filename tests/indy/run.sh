@@ -114,7 +114,10 @@ PROBES=(
     "IndyVoidProbe|IndyVoidProbe|VOID-START|VOID-RESULT=42|VOID-DONE"
     "LambdaStress|LambdaStress|STRESS-START|SORT=1,2,3,5,7,8,9|swaps=10|RSORT=9,8,7,5,3,2,1|CAUGHT=boom-42|STRESS-DONE"
     "GenericProbe|GenericProbe|GEN-START|GEN-1=hi!|GEN-2=42|GEN-DONE"
+    "DefaultProbe|DefaultProbe|DEF-METHOD=override:ann|DEF-STATIC=greeter|DEF-SUPER=hi:bob!|DEF-DIAMOND=A+C|DEF-PURE=hi:pure|DEF-DONE"
+    "PolyProbe|PolyProbe|POLY-EXACT-INT=42|POLY-EXACT-NONE=42|POLY-EXACT-MIX=stage-9|POLY-LOOSE=20|POLY-DONE"
     "ClinitProbe|ClinitProbe|CLINIT-START|CLINIT-FIRST=EIIE:|CLINIT-SECOND=NCDFE|CLINIT-DONE"
+    "Java8Probe|Java8Probe|J8-START|J8-FUNC=4/JNO|J8-COMPOSE=N=4/true|J8-OPT=2/none/true|J8-B64=am5vZGU=/jnode|J8-DONE"
 )
 
 declare -a RESULTS=()
