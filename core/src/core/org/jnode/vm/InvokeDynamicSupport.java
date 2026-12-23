@@ -248,8 +248,20 @@ public final class InvokeDynamicSupport {
     }
 
     private static VmMethod createTrampolineClass(VmType caller, int cpIndex, String descriptor) {
-        long id = TRAMPOLINE_COUNTER.getAndIncrement();
-        String className = "org/jnode/indy/Site" + id;
+        // Deterministic per call site. A global counter is NOT safe: its
+        // value is baked into the bootimage during AOT generation and can
+        // reset (the AtomicLong is an in-exact host object), so runtime
+        // generation would restart at Site0 and collide with the trampolines
+        // already in the image. Reusing an existing name makes defineClass
+        // return the old site class, whose "trampoline" method has a
+        // different descriptor. The '_' also keeps the new names disjoint
+        // from the numeric AOT ones.
+        final String key = caller.getName() + '#' + cpIndex + '#' + descriptor;
+        String className = "org/jnode/indy/Site_" + Integer.toHexString(key.hashCode());
+        for (int salt = 0; caller.getLoader().findLoadedClass(className) != null; salt++) {
+            className = "org/jnode/indy/Site_" + Integer.toHexString(key.hashCode())
+                + "_" + salt;
+        }
 
         byte[] bytes = new Generator().generate(caller.getName(), cpIndex, descriptor, className);
         ProtectionDomain pd = callerProtectionDomain(caller);
