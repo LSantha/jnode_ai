@@ -96,6 +96,7 @@ import static org.jnode.vm.compiler.ir.quad.UnaryOperation.LNEG;
 import java.util.Iterator;
 
 import java.util.List;
+import org.jnode.vm.InvokeDynamicSupport;
 import org.jnode.vm.JvmType;
 import org.jnode.vm.bytecode.BytecodeParser;
 import org.jnode.vm.bytecode.BytecodeVisitor;
@@ -110,6 +111,7 @@ import org.jnode.vm.classmgr.VmConstMethodRef;
 import org.jnode.vm.classmgr.VmConstString;
 import org.jnode.vm.classmgr.VmMethod;
 import org.jnode.vm.classmgr.VmType;
+import org.jnode.vm.compiler.SignaturePolymorphic;
 import org.jnode.vm.compiler.ir.quad.ArrayAssignQuad;
 import org.jnode.vm.compiler.ir.quad.ArrayLengthAssignQuad;
 import org.jnode.vm.compiler.ir.quad.ArrayStoreQuad;
@@ -173,6 +175,7 @@ public class IRGenerator<T> extends BytecodeVisitor {
     private IRBasicBlock<T> currentBlock;
     private TypeSizeInfo typeSizeInfo;
     private VmClassLoader vmClassLoader;
+    private VmMethod currentMethod;
     private IRControlFlowGraph<T> cfg;
     /**
      * D1: set only on the throwaway generator {@link JsrDepthProbe} drives.
@@ -213,6 +216,7 @@ public class IRGenerator<T> extends BytecodeVisitor {
     }
 
     public void startMethod(VmMethod method) {
+        this.currentMethod = method;
         VmByteCode code = method.getBytecode();
         nArgs = method.getArgSlotCount();
         nLocals = code.getNoLocals();
@@ -1344,6 +1348,10 @@ public class IRGenerator<T> extends BytecodeVisitor {
     }
 
     public void visit_invokevirtual(VmConstMethodRef methodRef) {
+        if (SignaturePolymorphic.isPolymorphicSite(methodRef, vmClassLoader)) {
+            visitPolymorphicSite(methodRef, true);
+            return;
+        }
         methodRef.resolve(vmClassLoader);
         // ANCHOR-L2-197: descriptor types, no resolveTypes()/loadClass.
         final int[] argJvmTypes = descriptorArgumentJvmTypes(methodRef.getSignature());
@@ -1407,6 +1415,10 @@ public class IRGenerator<T> extends BytecodeVisitor {
     }
 
     public void visit_invokespecial(VmConstMethodRef methodRef) {
+        if (SignaturePolymorphic.isPolymorphicSite(methodRef, vmClassLoader)) {
+            visitPolymorphicSite(methodRef, true);
+            return;
+        }
         methodRef.resolve(vmClassLoader);
         // ANCHOR-L2-197: descriptor types, no resolveTypes()/loadClass.
         final int[] argJvmTypes = descriptorArgumentJvmTypes(methodRef.getSignature());
@@ -1470,6 +1482,10 @@ public class IRGenerator<T> extends BytecodeVisitor {
     }
 
     public void visit_invokestatic(VmConstMethodRef methodRef) {
+        if (SignaturePolymorphic.isPolymorphicSite(methodRef, vmClassLoader)) {
+            visitPolymorphicSite(methodRef, false);
+            return;
+        }
         methodRef.resolve(vmClassLoader);
         // ANCHOR-L2-237: the depth on entry to the instruction, before the
         // argument pop below runs. MethodInliner splices this call away and
@@ -1597,8 +1613,38 @@ public class IRGenerator<T> extends BytecodeVisitor {
 //        }
     }
 
+    /**
+     * Lower a signature-polymorphic site to a static call to its generated
+     * trampoline (receiver handle becomes the first trampoline parameter
+     * for virtual sites). Same synthetic-ref trick as invokedynamic.
+     */
+    private void visitPolymorphicSite(VmConstMethodRef methodRef, boolean virtual) {
+        if (currentMethod == null || !org.jnode.vm.facade.VmUtils.isRunningVm()) {
+            throw new UnsupportedOperationException(
+                "signature-polymorphic sites are only supported when compiling on a running VM");
+        }
+        final VmMethod trampoline = InvokeDynamicSupport.getOrCreatePolyTrampoline(
+            currentMethod.getDeclaringClass(), methodRef.getName(),
+            methodRef.getSignature(), virtual);
+        visit_invokestatic(VmConstMethodRef.forResolvedMethod(trampoline));
+    }
+
     public void visit_invokedynamic(VmConstInvokeDynamic indy) {
-        throw new UnsupportedOperationException("invokedynamic is not supported");
+        // Minimal L2 support: lower to a static call to the per-site
+        // trampoline, exactly as L1 does. The trampoline is a plain static
+        // method with the site descriptor, so the regular static-call quad
+        // sequence applies unchanged. Signature-polymorphic sites in user
+        // code (mh.invokeExact(...) with a caller-chosen descriptor) are
+        // NOT lowered here; they fail this compile and the runtime falls
+        // back to L1A (see LoadCompileService.compileWithFallback).
+        if (currentMethod == null || !org.jnode.vm.facade.VmUtils.isRunningVm()) {
+            throw new UnsupportedOperationException(
+                "invokedynamic is only supported when compiling on a running VM");
+        }
+        final VmMethod trampoline = InvokeDynamicSupport.getOrCreateTrampoline(
+            currentMethod.getDeclaringClass(), indy.getCpIndex(),
+            indy.getName(), indy.getDescriptor());
+        visit_invokestatic(VmConstMethodRef.forResolvedMethod(trampoline));
     }
 
     public void visit_new(VmConstClass clazz) {

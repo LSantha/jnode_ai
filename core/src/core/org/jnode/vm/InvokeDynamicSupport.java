@@ -181,6 +181,61 @@ public final class InvokeDynamicSupport {
         }
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<String, VmMethod> POLY_TRAMPOLINES =
+            new ConcurrentHashMap<String, VmMethod>();
+
+    /**
+     * Return (and if necessary create) the trampoline for a signature-
+     * polymorphic call site. Used by the L2 compiler, which cannot emit the
+     * boxing + erased-call sequence inline: the trampoline is a plain static
+     * method that boxes its arguments into an {@code Object[]}, calls the
+     * erased {@code MethodHandle} entry point and unboxes the result. For
+     * virtual sites the receiver handle is the trampoline's first parameter.
+     * Stateless, so cached per (loader, name, descriptor, virtual).
+     */
+    public static VmMethod getOrCreatePolyTrampoline(VmType caller, String name,
+                                                     String descriptor, boolean virtual) {
+        Key key = new Key(caller.getName(), System.identityHashCode(caller.getLoader()), 0);
+        String cacheKey = key.loaderId + "|" + (virtual ? "v" : "s") + "|" + name + "|" + descriptor;
+        VmMethod cached = POLY_TRAMPOLINES.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (POLY_TRAMPOLINES) {
+            cached = POLY_TRAMPOLINES.get(cacheKey);
+            if (cached == null) {
+                cached = createPolyTrampolineClass(caller, name, descriptor, virtual);
+                POLY_TRAMPOLINES.put(cacheKey, cached);
+            }
+            return cached;
+        }
+    }
+
+    private static VmMethod createPolyTrampolineClass(VmType caller, String name,
+                                                      String descriptor, boolean virtual) {
+        long id = TRAMPOLINE_COUNTER.getAndIncrement();
+        String className = "org/jnode/poly/PolySite" + id;
+        byte[] bytes = new Generator().generatePoly(name, descriptor, virtual, className);
+        ProtectionDomain pd = callerProtectionDomain(caller);
+        try {
+            VmType<?> defined = (VmType<?>) caller.getLoader()
+                    .defineClass(className, bytes, 0, bytes.length, pd);
+            defined.link();
+            String trampDesc = virtual
+                ? "(Ljava/lang/invoke/MethodHandle;" + descriptor.substring(1)
+                : descriptor;
+            VmMethod method = defined.getMethod("trampoline", trampDesc);
+            if (method == null) {
+                throw new IllegalStateException("generated poly trampoline has no method " + trampDesc);
+            }
+            return method;
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("failed to define poly trampoline " + className, e);
+        }
+    }
+
     private static VmMethod createTrampolineClass(VmType caller, int cpIndex, String descriptor) {
         long id = TRAMPOLINE_COUNTER.getAndIncrement();
         String className = "org/jnode/indy/Site" + id;
@@ -800,6 +855,125 @@ public final class InvokeDynamicSupport {
         writeMethod(out, initNameUtf8, initDescUtf8, 0x0001, 1, 1, initCode, codeUtf8);
         writeMethod(out, trampolineNameUtf8, trampolineDesc, 0x0009, maxStackFor(params.size()), maxLocals, trampolineCode, codeUtf8);
         writeU2(out, 0); // class attributes
+        return out.toByteArray();
+    }
+
+    /**
+     * Generate a stateless trampoline for a signature-polymorphic site.
+     * Virtual sites take the receiver handle as first parameter; the body
+     * boxes the remaining arguments, calls the erased entry point by name
+     * and unboxes the result to the site descriptor's return type.
+     */
+    byte[] generatePoly(String name, String descriptor, boolean virtual, String className) {
+        List<String> params = parseParams(descriptor);
+        String returnType = returnDescriptor(descriptor);
+        String trampDesc = virtual
+            ? "(Ljava/lang/invoke/MethodHandle;" + descriptor.substring(1)
+            : descriptor;
+
+        int[] slotStart = new int[params.size()];
+        int slot = virtual ? 1 : 0;
+        for (int i = 0; i < params.size(); i++) {
+            slotStart[i] = slot;
+            String t = params.get(i);
+            slot += (t.equals("J") || t.equals("D")) ? 2 : 1;
+        }
+        int maxLocals = Math.max(1, slot);
+        int maxStack = Math.max(8, params.size() + 5);
+
+        int thisClass = cpClass(className);
+        int objectClass = cpClass("java/lang/Object");
+        int objectInit = cpMethodref(objectClass, "<init>", "()V");
+        int methodHandleClass = cpClass("java/lang/invoke/MethodHandle");
+        int erasedMethod = cpMethodref(methodHandleClass, name,
+                "([Ljava/lang/Object;)Ljava/lang/Object;");
+        int codeUtf8 = cpUtf8("Code");
+        int trampolineNameUtf8 = cpUtf8("trampoline");
+        int trampolineDescUtf8 = cpUtf8(trampDesc);
+        int initNameUtf8 = cpUtf8("<init>");
+        int initDescUtf8 = cpUtf8("()V");
+
+        Map<String, Integer> boxMethods = new HashMap<String, Integer>();
+        for (String prm : params) {
+            if (isPrimitive(prm) && !boxMethods.containsKey(prm)) {
+                boxMethods.put(prm, cpMethodref(cpClass(boxClass(prm)), "valueOf", boxDesc(prm)));
+            }
+        }
+        Integer unboxMethod = null;
+        if (isPrimitive(returnType)) {
+            unboxMethod = cpMethodref(cpClass(boxClass(returnType)), unboxMethodName(returnType), unboxDesc(returnType));
+        }
+        Integer retClassConst = null;
+        if (isReference(returnType) && !returnType.equals("Ljava/lang/Object;")) {
+            retClassConst = cpClass(internalName(returnType));
+        }
+
+        byte[] body = new byte[8192];
+        int[] pc = {0};
+        if (virtual) {
+            emitLoad(body, pc, "Ljava/lang/invoke/MethodHandle;", 0);
+        }
+        emitPushInt(body, pc, params.size());
+        emitOp3(body, pc, 0xBD, objectClass);
+        for (int i = 0; i < params.size(); i++) {
+            String t = params.get(i);
+            body[pc[0]++] = 0x59;
+            emitPushInt(body, pc, i);
+            emitLoad(body, pc, t, slotStart[i]);
+            if (isPrimitive(t)) {
+                emitOp3(body, pc, 0xB8, boxMethods.get(t));
+            }
+            body[pc[0]++] = 0x53;
+        }
+        emitOp3(body, pc, virtual ? 0xB6 : 0xB8, erasedMethod);
+
+        switch (returnType.charAt(0)) {
+            case 'V':
+                body[pc[0]++] = 0x57;
+                body[pc[0]++] = (byte) 0xB1;
+                break;
+            case 'I': case 'J': case 'F': case 'D':
+            case 'Z': case 'B': case 'S': case 'C':
+                emitOp3(body, pc, 0xC0, cpClass(boxClass(returnType)));
+                emitOp3(body, pc, 0xB6, unboxMethod);
+                switch (returnType.charAt(0)) {
+                    case 'J': body[pc[0]++] = (byte) 0xAD; break;
+                    case 'F': body[pc[0]++] = (byte) 0xAE; break;
+                    case 'D': body[pc[0]++] = (byte) 0xAF; break;
+                    default:  body[pc[0]++] = (byte) 0xAC; break;
+                }
+                break;
+            default:
+                if (retClassConst != null) {
+                    emitOp3(body, pc, 0xC0, retClassConst);
+                }
+                body[pc[0]++] = (byte) 0xB0;
+                break;
+        }
+        byte[] trampolineCode = new byte[pc[0]];
+        System.arraycopy(body, 0, trampolineCode, 0, pc[0]);
+
+        byte[] initCode = new byte[] {
+            0x2A,
+            (byte) 0xB7, (byte) (objectInit >>> 8), (byte) objectInit,
+            (byte) 0xB1
+        };
+
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        writeU4(out, 0xCAFEBABEL);
+        writeU2(out, 0);
+        writeU2(out, 51);
+        writeU2(out, cpIndexCounter);
+        out.write(cpBytes.toByteArray(), 0, cpBytes.size());
+        writeU2(out, 0x0031);
+        writeU2(out, thisClass);
+        writeU2(out, objectClass);
+        writeU2(out, 0);
+        writeU2(out, 0); // no fields
+        writeU2(out, 2);
+        writeMethod(out, initNameUtf8, initDescUtf8, 0x0001, 1, 1, initCode, codeUtf8);
+        writeMethod(out, trampolineNameUtf8, trampolineDescUtf8, 0x0009, maxStack, maxLocals, trampolineCode, codeUtf8);
+        writeU2(out, 0);
         return out.toByteArray();
     }
 }

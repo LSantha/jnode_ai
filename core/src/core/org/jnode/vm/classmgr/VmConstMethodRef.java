@@ -44,6 +44,26 @@ public class VmConstMethodRef extends VmConstMemberRef {
     }
 
     /**
+     * Create a synthetic method reference that is already resolved to the
+     * given method. Used by the IR compiler to lower invokedynamic to a
+     * static call to its generated trampoline method, which has no
+     * constant-pool entry of its own.
+     *
+     * @param method the resolved target method
+     * @return a resolved reference to {@code method}
+     */
+    public static VmConstMethodRef forResolvedMethod(VmMethod method) {
+        final VmType decl = method.getDeclaringClass();
+        final VmConstClass constClass = new VmConstClass(
+            decl.getName().replace('.', '/'));
+        constClass.setResolvedVmClass(decl);
+        final VmConstMethodRef ref = new VmConstMethodRef(constClass,
+            method.getName(), method.getSignature());
+        ref.setResolvedVmMethod(method);
+        return ref;
+    }
+
+    /**
      * Resolve the references of this constant to loaded VmXxx objects.
      *
      * @param clc
