@@ -61,32 +61,49 @@ class NativeThread {
 
     private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
-    static final long THREAD_STATUS_OFFSET;
-    static final long NAME_OFFSET;
-    static final long GROUP_OFFSET;
-    static final long PRIORITY_OFFSET;
-    static final long ME_OFFSET;
-    static final long TID_OFFSET;
-    static final long CONTEXT_CLASS_LOADER_OFFSET;
-    static final long INHERITED_ACCESS_CONTROL_CONTEXT_OFFSET;
-    static final long THREAD_LOCALS_OFFSET;
-    static final long INHERITABLE_THREAD_LOCALS_OFFSET;
-    static final long TARGET_OFFSET;
-    static final long BLOCKER_LOCK_OFFSET;
-    static final long BLOCKER_OFFSET;
-    static final long PARK_BLOCKER_OFFSET;
-    static final long UNCAUGHT_EXCEPTION_HANDLER_OFFSET;
-    static final long DAEMON_OFFSET;
-    static final long STILLBORN_OFFSET;
-    static final long STACK_SIZE_OFFSET;
-    static final long NATIVE_PARK_EVENT_POINTER_OFFSET;
-    static final long THREAD_Q_OFFSET;
-    static final long EETOP_OFFSET;
-    static final long SINGLE_STEP_OFFSET;
-    static final long STOP_BEFORE_START_OFFSET;
-    static final long THROWABLE_FROM_STOP_OFFSET;
+    static long THREAD_STATUS_OFFSET;
+    static long NAME_OFFSET;
+    static long GROUP_OFFSET;
+    static long PRIORITY_OFFSET;
+    static long ME_OFFSET;
+    static long TID_OFFSET;
+    static long CONTEXT_CLASS_LOADER_OFFSET;
+    static long INHERITED_ACCESS_CONTROL_CONTEXT_OFFSET;
+    static long THREAD_LOCALS_OFFSET;
+    static long INHERITABLE_THREAD_LOCALS_OFFSET;
+    static long TARGET_OFFSET;
+    static long BLOCKER_LOCK_OFFSET;
+    static long BLOCKER_OFFSET;
+    static long PARK_BLOCKER_OFFSET;
+    static long UNCAUGHT_EXCEPTION_HANDLER_OFFSET;
+    static long DAEMON_OFFSET;
+    static long STILLBORN_OFFSET;
+    static long STACK_SIZE_OFFSET;
+    static long NATIVE_PARK_EVENT_POINTER_OFFSET;
+    static long THREAD_Q_OFFSET;
+    static long EETOP_OFFSET;
+    static long SINGLE_STEP_OFFSET;
+    static long STOP_BEFORE_START_OFFSET;
+    static long THROWABLE_FROM_STOP_OFFSET;
 
-    static {
+    /**
+     * True once the offsets below have been resolved.
+     * <p>
+     * They are deliberately NOT resolved from a static initializer: this
+     * class can be initialized before {@code java.lang.Thread} is prepared
+     * (the VM materializes the very first Thread object itself, and the
+     * class-initialization order shifts with the classlib version), and an
+     * unprepared {@link VmType} reports 0 for every instance-field offset.
+     * Caching those zeros corrupted the first Thread object. Offsets are
+     * therefore resolved lazily, from the first call that needs them, which
+     * is always after Thread preparation.
+     */
+    private static boolean offsetsReady;
+
+    private static void initOffsets() {
+        if (offsetsReady) {
+            return;
+        }
         try {
             THREAD_STATUS_OFFSET = fieldOffset("threadStatus");
             NAME_OFFSET = fieldOffset("name");
@@ -115,6 +132,8 @@ class NativeThread {
         } catch (NoSuchFieldException ex) {
             throw new Error("Cannot find a Thread field", ex);
         }
+        // Benign race: concurrent first callers compute the same values.
+        offsetsReady = true;
     }
 
     /**
@@ -123,6 +142,7 @@ class NativeThread {
      */
     static void setThreadStatus(Thread thread, int status) {
         if (thread != null) {
+            initOffsets();
             UNSAFE.putInt(thread, THREAD_STATUS_OFFSET, status);
         }
     }
@@ -277,6 +297,7 @@ class NativeThread {
      * manager zeroes freshly allocated object memory.
      */
     static Thread createJavaThread(VmThread vmThread) {
+        initOffsets();
         final Thread thread = (Thread) VmUtils.getVm().getHeapManager()
             .newInstance(VmType.fromClass(Thread.class));
         final ThreadGroup group = getRootGroup();
