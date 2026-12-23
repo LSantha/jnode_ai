@@ -21,6 +21,7 @@
 package sun.misc;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
  * @see sun.misc.Perf
@@ -37,42 +38,47 @@ class NativePerf {
      * @see sun.misc.Perf#detach(java.nio.ByteBuffer)
      */
     private static void detach(Perf instance, ByteBuffer arg1) {
-        //todo implement it
-        throw new UnsupportedOperationException();
+        // No-op: counters are private heap buffers (see createLong).
     }
     /**
      * @see sun.misc.Perf#createLong(java.lang.String, int, int, long)
      */
     private static ByteBuffer createLong(Perf instance, String arg1, int arg2, int arg3, long arg4) {
-        //todo implement it
-        throw new UnsupportedOperationException();
+        // No shared perf-data file on JNode: back the counter with a private
+        // heap buffer. Value semantics (initial long, in-process reads via
+        // LongBuffer views) are preserved; external jstat visibility is not.
+        final ByteBuffer bb = ByteBuffer.allocate(8);
+        bb.order(ByteOrder.nativeOrder());
+        bb.putLong(0, arg4);
+        return bb;
     }
     /**
      * @see sun.misc.Perf#createByteArray(java.lang.String, int, int, byte[], int)
      */
     private static ByteBuffer createByteArray(Perf instance, String arg1, int arg2, int arg3, byte[] arg4, int arg5) {
-        //todo implement it
-        throw new UnsupportedOperationException();
+        final int capacity = Math.max(arg5, arg4.length);
+        final ByteBuffer bb = ByteBuffer.allocate(capacity);
+        bb.put(arg4);
+        return bb;
     }
     /**
      * @see sun.misc.Perf#highResCounter()
      */
     private static long highResCounter(Perf instance) {
-        //todo implement it
-        throw new UnsupportedOperationException();
+        return System.nanoTime();
     }
     /**
      * @see sun.misc.Perf#highResFrequency()
      */
     private static long highResFrequency(Perf instance) {
-        //todo implement it
-        throw new UnsupportedOperationException();
+        return 1000000000L;
     }
     /**
      * @see sun.misc.Perf#registerNatives()
      */
     private static void registerNatives() {
-        //todo implement it
-        throw new UnsupportedOperationException();
+        // No-op: JNode binds natives by the Native* naming convention (same
+        // as NativeUnsafe/NativeMethodHandleNatives). Throwing here broke
+        // Perf.<clinit>, and with it every PerfCounter user.
     }
 }
