@@ -72,19 +72,26 @@ public abstract class NativeCodeCompiler extends VmSystemObject {
         int start = os.getLength();
         final CompiledMethod cm;
         final boolean abstractM = method.isAbstract();
-        if (abstractM) {
-            if (method.isStatic()) {
-                throw new Error("Abstract & static");
+        final boolean previousBootImageCompile =
+            org.jnode.vm.InvokeDynamicSupport.enterBootImageCompile();
+        try {
+            if (abstractM) {
+                if (method.isStatic()) {
+                    throw new Error("Abstract & static");
+                }
+                if (method.isNative()) {
+                    throw new Error("Abstract & native");
+                }
+                cm = doCompileAbstract(method, os, level, true);
+                if (cm == null) {
+                    return;
+                }
+            } else {
+                cm = doCompile(method, os, level, true);
             }
-            if (method.isNative()) {
-                throw new Error("Abstract & native");
-            }
-            cm = doCompileAbstract(method, os, level, true);
-            if (cm == null) {
-                return;
-            }
-        } else {
-            cm = doCompile(method, os, level, true);
+        } finally {
+            org.jnode.vm.InvokeDynamicSupport.restoreBootImageCompile(
+                previousBootImageCompile);
         }
         int end = os.getLength();
 

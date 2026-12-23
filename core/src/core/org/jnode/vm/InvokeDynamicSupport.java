@@ -243,8 +243,30 @@ public final class InvokeDynamicSupport {
      * (so no call site needs generation at runtime).
      */
     public static boolean canGenerateSites() {
-        return org.jnode.vm.facade.VmUtils.isRunningVm()
-            || org.jnode.vm.facade.VmUtils.isWritingImage();
+        // VmUtils.isWritingImage() is also true in a VM-less process (and in
+        // the unit-test JVM), where there is no class manager to generate
+        // sites with. The bootimage build therefore sets an explicit flag
+        // around NativeCodeCompiler.compileBootstrap.
+        return org.jnode.vm.facade.VmUtils.isRunningVm() || bootImageCompile;
+    }
+
+    /** True while NativeCodeCompiler.compileBootstrap compiles an AOT method. */
+    private static boolean bootImageCompile;
+
+    /**
+     * Mark the start of a bootimage (AOT) compilation, so the compiler
+     * visitors may generate per-site trampolines into the image.
+     *
+     * @return the previous value, to pass to {@link #restoreBootImageCompile}
+     */
+    public static boolean enterBootImageCompile() {
+        final boolean previous = bootImageCompile;
+        bootImageCompile = true;
+        return previous;
+    }
+
+    public static void restoreBootImageCompile(boolean previous) {
+        bootImageCompile = previous;
     }
 
     private static VmMethod createTrampolineClass(VmType caller, int cpIndex, String descriptor) {
