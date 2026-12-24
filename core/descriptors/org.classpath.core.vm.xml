@@ -60,6 +60,7 @@
         <export name="sun.font.*"/>
         <export name="sun.nio.ch.*"/>
         <export name="sun.net.spi.*"/>
+        <export name="sun.security.ec.*"/>
         <!--  export name="sun.security.provider.*"/ -->
 
         <export name="javax.isolate.*"/>

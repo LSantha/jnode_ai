@@ -33,6 +33,19 @@ public class SecurityProbe {
         System.out.println("RNG=" + rnd.length);
         System.out.flush();
 
+        javax.security.auth.x500.X500Principal ignored = null;
+        java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("EC");
+        kpg.initialize(256);
+        java.security.KeyPair kp = kpg.generateKeyPair();
+        java.security.Signature esig = java.security.Signature.getInstance("SHA256withECDSA");
+        esig.initSign(kp.getPrivate());
+        esig.update("abc".getBytes(StandardCharsets.UTF_8));
+        byte[] ecSig = esig.sign();
+        esig.initVerify(kp.getPublic());
+        esig.update("abc".getBytes(StandardCharsets.UTF_8));
+        System.out.println("EC=" + esig.verify(ecSig));
+        System.out.flush();
+
         KeyGenerator kg = KeyGenerator.getInstance("AES");
         kg.init(128);
         SecretKey key = kg.generateKey();

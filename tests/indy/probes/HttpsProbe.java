@@ -34,13 +34,16 @@ public class HttpsProbe {
         int code = c.getResponseCode();
         System.out.println("HTTPS-CODE=" + code);
         System.out.println("HTTPS-CIPHER=" + c.getCipherSuite());
-        InputStream in = c.getInputStream();
-        int total = 0, r;
-        byte[] buf = new byte[512];
-        while (total < 256 && (r = in.read(buf)) > 0) {
-            total += r;
+        int total = 0;
+        if (code < 400) {
+            InputStream in = c.getInputStream();
+            int r;
+            byte[] buf = new byte[512];
+            while (total < 256 && (r = in.read(buf)) > 0) {
+                total += r;
+            }
+            in.close();
         }
-        in.close();
         System.out.println("HTTPS-BYTES=" + total);
         System.out.println("HTTPS-DONE");
     }

@@ -30,8 +30,19 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
+import java.net.URLConnection;
 import java.net.UnknownHostException;
 import java.net.UnknownServiceException;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
+
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 public final class HttpUrlStream {
 
@@ -43,6 +54,9 @@ public final class HttpUrlStream {
     public static InputStream openInputStream(URL url, int timeout) throws IOException {
         if (timeout < 0) {
             throw new IllegalArgumentException("timeout can not be negative");
+        }
+        if ("https".equalsIgnoreCase(url.getProtocol())) {
+            return openHttpsInputStream(url, timeout);
         }
         if (!"http".equalsIgnoreCase(url.getProtocol())) {
             throw new UnknownServiceException("Unsupported URL protocol: " + url.getProtocol());
@@ -90,6 +104,39 @@ public final class HttpUrlStream {
         } catch (RuntimeException ex) {
             socket.close();
             throw ex;
+        }
+    }
+
+    private static InputStream openHttpsInputStream(URL url, int timeout)
+            throws IOException {
+        final URLConnection conn = url.openConnection();
+        conn.setConnectTimeout(timeout);
+        conn.setReadTimeout(timeout);
+        if (conn instanceof HttpsURLConnection) {
+            final HttpsURLConnection https = (HttpsURLConnection) conn;
+            https.setSSLSocketFactory(trustAllSocketFactory());
+            https.setHostnameVerifier(new HostnameVerifier() {
+                public boolean verify(String hostname, SSLSession session) {
+                    return true;
+                }
+            });
+        }
+        return conn.getInputStream();
+    }
+
+    private static SSLSocketFactory trustAllSocketFactory() {
+        try {
+            final SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, new TrustManager[] { new X509TrustManager() {
+                public void checkClientTrusted(X509Certificate[] chain, String authType) { }
+                public void checkServerTrusted(X509Certificate[] chain, String authType) { }
+                public X509Certificate[] getAcceptedIssuers() {
+                    return new X509Certificate[0];
+                }
+            } }, new SecureRandom());
+            return context.getSocketFactory();
+        } catch (Exception ex) {
+            throw new IllegalStateException("Cannot initialize TLS", ex);
         }
     }
 

@@ -123,7 +123,7 @@ PROBES=(
     "ConcurrentProbe|ConcurrentProbe|CF=abc|CF-EX=42|CF-ALL=ok|ADDER=6|ACC=15|CHM=3|DEQUE=2|STAMP=true|ATOMIC=2|CONC-DONE"
     "TimeProbe|TimeProbe|DATE=2026-12-23|DATETIME=2026-12-23T18:45:30|ZONED=2026-12-23T18:45:30Z|FORMAT=2026-12-23 18:45|PARSE=2024-02-29|DURATION=90|DAYS=356|TZ=true|LOCALE=hu_HU|TIME-DONE"
     "ManagementProbe|ManagementProbe|OS=true|RT=true|MEM=true|MBS=true|XML=root/1|XSLT=true|MGMT-DONE"
-    "SecurityProbe|SecurityProbe|SHA=ba7816bf|RNG=8|CIPHER=jnode|KEYSTORE=true|TLS=TLSv1.2|SEC-DONE"
+    "SecurityProbe|SecurityProbe|SHA=ba7816bf|RNG=8|EC=true|CIPHER=jnode|KEYSTORE=true|TLS=TLSv1.2|SEC-DONE"
     "StreamProbe|StreamProbe|STREAM-START|STREAM-SORTED=[a, b, c]|STREAM-SUM=220|STREAM-COUNT=3|STREAM-FIND=c|STREAM-JOIN=b,a,c|STREAM-PART={false=[1, 3, 5], true=[2, 4, 6]}|ARRAYS-SORT=[1, 3, 5]|ARRAYS-PSORT=[1, 3, 4, 5]|STRING-JOIN=a-b-c|STREAM-DONE"
 )
 
