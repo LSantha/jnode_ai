@@ -800,13 +800,17 @@ public class IRControlFlowGraph<T> implements Iterable<IRBasicBlock<T>> {
             }
         }
         startBlock.setIDominator(null);
-        for (VmInterpretedExceptionHandler eh : bytecode.getExceptionHandlers()) {
-            IRBasicBlock block = getBasicBlock(eh.getHandlerPC());
+        final VmInterpretedExceptionHandler[] exceptionHandlers =
+            bytecode.getExceptionHandlerArray();
+        if (exceptionHandlers != null) {
+            for (VmInterpretedExceptionHandler eh : exceptionHandlers) {
+                IRBasicBlock block = getBasicBlock(eh.getHandlerPC());
             if (block != null && block.getIDominator() == null) {
                 IRBasicBlock pBlock = getBasicBlock(eh.getStartPC());
                 if (pBlock != null) {
                     block.setIDominator(pBlock.getIDominator());
                 }
+            }
             }
 
         }

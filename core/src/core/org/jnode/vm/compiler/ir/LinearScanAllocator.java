@@ -62,7 +62,18 @@ public class LinearScanAllocator<T> {
     }
 
     public void allocate() {
-        Arrays.sort(liveRanges);
+        // VM-internal sorts (see IRBasicBlockFinder.createBasicBlocks): the
+        // classlib sort would run during L2 compilation itself and recurse
+        // into a nested L2 compile.
+        for (int i = 1; i < liveRanges.length; i++) {
+            final LiveRange<T> lr = liveRanges[i];
+            int j = i - 1;
+            while (j >= 0 && liveRanges[j].compareTo(lr) > 0) {
+                liveRanges[j + 1] = liveRanges[j];
+                j--;
+            }
+            liveRanges[j + 1] = lr;
+        }
 
         int n = liveRanges.length;
         for (int i = 0; i < n; i += 1) {
@@ -109,16 +120,42 @@ public class LinearScanAllocator<T> {
                 } else {
                     lr.setLocation(new RegisterLocation<T>(reg));
                     active.add(lr);
-                    Collections.sort(active, endPointComparator);
+                    sortRanges(active, endPointComparator);
                 }
             }
         }
         // This sort is probably not necessary...
-        Collections.sort(spilledVariableList, new StorageSizeComparator<T>());
+        sortVariables(spilledVariableList, new StorageSizeComparator<T>());
         n = spilledVariableList.size();
         spilledVariables = new Variable[n];
         for (int i = 0; i < n; i += 1) {
             spilledVariables[i] = spilledVariableList.get(i);
+        }
+    }
+
+    private static <T> void sortRanges(java.util.List<LiveRange<T>> list,
+                                        java.util.Comparator<LiveRange<T>> cmp) {
+        for (int i = 1; i < list.size(); i++) {
+            final LiveRange<T> lr = list.get(i);
+            int j = i - 1;
+            while (j >= 0 && cmp.compare(list.get(j), lr) > 0) {
+                list.set(j + 1, list.get(j));
+                j--;
+            }
+            list.set(j + 1, lr);
+        }
+    }
+
+    private static <T> void sortVariables(java.util.List<Variable<T>> list,
+                                           java.util.Comparator<Variable<T>> cmp) {
+        for (int i = 1; i < list.size(); i++) {
+            final Variable<T> var = list.get(i);
+            int j = i - 1;
+            while (j >= 0 && cmp.compare(list.get(j), var) > 0) {
+                list.set(j + 1, list.get(j));
+                j--;
+            }
+            list.set(j + 1, var);
         }
     }
 

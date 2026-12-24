@@ -63,8 +63,21 @@ public class IRBasicBlockFinder<T> extends BytecodeVisitorSupport implements Com
      * @return the blocks.
      */
     public IRBasicBlock<T>[] createBasicBlocks() {
-        // Sort the blocks on start PC
-        Collections.sort(blocks, this);
+        // Sort the blocks on start PC. VM-internal insertion sort: running
+        // Collections.sort here executes the classlib's JDK 8 sort path
+        // (List.sort -> Arrays.sort -> ComparableTimSort), whose methods may
+        // need on-demand L2 compilation while this L2 compile is on the
+        // stack; the nested compile calls createBasicBlocks again and the
+        // recursion overflowed the stack during L2/L2 boot.
+        for (int i = 1; i < blocks.size(); i++) {
+            final IRBasicBlock<T> block = blocks.get(i);
+            int j = i - 1;
+            while (j >= 0 && compare(blocks.get(j), block) > 0) {
+                blocks.set(j + 1, blocks.get(j));
+                j--;
+            }
+            blocks.set(j + 1, block);
+        }
         // Create the array
         final IRBasicBlock<T>[] list = (IRBasicBlock<T>[]) blocks.toArray(new IRBasicBlock[blocks.size()]);
         // Set the EndPC's and flags

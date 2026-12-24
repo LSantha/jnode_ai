@@ -187,6 +187,21 @@ public final class VmByteCode extends AbstractCode {
      *
      * @return The handlers
      */
+    /**
+     * The interpreted exception handler table, or {@code null} when the
+     * method has none.
+     * <p>
+     * Compiler-internal callers use this array rather than the List accessor
+     * below: building the List wrapper ({@code Arrays.asList} /
+     * {@code Collections.emptyList}) while the L2 compiler builds an IR
+     * graph can first-touch a classlib class whose initialization needs a
+     * nested L2 compile; that compile builds an IR graph again and recursed
+     * to a stack overflow on the pure L2/L2 boot.
+     */
+    public VmInterpretedExceptionHandler[] getExceptionHandlerArray() {
+        return eTable;
+    }
+
     public List<VmInterpretedExceptionHandler> getExceptionHandlers() {
         if (eTable == null) {
             return Collections.emptyList();

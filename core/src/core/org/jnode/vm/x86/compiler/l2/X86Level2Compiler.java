@@ -159,10 +159,14 @@ public class X86Level2Compiler extends AbstractX86Compiler {
         // (dead or not: a label position needs no code).
         final HashSet<Integer> pendingBounds = new HashSet<Integer>();
         final VmByteCode bc = x86cg.getCurrentMethod().getBytecode();
-        for (VmInterpretedExceptionHandler eh : bc.getExceptionHandlers()) {
-            pendingBounds.add(Integer.valueOf(eh.getStartPC()));
-            pendingBounds.add(Integer.valueOf(eh.getEndPC()));
-            pendingBounds.add(Integer.valueOf(eh.getHandlerPC()));
+        final VmInterpretedExceptionHandler[] exceptionHandlers =
+            bc.getExceptionHandlerArray();
+        if (exceptionHandlers != null) {
+            for (VmInterpretedExceptionHandler eh : exceptionHandlers) {
+                pendingBounds.add(Integer.valueOf(eh.getStartPC()));
+                pendingBounds.add(Integer.valueOf(eh.getEndPC()));
+                pendingBounds.add(Integer.valueOf(eh.getHandlerPC()));
+            }
         }
         final X86CompilerHelper helper = x86cg.getHelper();
         final java.util.Map bcAddrs = cfg.getBcQuadAddresses();
