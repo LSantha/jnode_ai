@@ -45,9 +45,14 @@ class NativeMemoryImpl {
     /**
      * @see sun.management.MemoryImpl#getMemoryUsage0(boolean)
      */
-    private static MemoryUsage getMemoryUsage0(MemoryImpl instance, boolean arg1) {
-        //todo implement it
-        return null;
+    private static MemoryUsage getMemoryUsage0(MemoryImpl instance, boolean heap) {
+        if (!heap) {
+            return new MemoryUsage(0, 0, 0, 0);
+        }
+        final long total = org.jnode.vm.VmSystem.totalMemory();
+        final long free = org.jnode.vm.VmSystem.freeMemory();
+        final long used = total - free;
+        return new MemoryUsage(0, used, total, total);
     }
     /**
      * @see sun.management.MemoryImpl#setVerboseGC(boolean)

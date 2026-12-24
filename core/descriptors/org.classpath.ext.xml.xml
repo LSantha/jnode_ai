@@ -55,6 +55,7 @@
       <export name="com.sun.org.apache.xalan.internal.xsltc.runtime.output.*"/>
       <export name="com.sun.org.apache.xalan.internal.xsltc.trax.*"/>
       <export name="com.sun.org.apache.xalan.internal.xsltc.util.*"/>
+      <export name="com.sun.org.apache.xalan.internal.utils.*"/>
       <export name="com.sun.org.apache.xerces.internal.dom.*"/>
       <export name="com.sun.org.apache.xerces.internal.dom.events.*"/>
       <export name="com.sun.org.apache.xerces.internal.impl.*"/>
@@ -80,6 +81,7 @@
       <export name="com.sun.org.apache.xerces.internal.jaxp.validation.*"/>
       <export name="com.sun.org.apache.xerces.internal.parsers.*"/>
       <export name="com.sun.org.apache.xerces.internal.util.*"/>
+      <export name="com.sun.org.apache.xerces.internal.utils.*"/>
       <export name="com.sun.org.apache.xerces.internal.xinclude.*"/>
       <export name="com.sun.org.apache.xerces.internal.xni.*"/>
       <export name="com.sun.org.apache.xerces.internal.xni.grammars.*"/>
@@ -119,6 +121,7 @@
       <export name="com.sun.org.apache.xml.internal.security.transforms.params.*"/>
       <export name="com.sun.org.apache.xml.internal.security.utils.*"/>
       <export name="com.sun.org.apache.xml.internal.security.utils.resolver.*"/>
+      <export name="com.sun.org.apache.xml.internal.security.utils.resolver.implementations.*"/>
       <export name="com.sun.org.apache.xml.internal.serialize.*"/>
       <export name="com.sun.org.apache.xml.internal.serializer.*"/>
       <export name="com.sun.org.apache.xml.internal.serializer.utils.*"/>
