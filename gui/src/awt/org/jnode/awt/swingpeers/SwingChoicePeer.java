@@ -50,6 +50,9 @@ final class SwingChoicePeer extends SwingComponentPeer<Choice, SwingChoice> impl
             model.addElement(choice.getItem(i));
         }
         combo.setModel(model);
+        // Building the model auto-selects the first item; restore the
+        // AWT choice's actual selection.
+        combo.setSelectedIndex(choice.getSelectedIndex());
         SwingToolkit.add(choice, combo);
         SwingToolkit.copyAwtProperties(choice, combo);
     }

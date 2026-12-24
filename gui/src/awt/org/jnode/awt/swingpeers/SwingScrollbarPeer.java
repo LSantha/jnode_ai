@@ -22,6 +22,8 @@ package org.jnode.awt.swingpeers;
 
 import java.awt.AWTEvent;
 import java.awt.Scrollbar;
+import java.awt.event.AdjustmentEvent;
+import java.awt.event.AdjustmentListener;
 import java.awt.peer.ScrollbarPeer;
 import javax.swing.JScrollBar;
 
@@ -46,6 +48,29 @@ final class SwingScrollbarPeer extends SwingComponentPeer<Scrollbar, SwingScroll
         jsb.setUnitIncrement(sb.getUnitIncrement());
         setValues(sb.getValue(), sb.getVisibleAmount(), sb.getMinimum(), sb
             .getMaximum());
+        // JScrollBar does not dispatch adjustment events through
+        // processEvent, so forward them to the AWT scrollbar explicitly.
+        jsb.addAdjustmentListener(new AdjustmentListener() {
+            public void adjustmentValueChanged(AdjustmentEvent e) {
+                if (!peersValue) {
+                    peerSetValue(e.getValue());
+                    targetComponent.dispatchEvent(new AdjustmentEvent(
+                        targetComponent, e.getID(), e.getAdjustmentType(),
+                        e.getValue(), e.getValueIsAdjusting()));
+                }
+            }
+        });
+    }
+
+    private boolean peersValue = false;
+
+    void peerSetValue(int value) {
+        try {
+            peersValue = true;
+            targetComponent.setValue(value);
+        } finally {
+            peersValue = false;
+        }
     }
 
     /**

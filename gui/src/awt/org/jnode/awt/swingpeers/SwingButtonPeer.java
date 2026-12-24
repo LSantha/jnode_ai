@@ -192,7 +192,12 @@ final class SwingButton extends JButton implements ISwingPeer<Button> {
     @Override
     protected void fireActionPerformed(ActionEvent event) {
         super.fireActionPerformed(event);
-        awtComponent.dispatchEvent(SwingToolkit.convertEvent(event, awtComponent));
+        // The Swing event's command is the button model's, which is null
+        // here (the peer sets the text after construction); the AWT
+        // event must carry the AWT button's action command instead.
+        awtComponent.dispatchEvent(new ActionEvent(awtComponent, event.getID(),
+            awtComponent.getActionCommand(), event.getWhen(),
+            event.getModifiers()));
     }
 
     @Override

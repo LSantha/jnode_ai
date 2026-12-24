@@ -221,8 +221,10 @@ final class SwingCheckBox extends JCheckBox implements ISwingPeer<Checkbox> {
     @Override
     protected void fireItemStateChanged(ItemEvent event) {
         super.fireItemStateChanged(event);
-        awtComponent.dispatchEvent(SwingToolkit.convertEvent(event, awtComponent));
+        // Update the AWT state first: listeners querying getState()
+        // from the item event must see the new state, not the old one.
         peer.peerSetState(isSelected());
+        awtComponent.dispatchEvent(SwingToolkit.convertEvent(event, awtComponent));
     }
 
     /**
