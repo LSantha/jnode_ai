@@ -57,6 +57,7 @@ public class TCPSocketImpl extends SocketImpl implements TCPConstants {
      * Reuse address flag
      */
     private boolean reuseAddress = false;
+    private boolean tcpNoDelay = false;
 
     /**
      * The control block
@@ -243,6 +244,8 @@ public class TCPSocketImpl extends SocketImpl implements TCPConstants {
                 return controlBlock.getSendBufferSize();
             case SocketOptions.SO_TIMEOUT:
                 return timeout;
+            case SocketOptions.TCP_NODELAY:
+                return Boolean.valueOf(tcpNoDelay);
             default:
                 throw new SocketException("Option " + option_id +
                     " is not recognised or not implemented");
@@ -306,6 +309,11 @@ public class TCPSocketImpl extends SocketImpl implements TCPConstants {
                 case SocketOptions.SO_REUSEADDR:
                     if (val != null) {
                         reuseAddress = ((Boolean) val).booleanValue();
+                    }
+                    break;
+                case SocketOptions.TCP_NODELAY:
+                    if (val != null) {
+                        tcpNoDelay = ((Boolean) val).booleanValue();
                     }
                     break;
                 default:
