@@ -37,7 +37,14 @@ class NativeVM {
      * @see sun.misc.VM#latestUserDefinedLoader()
      */
     private static ClassLoader latestUserDefinedLoader() {
-        // JNode has a single system loader for application classes.
-        return ClassLoader.getSystemClassLoader();
+        Class<?>[] ctx = org.jnode.vm.VmSystem.getClassContext();
+        for (int i = 0; i < ctx.length; i++) {
+            Class<?> c = ctx[i];
+            if (!sun.reflect.MethodAccessor.class.isAssignableFrom(c) &&
+                    !sun.reflect.ConstructorAccessor.class.isAssignableFrom(c)) {
+                return c.getClassLoader();
+            }
+        }
+        return null;
     }
 }
