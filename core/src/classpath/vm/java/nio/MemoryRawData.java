@@ -54,6 +54,13 @@ public class MemoryRawData extends Pointer implements DirectBuffer {
     }
 
     /**
+     * @see sun.nio.ch.DirectBuffer#attachment()
+     */
+    public Object attachment() {
+        return resource;
+    }
+
+    /**
      * @see sun.nio.ch.DirectBuffer#viewedBuffer()
      */
     public Object viewedBuffer() {

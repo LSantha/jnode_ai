@@ -53,6 +53,10 @@ import java.net.SocketTimeoutException;
  */
 class NativeNet {
 
+    // Linux IPPROTO_IP / IP_MULTICAST_TTL option number (JDK 8's
+    // SocketOptionRegistry no longer exposes it as an int constant).
+    private static final int IP_MULTICAST_TTL = 33;
+
     /**
      * The java.net objects behind one descriptor.
      */
@@ -429,7 +433,7 @@ class NativeNet {
                 return (datagram != null) && datagram.getBroadcast() ? 1 : 0;
             case SocketOptions.SO_OOBINLINE:
                 return (socket != null) && socket.getOOBInline() ? 1 : 0;
-            case SocketOptionRegistry.IP_MULTICAST_TTL:
+            case IP_MULTICAST_TTL:
                 // java.net.DatagramSocket does not expose the TTL here, and
                 // multicast is not supported on JNode
                 throw new SocketException("Option " + opt + " not supported");
@@ -519,7 +523,7 @@ class NativeNet {
                     socket.setOOBInline(arg != 0);
                 }
                 return;
-            case SocketOptionRegistry.IP_MULTICAST_TTL:
+            case IP_MULTICAST_TTL:
                 // see getIntOption0: multicast is not supported on JNode
                 throw new SocketException("Option " + opt + " not supported");
             default:
