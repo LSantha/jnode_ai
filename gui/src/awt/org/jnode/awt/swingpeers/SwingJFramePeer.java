@@ -417,6 +417,11 @@ abstract class SwingJBaseWindowPeer<awtT extends Window, swingPeerT extends Swin
 final class SwingJFramePeer extends SwingJBaseWindowPeer<Frame, SwingJFrame>
     implements FramePeer, ISwingContainerPeer {
 
+    @Override
+    public void emulateActivation(boolean activate) {
+        // Not supported by the JNode desktop peers.
+    }
+
     /**
      * Initialize this instance.
      */

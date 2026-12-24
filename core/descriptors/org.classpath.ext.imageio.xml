@@ -39,6 +39,7 @@
       <export name="com.sun.imageio.plugins.gif.*"/>
       <export name="com.sun.imageio.plugins.png.*"/>
       <export name="com.sun.imageio.plugins.wbmp.*"/>
+      <export name="com.sun.imageio.plugins.jpeg.*"/>
 
       <export name="javax.imageio.*"/>
       <export name="javax.imageio.event.*"/>

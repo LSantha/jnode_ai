@@ -107,6 +107,11 @@ import sun.awt.image.ToolkitImage;
 @SharedStatics
 public abstract class JNodeToolkit extends ClasspathToolkit
     implements FrameBufferAPIOwner, ComponentFactory {
+    @Override
+    public boolean areExtraMouseButtonsEnabled() {
+        return false;
+    }
+
     protected static final Logger log = Logger.getLogger(JNodeToolkit.class);
 
     private final Object initCloseLock = new Object();

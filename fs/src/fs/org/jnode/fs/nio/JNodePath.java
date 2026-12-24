@@ -158,7 +158,8 @@ public final class JNodePath implements Path {
         }
         final int lastSeparator = path.lastIndexOf('/');
         if (lastSeparator < 0) {
-            return new JNodePath(fs, "");
+            // A single-segment relative path has no parent (JDK 8 Path contract).
+            return null;
         }
         if (lastSeparator == 0) {
             return new JNodePath(fs, SEPARATOR);

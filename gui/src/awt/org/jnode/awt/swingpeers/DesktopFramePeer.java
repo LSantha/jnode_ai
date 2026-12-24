@@ -805,6 +805,10 @@ final class DesktopFramePeer extends JNodeGenericPeer<SwingToolkit, DesktopFrame
         //TODO implement it
     }
 
+    public void updateAlwaysOnTopState() {
+        // Not supported by the JNode desktop peers.
+    }
+
     /**
      * jnode: OpenJDK 7 additions to ComponentPeer. The desktop frame has no
      * back buffer to flip, no z-order stacking and no per-peer graphics data.
