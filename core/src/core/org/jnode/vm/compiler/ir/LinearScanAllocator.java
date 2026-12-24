@@ -48,7 +48,7 @@ public class LinearScanAllocator<T> {
     private final Set<LiveRange<T>> forcedSpills;
 
     public LinearScanAllocator(LiveRange<T>[] liveRanges) {
-        this(liveRanges, Collections.<LiveRange<T>>emptySet());
+        this(liveRanges, new java.util.HashSet<LiveRange<T>>());
     }
 
     public LinearScanAllocator(LiveRange<T>[] liveRanges, Set<LiveRange<T>> forcedSpills) {
@@ -273,7 +273,7 @@ public class LinearScanAllocator<T> {
             // START address, so after a spill decision expireOldRange's
             // early-exit needs the end order (the victim choice above
             // scans for min cost and does not rely on it).
-            Collections.sort(active, endPointComparator);
+            sortRanges(active, endPointComparator);
         } else {
             lr.setLocation(new StackLocation<T>());
             this.spilledVariableList.add(lr.getVariable());
