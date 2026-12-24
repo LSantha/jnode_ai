@@ -33,6 +33,8 @@
 	  <export name="com.sun.beans.*"/>
 	  <export name="com.sun.beans.finder.*"/>
 	  <export name="com.sun.beans.decoder.*"/>
+	  <export name="com.sun.beans.util.*"/>
+	  <export name="com.sun.beans.infos.*"/>
 	  <export name="com.sun.java.util.jar.pack.*"/>
 	  <export name="com.sun.naming.internal.*"/>
 	  <export name="com.sun.nio.file.*"/>
