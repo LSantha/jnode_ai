@@ -135,9 +135,9 @@ class NativeClass {
     }
     
     /**
-     * @see java.lang.Class#getInterfaces()
+     * @see java.lang.Class#getInterfaces0()
      */
-    private static <T> Class<?>[] getInterfaces(Class<T> instance) {
+    private static <T> Class<?>[] getInterfaces0(Class<T> instance) {
 //        if (interfaces == null) {
             final ArrayList<Class<?>> list = new ArrayList<Class<?>>();
             final VmType<T> vmClass = getLinkedVmClass(instance);
@@ -197,9 +197,9 @@ class NativeClass {
     }
     
     /**
-     * @see java.lang.Class#getDeclaringClass()
+     * @see java.lang.Class#getDeclaringClass0()
      */
-    private static Class<?> getDeclaringClass(Class<?> instance) {
+    private static Class<?> getDeclaringClass0(Class<?> instance) {
         //todo implement it
         return null;
     }
@@ -254,9 +254,9 @@ class NativeClass {
     }
     
     /**
-     * @see java.lang.Class#getGenericSignature()
+     * @see java.lang.Class#getGenericSignature0()
      */
-    private static String getGenericSignature(Class<?> instance) {
+    private static String getGenericSignature0(Class<?> instance) {
         return VmType.fromClass(instance).getSignature();
     }
     
@@ -265,6 +265,14 @@ class NativeClass {
      */
     private static byte[] getRawAnnotations(Class<?> instance) {
         return VmType.fromClass(instance).getRawAnnotations();
+    }
+
+    /**
+     * @see java.lang.Class#getRawTypeAnnotations()
+     */
+    private static byte[] getRawTypeAnnotations(Class<?> instance) {
+        // JNode does not retain type annotations in VmType.
+        return null;
     }
     
     /**

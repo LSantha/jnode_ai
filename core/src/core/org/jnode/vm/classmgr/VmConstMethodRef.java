@@ -70,9 +70,9 @@ public class VmConstMethodRef extends VmConstMemberRef {
      */
     protected void doResolveMember(VmClassLoader clc) {
         final VmType vmClass = getConstClass().getResolvedVmClass();
-        if (vmClass.isInterface()) {
-            throw new IncompatibleClassChangeError(getClassName() + " must be a class");
-        }
+        // Java 8 allows invokespecial/invokestatic to call interface
+        // default/static methods through a CONSTANT_Methodref, so do not
+        // reject interface targets here.
         final VmMethod vmMethod = vmClass.getMethod(getName(), getSignature());
         if (vmMethod == null) {
             throw new NoSuchMethodError(toString() + " in class " + getClassName());

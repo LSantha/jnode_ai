@@ -538,6 +538,18 @@ public final class ClassDecoder {
      * @param cl
      * @return the bytecode
      */
+    private static void logNativeWarning(String message) {
+        try {
+            if (VmUtils.isRunningVm()) {
+                BootLogInstance.get().error(message);
+                return;
+            }
+        } catch (RuntimeException ignored) {
+            // no naming service on the host build JVM
+        }
+        System.err.println(message);
+    }
+
     private static VmByteCode getNativeCodeReplacement(VmMethod method,
                                                        VmClassLoader cl, boolean verbose) {
         final String className = method.getDeclaringClass().getName();
@@ -547,7 +559,7 @@ public final class ClassDecoder {
             nativeType = cl.loadClass(nativeClassName, false);
         } catch (ClassNotFoundException ex) {
             if (verbose) {
-                BootLogInstance.get().error("Native class replacement (" + nativeClassName
+                logNativeWarning("Native class replacement (" + nativeClassName
                     + ") not found");
             }
             return null;
@@ -562,7 +574,7 @@ public final class ClassDecoder {
 
         if (nativeMethod == null) {
             if (verbose) {
-                BootLogInstance.get().error("Native method replacement (" + method
+                logNativeWarning("Native method replacement (" + method
                     + ") not found");
             }
             return null;

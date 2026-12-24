@@ -59,12 +59,31 @@ public final class JNodeJavaLangAccess implements JavaLangAccess {
         return klass.getConstantPool();
     }
 
-    public void setAnnotationType(Class klass, AnnotationType type) {
-        klass.setAnnotationType(type);
+    public boolean casAnnotationType(Class<?> klass, AnnotationType oldType,
+                                     AnnotationType newType) {
+        return klass.casAnnotationType(oldType, newType);
     }
 
-    public AnnotationType getAnnotationType(Class klass) {
+    public AnnotationType getAnnotationType(Class<?> klass) {
         return klass.getAnnotationType();
+    }
+
+    public java.util.Map<Class<? extends java.lang.annotation.Annotation>,
+            java.lang.annotation.Annotation> getDeclaredAnnotationMap(Class<?> klass) {
+        return klass.getDeclaredAnnotationMap();
+    }
+
+    public byte[] getRawClassAnnotations(Class<?> klass) {
+        return klass.getRawAnnotations();
+    }
+
+    public byte[] getRawClassTypeAnnotations(Class<?> klass) {
+        return klass.getRawTypeAnnotations();
+    }
+
+    public byte[] getRawExecutableTypeAnnotations(
+            java.lang.reflect.Executable executable) {
+        return Class.getExecutableTypeAnnotationBytes(executable);
     }
 
     public <E extends Enum<E>> E[] getEnumConstantsShared(Class<E> klass) {
@@ -86,5 +105,18 @@ public final class JNodeJavaLangAccess implements JavaLangAccess {
 
     public StackTraceElement getStackTraceElement(Throwable t, int i) {
         return t.getStackTraceElement(i);
+    }
+
+    public String newStringUnsafe(char[] chars) {
+        return new String(chars, true);
+    }
+
+    public Thread newThreadWithAcc(Runnable target,
+                                   java.security.AccessControlContext acc) {
+        return new Thread(target, acc);
+    }
+
+    public void invokeFinalize(Object o) throws Throwable {
+        o.finalize();
     }
 }
