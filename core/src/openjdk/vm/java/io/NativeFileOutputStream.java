@@ -108,6 +108,21 @@ class NativeFileOutputStream {
     /**
      * @see FileOutputStream#open(String)
      */
+    private static void open(FileOutputStream stream, String name, boolean append)
+        throws FileNotFoundException {
+        final SecurityManager security = System.getSecurityManager();
+        if (security != null) {
+            security.checkWrite(name);
+        }
+        if (name == null) {
+            throw new NullPointerException();
+        }
+        connect(stream, name, append);
+    }
+
+    /**
+     * @see FileOutputStream#open(String)
+     */
     private static void open(FileOutputStream stream, String name) throws FileNotFoundException {
         final SecurityManager security = System.getSecurityManager();
         if (security != null) {
@@ -138,6 +153,21 @@ class NativeFileOutputStream {
      */
     private static void write(FileOutputStream stream, int b) throws IOException {
         getHandle(stream).write(b);
+    }
+
+    /**
+     * @see FileOutputStream#write(int, boolean)
+     */
+    private static void write(FileOutputStream stream, int b, boolean append) throws IOException {
+        getHandle(stream).write(b);
+    }
+
+    /**
+     * @see FileOutputStream#writeBytes(byte[], int, int)
+     */
+    private static void writeBytes(FileOutputStream stream, byte[] b, int off,
+                                   int len, boolean append) throws IOException {
+        writeBytes(stream, b, off, len);
     }
 
     /**

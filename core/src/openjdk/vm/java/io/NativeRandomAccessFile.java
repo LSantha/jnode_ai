@@ -167,6 +167,13 @@ class NativeRandomAccessFile {
     /**
      * @see RandomAccessFile#seek(long)
      */
+    private static void seek0(RandomAccessFile stream, long pos) throws IOException {
+        seek(stream, pos);
+    }
+
+    /**
+     * @see RandomAccessFile#seek(long)
+     */
     private static void seek(RandomAccessFile stream, long pos) throws IOException {
         if (pos < 0) {
             throw new IOException("Negative seek offset: " + pos);

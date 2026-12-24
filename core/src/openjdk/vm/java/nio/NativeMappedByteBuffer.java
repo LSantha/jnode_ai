@@ -45,21 +45,23 @@ class NativeMappedByteBuffer {
     /**
      * @see java.nio.MappedByteBuffer#isLoaded()
      */
-    private static boolean isLoaded0(MappedByteBuffer mbb, long address, long length) {
+    private static boolean isLoaded0(MappedByteBuffer mbb, long address,
+                                     long length, int pageCount) {
         return true;
     }
 
     /**
      * @see java.nio.MappedByteBuffer#load()
      */
-    private static int load0(MappedByteBuffer mbb, long address, long length, int pageSize) {
-        return 0;
+    private static void load0(MappedByteBuffer mbb, long address, long length) {
+        // no prefetch; JNode mapped buffers are read synchronously
     }
 
     /**
      * @see java.nio.MappedByteBuffer#force()
      */
-    private static void force0(MappedByteBuffer mbb, long address, long length) {
+    private static void force0(MappedByteBuffer mbb, java.io.FileDescriptor fd,
+                               long address, long length) {
         // JNode writes through on write; nothing to flush.
     }
 }

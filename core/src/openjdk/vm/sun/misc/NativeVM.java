@@ -32,4 +32,12 @@ class NativeVM {
         //todo what to do here?
         VM.booted();
     }
+
+    /**
+     * @see sun.misc.VM#latestUserDefinedLoader()
+     */
+    private static ClassLoader latestUserDefinedLoader() {
+        // JNode has a single system loader for application classes.
+        return ClassLoader.getSystemClassLoader();
+    }
 }
