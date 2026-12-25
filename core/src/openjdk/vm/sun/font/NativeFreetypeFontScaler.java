@@ -122,17 +122,17 @@ class NativeFreetypeFontScaler {
     }
 
     /**
-     * @see sun.font.FreetypeFontScaler#disposeNativeScaler(long)
+     * @see sun.font.FreetypeFontScaler#disposeNativeScaler(sun.font.Font2D, long)
      */
-    private static void disposeNativeScaler(FreetypeFontScaler instance, long arg1) {
-        FreetypeScalerImpl.disposeScaler(arg1);
+    private static void disposeNativeScaler(FreetypeFontScaler instance, Font2D arg1, long arg2) {
+        FreetypeScalerImpl.disposeScaler(arg2);
     }
 
     /**
-     * @see sun.font.FreetypeFontScaler#getGlyphCodeNative(long, char)
+     * @see sun.font.FreetypeFontScaler#getGlyphCodeNative(sun.font.Font2D, long, char)
      */
-    private static int getGlyphCodeNative(FreetypeFontScaler instance, long arg1, char arg2) {
-        return FreetypeScalerImpl.glyphCode(arg1, arg2);
+    private static int getGlyphCodeNative(FreetypeFontScaler instance, Font2D arg1, long arg2, char arg3) {
+        return FreetypeScalerImpl.glyphCode(arg2, arg3);
     }
 
     /**
