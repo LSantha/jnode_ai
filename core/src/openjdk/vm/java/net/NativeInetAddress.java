@@ -68,7 +68,7 @@ class NativeInetAddress {
         if (inaddr_any == null) {
             byte[] tmp = VMInetAddress.lookupInaddrAny();
             inaddr_any = new Inet4Address(null, tmp);
-            inaddr_any.hostName = inaddr_any.getHostName();
+            inaddr_any.holder().hostName = inaddr_any.getHostName();
         }
 
         return inaddr_any;
