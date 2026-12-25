@@ -133,6 +133,8 @@
       <export name="sun.net.spi.nameservice.dns.META-INF.services.*"/>      
       <exclude name="sun.net.ApplicationProxy*"/>
       <exclude name="sun.net.InetAddressCachePolicy"/>
+      <exclude name="sun.net.PortConfig"/>
+      <exclude name="sun.net.DefaultInterface"/>
       <exclude name="sun.net.www.protocol.http.InMemoryCookieStore"/>
       <exclude name="sun.net.spi.nameservice.NameService"/>
       <exclude name="sun.net.spi.nameservice.NameServiceDescriptor"/>
