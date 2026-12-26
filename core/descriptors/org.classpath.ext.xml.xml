@@ -116,6 +116,7 @@
       <export name="com.sun.org.apache.xml.internal.security.keys.storage.implementations.*"/>
       <export name="com.sun.org.apache.xml.internal.security.resource.schema.*"/>
       <export name="com.sun.org.apache.xml.internal.security.signature.*"/>
+      <export name="com.sun.org.apache.xml.internal.security.signature.reference.*"/>
       <export name="com.sun.org.apache.xml.internal.security.transforms.*"/>
       <export name="com.sun.org.apache.xml.internal.security.transforms.implementations.*"/>
       <export name="com.sun.org.apache.xml.internal.security.transforms.params.*"/>

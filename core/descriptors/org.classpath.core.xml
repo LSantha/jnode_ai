@@ -73,6 +73,9 @@
       <export name="sun.net.DefaultInterface"/>
       <export name="sun.net.idn.Punycode"/>
       <export name="sun.net.idn.StringPrep"/>
+      <export name="sun.net.idn.StringPrepDataReader"/>
+      <export name="sun.net.idn.UCharacterDirection"/>
+      <export name="sun.net.idn.UCharacterEnums"/>
       <export name="sun.net.util.*"/>
       <export name="sun.net.www.*"/>
       <export name="sun.net.www.protocol.file.*"/>

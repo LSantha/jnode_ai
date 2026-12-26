@@ -39,6 +39,7 @@
       <export name="com.sun.mirror.util.*"/>
       <export name="com.sun.source.tree.*"/>
       <export name="com.sun.source.util.*"/>
+      <export name="com.sun.source.doctree.*"/>
       <export name="com.sun.tools.apt.*"/>
       <export name="com.sun.tools.javac.*"/>
       <export name="com.sun.tools.javac.api.*"/>
@@ -48,6 +49,7 @@
       <export name="com.sun.tools.javac.jvm.*"/>
       <export name="com.sun.tools.javac.main.*"/>
       <export name="com.sun.tools.javac.model.*"/>
+      <export name="com.sun.tools.javac.nio.*"/>
       <export name="com.sun.tools.javac.parser.*"/>
       <export name="com.sun.tools.javac.processing.*"/>
       <export name="com.sun.tools.javac.resources.*"/>
@@ -56,6 +58,9 @@
       <export name="com.sun.tools.javac.tree.*"/>
       <export name="com.sun.tools.javac.util.*"/>
       <export name="com.sun.tools.javac.zip.*"/>
+      <export name="com.sun.tools.sjavac.*"/>
+      <export name="com.sun.tools.sjavac.comp.*"/>
+      <export name="com.sun.tools.sjavac.server.*"/>
       <export name="com.sun.javadoc.*"/>
       <export name="com.sun.tools.doclets.*"/>
       <export name="com.sun.tools.doclets.formats.html.*"/>
