@@ -217,11 +217,17 @@ jobs:
           # L2/L2 needs more heap than L1A: the compiler allocates IR/SSA for
           # the whole classlib during boot, and at 1024MB the guest thrashes
           # in <oom/><mark/><sweep/> loops instead of finishing (CI run
-          # 49100565064). 2048MB is the size the L2/L2 boot was verified with.
+          # 49100565064). 2048MB was the size the L2/L2 boot was originally
+          # verified with, but the classlib has grown since: at 2048MB the
+          # boot oom-livelocks in <oom/><mark/><sweep/> loops both during the
+          # L2 compile phase and at shutdown (CI run 51998527301; reproduced
+          # locally on 2026.12.27 with TCG and the exact CI flags, where
+          # 2048MB was still livelocked after 40min while 3072MB completed).
+          # 3072MB is the verified size now.
           # accel=kvm:tcg uses KVM when the runner offers it (the L2/L2 boot
           # takes ~2min there) and falls back to TCG otherwise, where the same
           # boot takes >10min (CI run 49103829361 timed out at 600s).
-          qemu-system-x86_64 -cdrom /tmp/jnode-ci-l2.iso -m 2048 -M pc,accel=kvm:tcg -cpu pentium -boot once=d,menu=off -net none -serial file:/tmp/com1-l2.txt -display none &
+          qemu-system-x86_64 -cdrom /tmp/jnode-ci-l2.iso -m 3072 -M pc,accel=kvm:tcg -cpu pentium -boot once=d,menu=off -net none -serial file:/tmp/com1-l2.txt -display none &
           qemu_pid=$!
           sleep 1
 
@@ -233,7 +239,17 @@ jobs:
           # >10min in CI run 49103829361, where the guest was still making
           # progress -- CD mounted, IDE devices found -- when the 600s timeout
           # killed it). 1800s covers the TCG case; with KVM it finishes in ~2min.
-          if timeout 1800s bash -c 'until grep -q -i "System has finished" /tmp/com1-l2.txt; do sleep 1; done'; then
+          # The wait also exits as soon as the guest dies (panic signature),
+          # so a crashed boot costs seconds instead of a full 1800s wait per
+          # attempt (on CI run 51998527301 an early int_die_halt crash
+          # surfaced only as a 60-min job cancellation).
+          rc=0
+          timeout 1800s bash -c 'while true; do
+            if grep -q -i "System has finished" /tmp/com1-l2.txt; then exit 0; fi
+            if grep -q -E "Real panic|int_die_halt" /tmp/com1-l2.txt; then exit 2; fi
+            sleep 1
+          done' || rc=$?
+          if [ "$rc" = 0 ]; then
             echo "Successfully booted JNode 32-bit L2/L2!"
             # A boot that reaches the shell is not enough for L2: also fail on
             # compiler errors/panics (the boot-l2.sh scoring), not just on the
@@ -248,7 +264,14 @@ jobs:
             exit 0
           fi
 
-          echo "L2/L2 boot failed or timed out on attempt $attempt!"
+          if [ "$rc" = 2 ]; then
+            echo "L2/L2 boot crashed (panic in boot log) on attempt $attempt - failing fast!"
+            kill $qemu_pid $tail_pid || true
+            wait $qemu_pid 2>/dev/null || true
+            continue
+          fi
+
+          echo "L2/L2 boot failed or timed out on attempt $attempt (rc=$rc)!"
           kill $qemu_pid $tail_pid || true
           wait $qemu_pid 2>/dev/null || true
         done
