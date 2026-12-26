@@ -636,3 +636,43 @@ no unfinished runner is retained, and the serial AOT oracle above is the
 current value-level proof. That probe shard and an optional CI matrix remain
 future work.
 
+2026-12-27 LOCAL/CLASSLIB REMOVED; HOST GATE GREEN ON CLASSLIB-2026.12.26_01
+=============================================================================
+Revalidating L2 after the classlib bumps (2026.12.25_01 -> 2026.12.26_01)
+turned the host gate red twice. Both reds were stale local artifacts, and
+neither was an L2 regression:
+
+1. Nine orphaned sun/font classes in core/build/classes (Dec 17 build) --
+   MemTrueTypeFont*, MemFontStrike, FreetypeScalerImpl* -- shadowed the jar
+   copies after bc2136598 moved those classes into the classlib. javac
+   resolved the stale MemTrueTypeFont (no load(String)) and the build phase
+   died; every other phase cascaded (regress-cls1225-host). Deleted after
+   verifying each against all/lib/classlib.jar.
+
+2. local/classlib, an unpacked Dec-12 classlib, was preferred over
+   all/lib/classlib.jar by every L2 host harness loader (L2TestVm,
+   L2Census, L2PipelineTest, L2Dump, IRTest, CompilerEval and the ten
+   tools/*Dump helpers) and on the regress.sh host classpath.
+   ca4d0323b (2026-12-24) renamed NativeClass.getInterfaces to
+   getInterfaces0 for the new classlib shape, so decoding the stale copy's
+   java.lang.Class (native getInterfaces, no getInterfaces0) threw
+   ClassFormatError and cascaded through t3, t1, alljunit and census
+   (regress-cls1226-host: probe shape 0/30, all census metrics missing).
+   Refreshing the directory from the jar turned the gate green
+   (regress-cls1226-host2, 2026-12-26), confirming the diagnosis.
+
+The convention itself was the hazard, so it is gone: local/classlib and its
+stale backup are deleted, and every harness, tool and script now reads the
+packed all/lib/classlib.jar only -- jar: URLs for the VmSystemClassLoader
+loaders, the jar path on host classpaths; census-wide.sh unpacks the jar to
+/tmp/census-classlib fresh on every run (the census scans a directory).
+Docs and the ANCHOR-L2-087 comments record the hazard; the anchor registry
+is regenerated.
+
+Guard (red -> green): with local/classlib deleted and the tree otherwise
+unchanged, the full host gate is red exactly as recorded above. After the
+change, the same gate with NO unpacked classlib anywhere is green:
+regress-noclasslib, 2026-12-27 -- build, anchors, t0, t3, t1, alljunit and
+census all PASS on classlib-2026.12.26_01, census OK=12197 FAILED=0,
+probe shape 30/30, all 17 census metrics 0. tools/build.sh compiles all
+24 tool classes and CompilerEval javacs clean from the jar-only classpaths.

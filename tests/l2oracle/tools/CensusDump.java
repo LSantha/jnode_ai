@@ -148,7 +148,7 @@ public class CensusDump {
         ArrayList urls = new ArrayList();
         urls.add(new File(root + "/core/build/classes").toURL());
         urls.add(new File(root + "/distr/build/classes").toURL());
-        urls.add(new File(root + "/local/classlib").toURL());
+        urls.add(new URL("jar:" + new File(root + "/all/lib/classlib.jar").toURL() + "!/"));
         File clib = new File(root + "/all/lib/classlib.jar");
         if (clib.exists()) urls.add(clib.toURL());
         File log4j = new File(root + "/core/lib/log4j-1.2.8.jar");

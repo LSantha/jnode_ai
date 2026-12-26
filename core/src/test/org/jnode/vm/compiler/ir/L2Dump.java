@@ -50,7 +50,7 @@ import org.jnode.vm.classmgr.VmByteCode;
  * <pre>
  * javac -cp core/build/classes:distr/build/classes -d /tmp/l2dump \
  *   core/src/test/org/jnode/vm/compiler/ir/L2Dump.java
- * java -cp /tmp/l2dump:core/build/classes:distr/build/classes:local/classlib \
+ * java -cp /tmp/l2dump:core/build/classes:distr/build/classes:all/lib/classlib.jar \
  *   org.jnode.vm.compiler.ir.L2Dump org.jnode.vm.compiler.ir.PrimitiveTest add [--ssa|--pre|--ir|--ranges]
  * </pre>
  *
@@ -72,7 +72,7 @@ public class L2Dump {
         java.util.ArrayList urls = new java.util.ArrayList();
         urls.add(new File(root + "/core/build/classes").toURL());
         urls.add(new File(root + "/distr/build/classes").toURL());
-        urls.add(new File(root + "/local/classlib").toURL());
+        urls.add(new URL("jar:" + new File(root + "/all/lib/classlib.jar").toURL() + "!/"));
         for (int i = 2; i < args.length; i++) {
             urls.add(new File(args[i]).toURL());
         }

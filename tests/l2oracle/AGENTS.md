@@ -200,11 +200,14 @@ symlinks for untracked per-machine tooling.
 | `tests/l2oracle/conf-x86/` | grub menu copy, `default 1` (all plugins). Use with `sh build.sh -Dmy-conf.dir=<abs path>/tests/l2oracle/conf-x86 <target>` for hands-off boots. |
 | `tests/l2oracle/conf-x86-tests/` | identical except `menu-cdrom.lst` `default 4`: the tests entry (`tests.jgz` = full + 15 test plugins). Live oracle/mauve legs boot it; its serial log is NOT exception-free -- see OPEN-BUGS F7 (NNF on every L1A boot, NPE/IAE modes on L2). `bootl2`/`aotoracle` boot conf-x86 instead. |
 
-Still gitignored and per-machine (do NOT move these): `local/classlib/`
-(unpacked pinned classlib for test bootstrapping; the harness falls back to
-`all/lib/classlib.jar` on fresh checkouts), `local/l2oracle/oracle-disk.vdi`
-(persistent JFAT oracle disk), and the rest of `local/` (scratch notes,
-machine-specific scripts).
+Still gitignored and per-machine (do NOT move these):
+`local/l2oracle/oracle-disk.vdi` (persistent JFAT oracle disk) and the rest
+of `local/` (scratch notes, machine-specific scripts). The former
+`local/classlib/` unpacked classlib is gone (removed 2026-12-27): it
+silently shadowed `all/lib/classlib.jar` with a copy that went stale after
+every classlib bump and broke the host gate (ClassFormatError on native
+methods whose replacements the tree had renamed, measured 2026-12-26). All
+harnesses and tools now read the packed jar only.
 
 ## Manual loop (CD-staged sources — preferred)
 

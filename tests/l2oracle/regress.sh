@@ -161,20 +161,14 @@ export HJSTAMP="$hjmaj.$hjmin"
 if [ "$hjmaj" -ge 9 ] || { [ "$hjmaj" -eq 1 ] && [ "$hjmin" -ge 9 ]; }; then
   mkdir -p "$VMCOMPAT/sun/reflect" "$VMCOMPAT/sun/misc"
   if [ ! -f "$VMCOMPAT/sun/reflect/ConstantPool.class" ]; then
-    # The shims live in local/classlib (gitignored dev artifact) or in the
-    # packed classlib jar; copy them out, do not build them (their
-    # signatures must stay the JDK-era ones the host code imports):
+    # The shims live in the packed classlib jar; copy them out, do not build
+    # them (their signatures must stay the JDK-era ones the host code imports):
     #   sun/reflect/ConstantPool   supertype of VmConstantPool
     #   sun/misc/ProxyGenerator*  ProxyFormGen proxy builder, removed from
     #                             jdk.unsupported in 11 (inner classes too)
-    if [ -f local/classlib/sun/reflect/ConstantPool.class ]; then
-      cp local/classlib/sun/reflect/ConstantPool.class "$VMCOMPAT/sun/reflect/"
-      cp local/classlib/sun/misc/ProxyGenerator*.class "$VMCOMPAT/sun/misc/" 2>/dev/null
-    else
-      rm -rf "$VMCOMPAT" && mkdir -p "$VMCOMPAT/sun/reflect" "$VMCOMPAT/sun/misc"
-      unzip -o -q all/lib/classlib.jar 'sun/reflect/ConstantPool.class' \
-        'sun/misc/ProxyGenerator*.class' -d "$VMCOMPAT" 2>/dev/null
-    fi
+    rm -rf "$VMCOMPAT" && mkdir -p "$VMCOMPAT/sun/reflect" "$VMCOMPAT/sun/misc"
+    unzip -o -q all/lib/classlib.jar 'sun/reflect/ConstantPool.class' \
+      'sun/misc/ProxyGenerator*.class' -d "$VMCOMPAT" 2>/dev/null
   fi
   if [ -f "$VMCOMPAT/sun/reflect/ConstantPool.class" ]; then
     # NB: JAVA_TOOL_OPTIONS does NOT carry --patch-module (the launcher
@@ -513,7 +507,7 @@ fetch() {
   done
   wc -l < "$_dest"
 }
-CP=core/build/testclasses:core/build/classes:local/classlib:core/lib/junit-4.5.jar
+CP=core/build/testclasses:core/build/classes:all/lib/classlib.jar:core/lib/junit-4.5.jar
 
 say "=== regress start label=$LABEL mode=$MODE phases=[$PHASES ] mauve=[$MAUVE_SUBS ] stall=${STALL}s"
 

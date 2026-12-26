@@ -54,7 +54,7 @@ public class Probe {
         ArrayList urls = new ArrayList();
         urls.add(new File(root + "/core/build/classes").toURL());
         urls.add(new File(root + "/distr/build/classes").toURL());
-        urls.add(new File(root + "/local/classlib").toURL());
+        urls.add(new URL("jar:" + new File(root + "/all/lib/classlib.jar").toURL() + "!/"));
         for (int i = 0; i < args.length; i++) {
             if (args[i].startsWith("--cpdir=")) {
                 urls.add(new File(args[i].substring(8)).toURL());

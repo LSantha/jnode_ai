@@ -15,12 +15,7 @@ cd "$ROOT"
 
 # Per-machine overrides (JDK, VM, instance): gitignored env.sh.
 [ -f "$ROOT/tests/l2oracle/env.sh" ] && . "$ROOT/tests/l2oracle/env.sh"
-# Unpacked classlib dir when present, else the tracked packed jar.
-if [ -d "$ROOT/local/classlib" ]; then
-  CLASSLIB=${CLASSLIB:-$ROOT/local/classlib}
-else
-  CLASSLIB=${CLASSLIB:-$ROOT/all/lib/classlib.jar}
-fi
+CLASSLIB=${CLASSLIB:-$ROOT/all/lib/classlib.jar}
 LOG="$1"; CLS="$2"; MTH="$3"; SIG="${4:-}"
 if [ -z "$LOG" ] || [ -z "$CLS" ] || [ -z "$MTH" ]; then
   echo "usage: tests/l2oracle/tools/kdb_eip.sh <kdb-log> <class> <method> [sigfilter]"; exit 2

@@ -102,7 +102,7 @@ public class BulkDump {
         ArrayList urls = new ArrayList();
         urls.add(new File(root + "/core/build/classes").toURL());
         urls.add(new File(root + "/distr/build/classes").toURL());
-        urls.add(new File(root + "/local/classlib").toURL());
+        urls.add(new URL("jar:" + new File(root + "/all/lib/classlib.jar").toURL() + "!/"));
         loader = new VmSystemClassLoader((URL[]) urls.toArray(new URL[urls.size()]), arch);
         new VmImpl("?", arch, loader.getSharedStatics(), true, loader, null);
         VmType.initializeForBootImage(loader);

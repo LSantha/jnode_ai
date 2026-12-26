@@ -8,15 +8,15 @@ narrow repro that runs in seconds and needs no chunk.
 ## The one command shape
 
 ```sh
-CP=core/build/testclasses:core/build/classes:local/classlib:core/lib/junit-4.5.jar
+CP=core/build/testclasses:core/build/classes:all/lib/classlib.jar:core/lib/junit-4.5.jar
 JARS="core/lib/mmtk/mmtk.jar core/lib/log4j-1.2.8.jar core/lib/junit-4.5.jar core/lib/jmock-1.0.1.jar"
 /home/levente/ext/prg/java/bin/java -Djnode.root=. -cp $CP \
   org.jnode.vm.compiler.ir.L2Census <staged-dir> /tmp/out.txt \
-  $JARS local/classlib /roots/one /roots/two
+  $JARS all/lib/classlib.jar /roots/one /roots/two
 ```
 
 The scanned dir comes first, then the four repo jars, then the extra
-roots that satisfy the method's dependencies (`local/classlib`,
+roots that satisfy the method's dependencies (`all/lib/classlib.jar`,
 `/tmp/jars/mauve`, `/tmp/opencode/cl`). **The extra roots matter**: without
 them a method can be skipped rather than compiled, and the repro silently
 reports `FAILED=0`.
@@ -48,7 +48,7 @@ failure.
 
 ```sh
 mkdir -p /tmp/rp/tm/java/awt/font
-cp local/classlib/java/awt/font/TextMeasurer*.class /tmp/rp/tm/java/awt/font/
+unzip -o -q all/lib/classlib.jar 'java/awt/font/TextMeasurer*.class' -d /tmp/rp/tm
 # then the command shape above with <staged-dir>=/tmp/rp/tm
 # => FAILED=1  java.awt.font.TextMeasurer#<clinit> :: java.lang.IllegalArgumentException
 ```

@@ -173,12 +173,7 @@ public class L2Census {
                 urls.add(extra.toURL());
             }
         }
-        File localClasslib = new File(root + "/local/classlib");
-        if (localClasslib.isDirectory()) {
-            urls.add(localClasslib.toURL());
-        } else {
-            urls.add(new URL("jar:" + new File(root + "/all/lib/classlib.jar").toURL() + "!/"));
-        }
+        urls.add(new URL("jar:" + new File(root + "/all/lib/classlib.jar").toURL() + "!/"));
         loader = new VmSystemClassLoader((URL[]) urls.toArray(new URL[urls.size()]), arch);
         // ANCHOR-L2-174: the standalone harness has no naming service, and
         // ClassDecoder.getNativeCodeReplacement() needs one -- it goes

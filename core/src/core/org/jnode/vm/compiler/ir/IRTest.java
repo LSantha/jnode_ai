@@ -148,7 +148,7 @@ public class IRTest {
         VmSystemClassLoader loader = new VmSystemClassLoader(new URL[]{
             new File("core/build/classes").toURL(),
             new File("distr/build/classes").toURL(),
-            new File("local/classlib").toURL()
+            new URL("jar:" + new File("all/lib/classlib.jar").toURL() + "!/")
         }, arch);
         new VmImpl("?", arch, loader.getSharedStatics(), true, loader, null);
         VmType.initializeForBootImage(loader);
@@ -318,7 +318,7 @@ public class IRTest {
         VmX86Architecture32 arch = new VmX86Architecture32();
         VmSystemClassLoader vmc = new VmSystemClassLoader(new URL[]{
             new File("core/build/classes").toURL(),
-            new File("local/classlib").toURL()
+            new URL("jar:" + new File("all/lib/classlib.jar").toURL() + "!/")
         }, arch);
         new VmImpl("?", arch, vmc.getSharedStatics(), true, vmc, null);
         VmType<?> type = vmc.loadClass(className, true);

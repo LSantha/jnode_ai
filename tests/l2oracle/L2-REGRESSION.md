@@ -15,16 +15,16 @@ Run after every backend edit, in this order. Java 1.6, from repo root:
 
 ```bash
 # T0 foundations (pure Java, ~seconds) — must be 17/17
-java -cp core/build/testclasses:core/build/classes:local/classlib:core/lib/junit-4.5.jar \
+java -cp core/build/testclasses:core/build/classes:all/lib/classlib.jar:core/lib/junit-4.5.jar \
   org.junit.runner.JUnitCore org.jnode.vm.compiler.ir.L2HostTest
 # T3 emitter modes (~seconds) — must be 14/14
-java -Djnode.root=. -cp core/build/testclasses:core/build/classes:local/classlib:core/lib/junit-4.5.jar \
+java -Djnode.root=. -cp core/build/testclasses:core/build/classes:all/lib/classlib.jar:core/lib/junit-4.5.jar \
   org.junit.runner.JUnitCore org.jnode.vm.compiler.ir.L2ModeMatrixTest
 ```
 
 Notes:
 
-- `local/classlib` on the classpath is load-bearing (`MagicPermission`
+- `all/lib/classlib.jar` on the classpath is load-bearing (`MagicPermission`
   lives only there); without it T3 fails with `ClassNotFoundException`
   before running a single test.
 - `core/build/testclasses` must be rebuilt after test-source edits
@@ -211,7 +211,7 @@ live. Land only after:
 ## 8. Validation log (2026-09-22, curator run)
 
 - `L2HostTest`: **OK 17/17** via §1 command. `L2ModeMatrixTest`: **OK
-  14/14** (needs `local/classlib` — verified load-bearing).
+  14/14** (needs `all/lib/classlib.jar` — verified load-bearing).
 - `L2PipelineTest` via direct `java` (+`distr/build/classes`):
   **26/27**, deterministic `testSSAVerifierCorpus` failure
   (`finallyThrowsLong`: post-deSSA read of `s4_8` flagged unwritten-on-path;

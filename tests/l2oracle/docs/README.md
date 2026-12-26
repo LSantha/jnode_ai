@@ -19,7 +19,7 @@ one workstation, so machine-specific values appear as placeholders:
 |---|---|
 | `$ROOT` | Repository root (the checkout). All repository references are relative to it. |
 | `$HJ`, `$JAVAC` | Host JDK `java`/`javac`. Set per machine in the gitignored `tests/l2oracle/env.sh` (see `../env.sh.example`); defaults to the JDK on `PATH`. |
-| `$CLASSLIB` | Unpacked classlib **directory** used for host-side probing/census. Unpack the tracked `all/lib/classlib.jar` (the harness uses `local/classlib` when present and otherwise falls back to that packed jar). |
+| `$CLASSLIB` | The packed classlib jar, `all/lib/classlib.jar`, used for host-side probing/census; the harnesses open it through `jar:` URLs. The former `local/classlib` unpacked directory is retired (stale-shadow hazard, removed 2026-12-27). |
 | `$WORK` | Scratch directory for guest logs and probe sources produced during a validation session. Not tracked; the conclusions are recorded in `PROGRESS.md`. |
 | `$JNODE_VM`, `$JNODE_L2_INSTANCE` | Test VM name and jnode-serial instance used for the guest legs (`jnode-vbox`, `jnode-serial`). |
 

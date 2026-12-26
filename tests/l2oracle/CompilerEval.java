@@ -2572,12 +2572,7 @@ public class CompilerEval {
                 }
             }
         }
-        File localClasslib = new File(root + "/local/classlib");
-        if (localClasslib.isDirectory()) {
-            urls.add(localClasslib.toURL());
-        } else {
-            urls.add(new URL("jar:" + new File(root + "/all/lib/classlib.jar").toURL() + "!/"));
-        }
+        urls.add(new URL("jar:" + new File(root + "/all/lib/classlib.jar").toURL() + "!/"));
         loader = new VmSystemClassLoader((URL[]) urls.toArray(new URL[urls.size()]), arch);
         try {
             InitialNaming.setNameSpace(new QuietNameSpace());

@@ -8,11 +8,7 @@ cd "$ROOT"
 # Per-machine overrides (JDK, VM, instance): gitignored env.sh.
 [ -f "$ROOT/tests/l2oracle/env.sh" ] && . "$ROOT/tests/l2oracle/env.sh"
 JAVAC=${JAVAC:-$(command -v javac)}
-if [ -d "$ROOT/local/classlib" ]; then
-  CLASSLIB=${CLASSLIB:-$ROOT/local/classlib}
-else
-  CLASSLIB=${CLASSLIB:-$ROOT/all/lib/classlib.jar}
-fi
+CLASSLIB=${CLASSLIB:-$ROOT/all/lib/classlib.jar}
 OUT="$ROOT/tests/l2oracle/tools/classes"
 mkdir -p "$OUT"
 CP="$ROOT/core/build/classes:$ROOT/distr/build/classes:$CLASSLIB"

@@ -129,18 +129,13 @@ public class L2PipelineTest {
 
     /**
      * Classpath for synthetic loaders: probe dir plus the standard roots.
-     * ANCHOR-L2-087: local/classlib is a gitignored developer artifact;
-     * fall back to the packed jar on fresh checkouts (CI).
+     * ANCHOR-L2-087: the packed all/lib/classlib.jar is the only classlib
+     * source; the former local/classlib unpacked copy was a stale-shadow
+     * hazard (see L2TestVm).
      */
     private static java.net.URL[] classlibUrls(java.io.File dir) throws Exception {
-        java.io.File localClasslib = new java.io.File("local/classlib");
-        java.net.URL classlibUrl;
-        if (localClasslib.isDirectory()) {
-            classlibUrl = localClasslib.toURL();
-        } else {
-            classlibUrl = new java.net.URL("jar:"
-                + new java.io.File("all/lib/classlib.jar").toURL().toString() + "!/");
-        }
+        final java.net.URL classlibUrl = new java.net.URL("jar:"
+            + new java.io.File("all/lib/classlib.jar").toURL().toString() + "!/");
         return new java.net.URL[]{dir.toURL(), new java.io.File("core/build/classes").toURL(),
             new java.io.File("distr/build/classes").toURL(), classlibUrl};
     }

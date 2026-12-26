@@ -19,10 +19,20 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$ROOT" || exit 2
 JAVAC=${JAVAC:-/home/levente/ext/prg/java/bin/java}
-CP=core/build/testclasses:core/build/classes:local/classlib:core/lib/junit-4.5.jar
+CP=core/build/testclasses:core/build/classes:all/lib/classlib.jar:core/lib/junit-4.5.jar
 JARS="core/lib/mmtk/mmtk.jar core/lib/log4j-1.2.8.jar core/lib/junit-4.5.jar core/lib/jmock-1.0.1.jar"
 EXTRA=${CENSUS_EXTRA_ROOTS:-"/tmp/jars/mauve /tmp/opencode/cl"}
-DIR=${CENSUS_DIR:-local/classlib}
+# The wide corpus is the packed classlib itself. The census scans a
+# directory of classes, so unpack the jar to a scratch dir fresh on every
+# run (the old local/classlib unpacking went stale after classlib bumps
+# and measured the wrong tree). Override with CENSUS_DIR to scan your own
+# directory.
+DIR=${CENSUS_DIR:-}
+if [ -z "$DIR" ]; then
+  DIR=/tmp/census-classlib
+  rm -rf "$DIR" && mkdir -p "$DIR"
+  unzip -q all/lib/classlib.jar -d "$DIR"
+fi
 OUT=${CENSUS_OUT:-/tmp/census-chunk}
 PREFIXES=${*:-"org. java. javax. sun. gnu. com. netscape."}
 # Run the chunks CONCURRENTLY: the box has 12 cores and each chunk is a
