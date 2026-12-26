@@ -36,7 +36,9 @@
       <export name="com.sun.codemodel.internal.util.*"/>
       <export name="com.sun.codemodel.internal.writer.*"/>
       <export name="com.sun.tools.internal.jxc.*"/>
-      <export name="com.sun.tools.internal.jxc.apt.*"/>
+      <export name="com.sun.tools.internal.jxc.api.*"/>
+      <export name="com.sun.tools.internal.jxc.api.impl.j2s.*"/>
+      <export name="com.sun.tools.internal.jxc.ap.*"/>
       <export name="com.sun.tools.internal.jxc.gen.config.*"/>
       <export name="com.sun.tools.internal.jxc.model.nav.*"/>
       <export name="com.sun.tools.internal.ws.*"/>
@@ -73,11 +75,9 @@
       <export name="com.sun.tools.internal.xjc.addon.locator.*"/>
       <export name="com.sun.tools.internal.xjc.addon.sync.*"/>
       <export name="com.sun.tools.internal.xjc.api.*"/>
-      <export name="com.sun.tools.internal.xjc.api.impl.j2s.*"/>
       <export name="com.sun.tools.internal.xjc.api.impl.s2j.*"/>
       <export name="com.sun.tools.internal.xjc.api.util.*"/>
       <export name="com.sun.tools.internal.xjc.generator.*"/>
-      <export name="com.sun.tools.internal.xjc.generator.annotation.ri.*"/>
       <export name="com.sun.tools.internal.xjc.generator.annotation.spec.*"/>
       <export name="com.sun.tools.internal.xjc.generator.bean.*"/>
       <export name="com.sun.tools.internal.xjc.generator.bean.field.*"/>
