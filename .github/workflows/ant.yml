@@ -120,14 +120,29 @@ jobs:
           echo "Starting JNode 32-bit in QEMU (attempt $attempt)"
           rm -f /tmp/com1.txt
           touch /tmp/com1.txt
-          qemu-system-x86_64 -cdrom /tmp/jnode-ci-32.iso -m 1024 -M pc -cpu pentium -boot once=d,menu=off -net none -serial file:/tmp/com1.txt -display none &
+          # The L1A boot also runs near the heap edge at 1024MB since the
+          # classlib grew: run 52020873021 hit the same shutdown livelock as
+          # the L2 boot (the serial-agent input pump queueing bytes against
+          # a full heap in <oom/><mark/><sweep/> loops; "System has finished"
+          # never reached). 2048MB matches the headroom fix that made
+          # boot32-L2 reliable (dba3c28e6c) and is well above what the L1A
+          # boot needs.
+          qemu-system-x86_64 -cdrom /tmp/jnode-ci-32.iso -m 2048 -M pc -cpu pentium -boot once=d,menu=off -net none -serial file:/tmp/com1.txt -display none &
           qemu_pid=$!
           sleep 1
 
           tail -f /tmp/com1.txt &
           tail_pid=$!
 
-          if timeout 300s bash -c 'until grep -q -i "System has finished" /tmp/com1.txt; do sleep 1; done'; then
+          # Fail the attempt fast if the guest dies (panic signature) instead
+          # of waiting out the 300s (same fast-fail as the L2 boot test).
+          rc=0
+          timeout 300s bash -c 'while true; do
+            if grep -q -i "System has finished" /tmp/com1.txt; then exit 0; fi
+            if grep -q -E "Real panic|int_die_halt" /tmp/com1.txt; then exit 2; fi
+            sleep 1
+          done' || rc=$?
+          if [ "$rc" = 0 ]; then
             echo "Successfully booted JNode 32-bit!"
             if grep -q "Unbalanced item handling" /tmp/com1.txt; then
               echo "Unbalanced item handling detected in boot log!"
@@ -139,7 +154,14 @@ jobs:
             exit 0
           fi
 
-          echo "32-bit boot failed or timed out on attempt $attempt!"
+          if [ "$rc" = 2 ]; then
+            echo "32-bit boot crashed (panic in boot log) on attempt $attempt - failing fast!"
+            kill $qemu_pid $tail_pid || true
+            wait $qemu_pid 2>/dev/null || true
+            continue
+          fi
+
+          echo "32-bit boot failed or timed out on attempt $attempt (rc=$rc)!"
           kill $qemu_pid $tail_pid || true
           wait $qemu_pid 2>/dev/null || true
         done
