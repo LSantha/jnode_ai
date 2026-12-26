@@ -116,7 +116,8 @@
 	<property name="oncrpc.jar" value="${root.dir}/net/lib/oncrpc.jar"/>
 	<property name="telnetd.jar" value="${root.dir}/distr/lib/telnetd.jar" />
 	<property name="commons-logging.jar" value="${root.dir}/distr/lib/commons-logging.jar" />
-	<property name="bcel.jar" value="${root.dir}/distr/lib/bcel-5.2.jar" />
+	<property name="bcel.jar" value="${root.dir}/distr/lib/bcel-6.10.0.jar" />
+	<property name="commons-lang3.jar" value="${root.dir}/distr/lib/commons-lang3-3.14.0.jar" />
 	<property name="bsf.jar" value="${root.dir}/distr/lib/bsf.jar" />
 	<property name="jawk.jar" value="${root.dir}/distr/lib/jawk-1.02.jar"/>
 	<property name="jetty.jar" value="${root.dir}/distr/lib/jetty-6.1.5.jar" />
@@ -146,7 +147,7 @@
 	<property name="js.jar" value="${root.dir}/shell/lib/rhino1.6r5-jsr223.jar"/>
 
 	<!-- libraries needed to check plugin dependencies -->
-	<property name="bcel-5.1.jar" value="${root.dir}/builder/lib/bcel-5.1.jar" />
+	<property name="bcel-6.10.0.jar" value="${root.dir}/builder/lib/bcel-6.10.0.jar" />
 
 	<!-- lists of plugins to use while booting -->
 	<property name="default-plugin-list" value="${root.dir}/all/conf/default-plugin-list.xml"/>
@@ -205,7 +206,8 @@
 		<pathelement location="${jnode-cli.jar}"/>
 		<pathelement location="${thinlet.jar}"/>
 		<pathelement location="${jnode-textui.jar}"/>
-		<pathelement location="${bcel-5.1.jar}"/>
+		<pathelement location="${bcel-6.10.0.jar}"/>
+		<pathelement location="${root.dir}/builder/lib/commons-lang3-3.14.0.jar"/>
 		<path refid="cp"/>
 	</path>
 
@@ -465,6 +467,7 @@
 			<libalias name="telnetd.jar" alias="${telnetd.jar}"/>
 			<libalias name="commons-logging.jar" alias="${commons-logging.jar}"/>
 			<libalias name="bcel.jar" alias="${bcel.jar}"/>
+			<libalias name="commons-lang3.jar" alias="${commons-lang3.jar}"/>
 			<libalias name="bsf.jar" alias="${bsf.jar}"/>
 			<libalias name="jawk.jar" alias="${jawk.jar}"/>
 			<libalias name="jetty.jar" alias="${jetty.jar}"/>
@@ -661,7 +664,8 @@ clean             Remove all intermediate build results.
 
 	<path id="cp-javadoc">
 		<path refid="cp"/>
-		<pathelement location="${bcel-5.1.jar}"/>
+		<pathelement location="${bcel-6.10.0.jar}"/>
+		<pathelement location="${root.dir}/builder/lib/commons-lang3-3.14.0.jar"/>
 		<pathelement location="${nanoxml-java.jar}"/>
 	</path>
 

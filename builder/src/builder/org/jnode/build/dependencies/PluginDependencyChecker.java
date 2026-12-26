@@ -8,22 +8,23 @@
  * by the Free Software Foundation; either version 2.1 of the License, or
  * (at your option) any later version.
  *
- * This library is distributed in the hope that it will be useful, but 
+ * This library is distributed in the hope that it will be useful, but
  * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
- * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public 
+ * or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Lesser General Public
  * License for more details.
  *
  * You should have received a copy of the GNU Lesser General Public License
- * along with this library; If not, write to the Free Software Foundation, Inc., 
+ * along with this library; If not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
- 
+
 package org.jnode.build.dependencies;
 
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -43,12 +44,11 @@ import org.apache.bcel.classfile.Constant;
 import org.apache.bcel.classfile.ConstantClass;
 import org.apache.bcel.classfile.ConstantNameAndType;
 import org.apache.bcel.classfile.ConstantPool;
+import org.apache.bcel.classfile.ClassParser;
 import org.apache.bcel.classfile.Field;
 import org.apache.bcel.classfile.JavaClass;
 import org.apache.bcel.classfile.Method;
 import org.apache.bcel.generic.Type;
-import org.apache.bcel.util.ClassPath;
-import org.apache.bcel.util.SyntheticRepository;
 import org.apache.tools.ant.BuildException;
 import org.apache.tools.ant.DirectoryScanner;
 import org.apache.tools.ant.types.FileSet;
@@ -504,23 +504,52 @@ public class PluginDependencyChecker extends AbstractPluginTask {
                 if (!entry.isDirectory() && entryName.endsWith(classSuffix)) {
                     String name = entryName.substring(0, entryName.length()
                         - classSuffix.length());
-                    if (name.indexOf(".") != -1) {
-                        System.err.println(name);
-                    }
                     name = name.replace('/', '.');
                     name = name.replace('\\', '.');
+                    // module-info is a JPMS descriptor, not a runtime class dependency
+                    if (name.equals("module-info") || name.endsWith(".module-info")) {
+                        continue;
+                    }
                     containedClasses.add(name);
                 }
             }
         }
 
         private void initUsedClasses(JarFile jarFile) {
-            SyntheticRepository repository = SyntheticRepository.getInstance(new ClassPath(jarFile.getName()));
+            // Parse every class straight out of this plugin's own jar. Never
+            // resolve through BCEL's ClassPath/SyntheticRepository: BCEL 6.x's
+            // ClassPath.getInputStream() consults the JVM's classloader
+            // (getResourceAsStream) before the configured entries, so on a
+            // JDK 8 host any class that also exists in rt.jar
+            // (com.sun.org.apache.bcel.internal, com.sun.org.apache.xerces,
+            // com.sun.xml.internal.ws, ...) is analyzed from the JDK's copy
+            // instead of this jar's copy, inventing dependencies on
+            // JDK-internal APIs the plugin does not really use.
             for (String className : containedClasses) {
+                String entryName = className.replace('.', '/') + classSuffix;
+                JarEntry entry = jarFile.getJarEntry(entryName);
+                if (entry == null) {
+                    // entry names that did not survive the name
+                    // normalization in initContainedClasses
+                    continue;
+                }
+                InputStream is = null;
                 try {
-                    analyzeClass(className, repository.loadClass(className));
-                } catch (ClassNotFoundException cnfe) {
-                    cnfe.printStackTrace();
+                    is = jarFile.getInputStream(entry);
+                    analyzeClass(className, new ClassParser(is, entryName).parse());
+                } catch (org.apache.bcel.classfile.ClassFormatException e) {
+                    System.err.println("WARNING: skipping unparseable class " +
+                        className + ": " + e.getMessage());
+                } catch (IOException e) {
+                    System.err.println("WARNING: could not read class " +
+                        className + ": " + e.getMessage());
+                } finally {
+                    if (is != null) {
+                        try {
+                            is.close();
+                        } catch (IOException ignored) {
+                        }
+                    }
                 }
             }
         }

@@ -22,13 +22,16 @@
 
 <plugin id="org.apache.commons.bcel"
        name="commons-bcel"
-       version="5.2"
+       version="6.10.0"
        license-name="apache2.0"
 	   provider-name="apache commons"
-	   provider-url="http://commons.apache.org/commons-bcel/">
+	   provider-url="https://commons.apache.org/proper/commons-bcel/">
 
   <runtime>
     <library name="bcel.jar">
+      <export name="*"/>
+    </library>
+    <library name="commons-lang3.jar">
       <export name="*"/>
     </library>
   </runtime>
