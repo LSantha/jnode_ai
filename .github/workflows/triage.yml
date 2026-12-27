@@ -67,41 +67,63 @@ jobs:
             core.info('Model selection: role=triage model=' + sel.model + ' variant=' + sel.variant);
             core.exportVariable('SELECTED_MODEL', sel.model);
             core.exportVariable('SELECTED_VARIANT', sel.variant);
-      - name: 'Preflight: action release endpoint'
-        id: preflight
-        timeout-minutes: 2
-        run: |
-          remaining=$(curl -sS --max-time 60 https://api.github.com/rate_limit | jq -r '.resources.core.remaining')
-          echo "anonymous GitHub API rate limit remaining: $remaining"
-          if [ -z "$remaining" ] || [ "$remaining" = "null" ]; then
-            echo "::error::could not read anonymous rate limit"
-            exit 1
-          fi
-          if [ "$remaining" -le 1 ]; then
-            echo "::error::anonymous GitHub API rate limit exhausted (remaining=$remaining, threshold <= 1)"
-            exit 1
-          fi
-
+      # The v1 opencode action (anomalyco/opencode/github) is discontinued for
+      # the v2 CLI: `opencode github run` has no `github` subcommand there,
+      # and the opencode.ai install channel switched from the legacy v1 CLI
+      # to v2 mid-December 2026, breaking every agent run. The official v2 CI
+      # pattern is `opencode run --standalone` inside the job
+      # (https://opencode.ai/docs/cli/commands#run), so the agent runs the
+      # CLI directly, pinned to a stable release. The v1 integration's
+      # comment posting is replaced by the post-response step below, and
+      # its anonymous api.github.com version fetch (the reason the preflight
+      # existed) is gone with it.
+      - name: Cache opencode (pinned 2.6.7)
+        id: cache_opencode
+        uses: actions/cache@v4
+        with:
+          path: ~/.opencode/bin
+          key: opencode-${{ runner.os }}-${{ runner.arch }}-2.6.7
+      - name: Install opencode (pinned 2.6.7)
+        if: steps.cache_opencode.outputs.cache-hit != 'true'
+        shell: bash
+        run: curl -fsSL https://opencode.ai/install | bash -s -- --version 2.6.7
+      - name: Add opencode to PATH
+        shell: bash
+        run: echo "$HOME/.opencode/bin" >> $GITHUB_PATH
       - name: Run opencode triage
-        if: steps.preflight.outcome == 'success'
         id: run_agent
         timeout-minutes: 15
-        uses: anomalyco/opencode/github@v1.19.6
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENCODE_RUN_PROMPT: "You are triaging JNode GitHub issue #${{ github.event.issue.number }}. Load the jnode-triage-issue skill and execute it end to end: kind/area label audit first, then exactly one report opening with '## Triage' and the completed skill template, then the body addendum. Do not call gh issue comment for the report; return the report as your final response and the GitHub action will post it. No preamble, no environment commentary, no branches, commits, pushes, or pull requests. Do not post a completion summary, status update, acknowledgement, or follow-up comment. After applying labels and writing the addendum, return the single report and stop."
+        run: |
+          if [ -n "$SELECTED_VARIANT" ]; then
+            MODEL_SPEC="$SELECTED_MODEL#$SELECTED_VARIANT"
+          else
+            MODEL_SPEC="$SELECTED_MODEL"
+          fi
+          echo "Running opencode run --standalone --auto --archived (model: $MODEL_SPEC)"
+          opencode run --standalone --auto --archived --format json \
+            --model "$MODEL_SPEC" "$OPENCODE_RUN_PROMPT" \
+            | tee "$RUNNER_TEMP/opencode-agent.ndjson"
+      - name: Post agent response as comment
+        if: steps.run_agent.outcome == 'success'
+        env:
+          OPENCODE_RESPONSE_FILE: ${{ runner.temp }}/opencode-agent.ndjson
+        uses: actions/github-script@v7
         with:
-          model: ${{ env.SELECTED_MODEL }}
-          variant: ${{ env.SELECTED_VARIANT }}
-          use_github_token: true
-          prompt: "You are triaging JNode GitHub issue #${{ github.event.issue.number }}. Load the jnode-triage-issue skill and execute it end to end: kind/area label audit first, then exactly one report opening with '## Triage' and the completed skill template, then the body addendum. Do not call gh issue comment for the report; return the report as your final response and the GitHub action will post it. No preamble, no environment commentary, no branches, commits, pushes, or pull requests. Do not post a completion summary, status update, acknowledgement, or follow-up comment. After applying labels and writing the addendum, return the single report and stop."
+          github-token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          script: |
+            const postResponse = require('./.github/scripts/opencode-post-response.js');
+            await postResponse({ github, context, core });
 
       - name: Apply agent/* label and close if work-product is the comment
         if: success() || failure() || cancelled()
         env:
           PREV_CONCLUSION: ${{ steps.run_agent.outcome }}
-          PREFLIGHT_OUTCOME: ${{ steps.preflight.outcome }}
         uses: actions/github-script@v7
         with:
           github-token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
