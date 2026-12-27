@@ -89,7 +89,6 @@ public class TaskBar extends JPanel {
         setBorder(new BevelBorder(BevelBorder.RAISED));
         startButton = new JButton("JNode", new ImageIcon(Desktop.loadImage("jnode_icon.png")));
         startButton.setToolTipText("JNode Menu");
-        startButton.setBorder(new EmptyBorder(1, 3, 1, 3));
 
         add(startButton, BorderLayout.WEST);
         startMenu = new JPopupMenu();
@@ -445,7 +444,10 @@ public class TaskBar extends JPanel {
         private TimerTask task;
 
         Clock() {
-            setBorder(new EmptyBorder(1, 1, 1, 5));
+            // Centered with symmetric insets (the old
+            // (1,1,1,5) border left-aligned the digits).
+            setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
+            setBorder(new EmptyBorder(1, 6, 1, 6));
             timer = new Timer(true);
             startTimer();
         }
