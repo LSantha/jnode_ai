@@ -426,8 +426,11 @@ public final class MethodInliner {
     }
 
     /**
-     * The two calibrated readers: a static call to either is the start of
-     * a chain whose frame count is baked into a constant skip.
+     * The calibrated depth readers: a static call to any of them is the
+     * start of a chain whose frame count is baked into a constant skip.
+     * ANCHOR-L2-260: getRawClassContext joins the set -- it backs the
+     * JDK 8 @CallerSensitive no-arg Reflection.getCallerClass(), whose
+     * frame model dies the same way if a splice removes a link.
      *
      * @param className declaring class name of the referenced method
      * @param methodName referenced method name
@@ -438,6 +441,9 @@ public final class MethodInliner {
             return "sun.reflect.Reflection".equals(cls);
         }
         if ("getRealClassContext".equals(methodName)) {
+            return "org.jnode.vm.VmSystem".equals(cls);
+        }
+        if ("getRawClassContext".equals(methodName)) {
             return "org.jnode.vm.VmSystem".equals(cls);
         }
         return false;

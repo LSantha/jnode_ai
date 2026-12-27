@@ -40,17 +40,35 @@ class NativeReflection {
     }
 
     /**
-     * No-arg variant used by {@code MethodHandles.lookup()} (Java 8 API).
-     * Returns the class of the caller of the caller of this method.
+     * No-arg variant of the JDK 8 @CallerSensitive API
+     * (Reflection.getCallerClass()). The callers that matter:
+     * java.lang.reflect.Method.invoke (member access check),
+     * MethodHandles.lookup, sun.misc.Unsafe.getUnsafe, Class.forName,
+     * Class.newInstance and the reflective member operations. Each expects
+     * the class of ITS OWN caller, i.e. raw context [3] below.
+     *
+     * <p>ANCHOR-L2-260: this must read the RAW class context.
+     * getRealClassContext() elides every java.lang.reflect.Method.invoke
+     * and org.jnode.vm.VmReflection.invoke frame -- the right shape for
+     * the old depth-calibrated getCallerClass(int) API, but wrong here:
+     * when the @CallerSensitive caller is Method.invoke itself, its frame
+     * is elided, every index shifts up by one, and [3] returns the caller
+     * of the caller. Measured 2026-12-27 on classlib-2026.12.26_01:
+     * gnu.testlet.java.lang.Class.init check 13 threw
+     * IllegalAccessException in the Method.invoke access check
+     * (PluginTestHarness seen instead of the testlet), identically on L1A
+     * and L2; the host JDK 1.8.0_271 is 15/15 green.
      *
      * @see Reflection#getCallerClass()
      */
     static Class<?> getCallerClass() {
-        // getRealClassContext()[0] is this native stub's frame,
-        // [1] is sun.reflect.Reflection.getCallerClass(),
-        // [2] is the caller of getCallerClass() (e.g. MethodHandles.lookup()),
-        // [3] is the class we need.
-        final Class<?>[] ctx = VmSystem.getRealClassContext();
+        // getRawClassContext()[0] is the walk frame (VmSystem itself),
+        // [1] is sun.reflect.Reflection.getCallerClass() -- the frame this
+        // stub's replacement body executes in,
+        // [2] is the @CallerSensitive caller of getCallerClass() (e.g.
+        // Method.invoke, MethodHandles.lookup()),
+        // [3] is that method's own caller -- the class we need.
+        final Class<?>[] ctx = VmSystem.getRawClassContext();
         return ctx[Math.min(3, ctx.length - 1)];
     }
 

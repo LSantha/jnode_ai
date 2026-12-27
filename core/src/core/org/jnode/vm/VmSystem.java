@@ -593,6 +593,71 @@ public final class VmSystem {
     }
 
     /**
+     * Gets the current stack trace as an array of classes, INCLUDING every
+     * java.lang.reflect.Method.invoke() and org.jnode.vm.VmReflection.invoke()
+     * frame.
+     *
+     * <p>ANCHOR-L2-260: the JDK 8 @CallerSensitive API
+     * (sun.reflect.Reflection.getCallerClass(), no argument) needs the
+     * physical frame layout. When its caller is Method.invoke itself, that
+     * frame must be visible at index [2] so that index [3] is the
+     * @CallerSensitive method's own caller. getRealClassContext() elides
+     * the Method.invoke/VmReflection.invoke frames -- the correct shape
+     * for the old depth-calibrated getCallerClass(int) API, but wrong here:
+     * the elision shifted every index up by one, and Method.invoke's
+     * member access check read the caller of the caller. Measured
+     * 2026-12-27 on classlib-2026.12.26_01:
+     * gnu.testlet.java.lang.Class.init check 13 reflectively invoked a
+     * member of its package-private nested interface; the check saw
+     * PluginTestHarness (the outer reflective caller, different package)
+     * instead of the testlet (same package, allowed) and threw
+     * IllegalAccessException -- identically on L1A and L2, so not a
+     * codegen issue; host JDK 1.8.0_271 is 15/15 green on that testlet.
+     *
+     * <p>NOTE: same inline-walk constraint as getClassContext; the walk
+     * below must stay inlined in this method. Routing it through a helper
+     * shifts every frame by one and silently corrupts caller sensitivity.
+     * Depth alignment of the returned array is load-bearing, and the
+     * inliner must refuse to splice frames out of any chain reaching it
+     * (MethodInliner.isDepthReader).
+     */
+    public static Class[] getRawClassContext() {
+        final VmStackReader reader = VmProcessor.current().getArchitecture()
+            .getStackReader();
+        final VmThread current = VmThread.currentThread();
+        final VmStackFrameEnumerator sfEnum = new VmStackFrameEnumerator(reader,
+            VmMagic.getCurrentFrame(), null,
+            VmThread.stackLow(current), VmThread.stackHigh(current));
+        final VmStackFrame[] frames = new VmStackFrame[VmThread.STACKTRACE_LIMIT];
+        int count = 0;
+        try {
+            while (sfEnum.isValid() && count < frames.length) {
+                frames[count] = new VmStackFrame(sfEnum.getMethod(),
+                    sfEnum.getProgramCounter(), sfEnum.getFramePtr());
+                count++;
+                sfEnum.next();
+            }
+        } catch (Throwable t) {
+            // Keep the frames collected so far (partial context), the same
+            // truncation policy as getRealClassContext.
+        }
+        final Class[] result = new Class[count];
+        int raw_count = 0;
+        for (int i = 0; i < count; i++) {
+            final VmMethod method = frames[i].getMethod();
+            if (method != null) {
+                result[raw_count++] = method.getDeclaringClass().asClass();
+            }
+        }
+        if (raw_count != count) {
+            final Class[] compact = new Class[raw_count];
+            System.arraycopy(result, 0, compact, 0, raw_count);
+            return compact;
+        }
+        return result;
+    }
+
+    /**
      * Do nothing, until interrupted by an interrupts.
      */
     public static void idle() {
