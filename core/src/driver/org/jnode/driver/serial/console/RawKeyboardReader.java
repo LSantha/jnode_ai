@@ -50,9 +50,21 @@ public class RawKeyboardReader extends KeyboardReader {
 
     private static final Logger log = Logger.getLogger(RawKeyboardReader.class);
 
+    /**
+     * Upper bound for the pending input backlog. When nobody drains the
+     * queue (no shell is reading, e.g. during system shutdown) the queue
+     * must not grow without limit: an unbounded backlog keeps allocating
+     * against a nearly full heap and livelocks the GC in repeated
+     * oom/mark/sweep cycles, so the shutdown never completes. 4096 bytes
+     * is far beyond any interactive input; excess input is dropped.
+     */
+    private static final int QUEUE_LIMIT = 4096;
+
     private final SerialPortAPI serialPort;
     private final TextConsole agentConsole;
     private final LinkedList<Byte> queue = new LinkedList<Byte>();
+    private volatile boolean running = true;
+    private Thread pumpThread;
 
     public RawKeyboardReader(SerialPortAPI serialPort, TextConsole console) {
         // Pass null for KeyboardHandler to avoid allocating event queues
@@ -61,6 +73,7 @@ public class RawKeyboardReader extends KeyboardReader {
         this.agentConsole = console;
         Thread pump = new Thread(new InputPump(), "serial-agent-input-pump");
         pump.setDaemon(true);
+        pumpThread = pump;
         pump.start();
     }
 
@@ -71,7 +84,7 @@ public class RawKeyboardReader extends KeyboardReader {
     private final class InputPump implements Runnable {
         public void run() {
             boolean failureLogged = false;
-            while (true) {
+            while (running) {
                 try {
                     int b = serialPort.readSingle();
                     if (b == -1) {
@@ -84,7 +97,9 @@ public class RawKeyboardReader extends KeyboardReader {
                         fireControlKey(KeyEvent.VK_Z, (char) 0x1A);
                     } else {
                         synchronized (queue) {
-                            queue.addLast(Byte.valueOf((byte) b));
+                            if (queue.size() < QUEUE_LIMIT) {
+                                queue.addLast(Byte.valueOf((byte) b));
+                            }
                             queue.notify();
                         }
                     }
@@ -181,6 +196,14 @@ public class RawKeyboardReader extends KeyboardReader {
 
     @Override
     public void close() throws IOException {
-        // No-op for raw port reader
+        // Stop the pump thread: readSingle() returns -1 once interrupted
+        // (waitForLSR bails out), so the pump exits its loop. Without this
+        // the pump keeps queueing bytes against a nearly full heap while
+        // the rest of the system is shutting down.
+        running = false;
+        final Thread pump = pumpThread;
+        if (pump != null) {
+            pump.interrupt();
+        }
     }
 }
