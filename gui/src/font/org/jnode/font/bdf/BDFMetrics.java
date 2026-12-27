@@ -76,9 +76,10 @@ public class BDFMetrics {
     public int charWidth(char ch) {
         BDFGlyph g = font.getGlyph(ch);
         if (g != null) {
-            BDFParser.Rectangle r = g.getBbx();
-            r.width = (r.width + 1) & ~1;
-            return r.width;
+            // Advance width (DWIDTH), matching BDFTextRenderer's
+            // pen movement and charsWidths below - not the BBX
+            // ink-box width.
+            return g.getDWidth().width;
         }
         return 0;
     }

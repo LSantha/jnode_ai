@@ -289,6 +289,10 @@ public final class VmSystem {
         res.put("file.separator", "/");
 //        res.put("file.encoding", "ISO-8859-1");
         res.put("java.awt.graphicsenv", "org.jnode.awt.JNodeGraphicsEnvironment");
+        // Upstream FontManagerFactory defaults to sun.awt.X11FontManager,
+        // which is not shipped; JNode's concrete SunFontManager fills the
+        // platform hooks and the OS registers the shipped faces.
+        res.put("sun.font.fontmanager", "sun.font.JNodeFontManager");
         //todo
 //        res.put("java.awt.printerjob", "");
         //todo

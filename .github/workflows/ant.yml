@@ -29,9 +29,43 @@ jobs:
     - name: Install system dependencies
       run: sudo apt-get update && sudo apt-get install -y nasm yasm
 
+    # The agent workflows restore both entries below from their exact keys,
+    # but their issue_comment runs cannot save caches ("cache write denied:
+    # token has no writable scopes"), so a save-capable push/PR run has to
+    # write them (#1010). Restore + install-on-miss mirror opencode.yml; on a
+    # hit the install is skipped and the post-job save is a no-op.
+    - name: Cache opencode (pinned 2.6.7)
+      id: cache_opencode
+      uses: actions/cache@v4
+      with:
+        path: ~/.opencode/bin
+        key: opencode-${{ runner.os }}-${{ runner.arch }}-2.6.7
+    - name: Install opencode (pinned 2.6.7)
+      if: steps.cache_opencode.outputs.cache-hit != 'true'
+      shell: bash
+      run: curl -fsSL https://opencode.ai/install | bash -s -- --version 2.6.7
+
+    # Capture the agent workflows' ISO key BEFORE the build: the build
+    # generates .java files under */build/gen*, so a hashFiles taken after it
+    # would differ from the pre-build hash opencode.yml computes (its cache
+    # step runs before its own build) and the saved entry would never match
+    # the key agent runs restore from.
+    - name: Record agent ISO cache key
+      id: iso-cache-key
+      run: echo "key=jnode-iso-${{ hashFiles('**/*.java', '**/build.xml', 'build.sh') }}" >> "$GITHUB_OUTPUT"
+
     - name: Build ISO and compile tests
       run: |
-        ./build.sh clean -Dbuild.properties.file=../.github/qemu/jnode.properties cd-x86-combined-lite regression-tests native-method-check
+        ./build.sh clean -Dbuild.properties.file=../.github/qemu/jnode.properties cd-x86-combined-lite cd-x86-lite regression-tests native-method-check
+
+    # actions/cache/save, not actions/cache: this job never reads the lite ISO
+    # back, and a restoring step would download the previous entry over the
+    # image just built. The key is the one opencode.yml's restore step uses.
+    - name: Save agent lite ISO cache
+      uses: actions/cache/save@v4
+      with:
+        path: all/build/cdroms/jnode-x86-lite.iso
+        key: ${{ steps.iso-cache-key.outputs.key }}
 
     - name: Upload build artifacts
       uses: actions/upload-artifact@v4
