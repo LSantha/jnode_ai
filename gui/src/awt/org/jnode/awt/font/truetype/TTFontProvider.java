@@ -102,10 +102,9 @@ public class TTFontProvider extends AbstractFontProvider<TTFFont, TTFFontData> {
         final boolean wantBold =
             (font.getStyle() & Font.BOLD) == Font.BOLD;
         final String family = font.getFamily();
-        final boolean wantMono = family != null
-            && (family.toLowerCase().contains("mono")
-                || family.toLowerCase().contains("fixed")
-                || family.toLowerCase().contains("dialoginput"));
+        final boolean wantMono = isMonoName(family)
+            || isMonoName(font.getName())
+            || isMonoName(font.getFontName());
 
         TTFFont best = null;
         long bestScore = Long.MAX_VALUE;
@@ -132,6 +131,15 @@ public class TTFontProvider extends AbstractFontProvider<TTFFont, TTFFontData> {
             }
         }
         return best;
+    }
+
+    private static boolean isMonoName(String name) {
+        if (name == null) {
+            return false;
+        }
+        final String lower = name.toLowerCase();
+        return lower.contains("mono") || lower.contains("fixed")
+            || lower.contains("dialoginput");
     }
 
     

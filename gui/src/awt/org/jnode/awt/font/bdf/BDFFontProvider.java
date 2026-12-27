@@ -232,13 +232,22 @@ public class BDFFontProvider extends AbstractFontProvider<BDFFont, BDFFontContai
     /**
      * Is a monospaced font requested? Covers the logical families
      * (Monospaced, DialogInput) as well as classic XLFD "Fixed" names.
+     * The requested face name is checked as well: an unknown family
+     * like "Liberation Sans Mono" resolves through the classlib
+     * Font2D fallback to the logical family "dialog", which would
+     * otherwise lose the "mono" hint.
      */
     private boolean wantsMono(Font font) {
-        final String family = font.getFamily();
-        if (family == null) {
+        return isMonoName(font.getFamily())
+            || isMonoName(font.getName())
+            || isMonoName(font.getFontName());
+    }
+
+    private static boolean isMonoName(String name) {
+        if (name == null) {
             return false;
         }
-        final String lower = family.toLowerCase();
+        final String lower = name.toLowerCase();
         return lower.contains("mono") || lower.contains("fixed")
             || lower.contains("dialoginput");
     }
