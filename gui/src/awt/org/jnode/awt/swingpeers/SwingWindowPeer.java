@@ -43,15 +43,70 @@ final class SwingWindowPeer extends SwingBaseWindowPeer<Window, SwingWindow>
         // the normal damage rect on hide leaves an edge strip of
         // the old popup behind after a submenu switch. Repaint
         // the desktop area expanded by that margin on hide.
+        // Track last shown bounds: at hide time getBounds() may
+        // already reflect the post-hide reset, making the damage
+        // rect below smaller than the painted popup area.
+        final java.awt.Rectangle[] lastBounds = { new java.awt.Rectangle() };
         peerComponent.addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                lastBounds[0].setBounds(peerComponent.getBounds());
+            }
+
+            @Override
+            public void componentMoved(java.awt.event.ComponentEvent e) {
+                lastBounds[0].setBounds(peerComponent.getBounds());
+            }
+
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                lastBounds[0].setBounds(peerComponent.getBounds());
+            }
+
+            @Override
             public void componentHidden(java.awt.event.ComponentEvent e) {
-                final java.awt.Rectangle r = peerComponent.getBounds();
+                final java.awt.Rectangle r = (lastBounds[0].width > 0
+                        && lastBounds[0].height > 0)
+                    ? new java.awt.Rectangle(lastBounds[0])
+                    : peerComponent.getBounds();
                 final javax.swing.JDesktopPane desktop =
                     peerComponent.getDesktopPane();
                 if (desktop != null) {
                     desktop.repaint(Math.max(0, r.x - 8), Math.max(0, r.y - 8),
                         r.width + 16, r.height + 16);
+                }
+                // A popup anchored at the taskbar (start menu)
+                // extends a few rows below the desktop pane's
+                // bottom edge, over the taskbar top border. The
+                // desktop repaint above clips to the desktop
+                // bounds, so those rows were never damaged and
+                // the popup's bottom edge remained as a leftover
+                // strip after the first popup close. Damage the
+                // desktop frame's root pane (which owns the
+                // taskbar) as well - NOT peerComponent's root
+                // pane, which is the internal frame's own and
+                // clips the damage to the iframe rect.
+                final javax.swing.JRootPane root =
+                    (desktop != null) ? desktop.getRootPane() : null;
+                if (root != null) {
+                    // Deferred: a synchronous flush here would
+                    // still see this frame visible and repaint
+                    // the popup on top of the cleared strip.
+                    // NOTE: directly painting the taskbar child
+                    // also clears the strip but breaks all
+                    // subsequent taskbar painting in this VM
+                    // (blank taskbar), so it is not used; with
+                    // correct (last-shown) bounds this root
+                    // repaint reaches the taskbar rows.
+                    final java.awt.Rectangle damage =
+                        new java.awt.Rectangle(Math.max(0, r.x - 8),
+                            Math.max(0, r.y - 8), r.width + 16, r.height + 16);
+                    javax.swing.SwingUtilities.invokeLater(new Runnable() {
+                        public void run() {
+                            root.repaint(damage.x, damage.y,
+                                damage.width, damage.height);
+                        }
+                    });
                 }
             }
         });
