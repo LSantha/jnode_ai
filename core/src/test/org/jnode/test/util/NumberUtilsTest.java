@@ -64,6 +64,13 @@ public class NumberUtilsTest {
     }
 
     @Test
+    public void testToStringMaxFractionLengthSentinel() throws Exception {
+        assertEquals("15.2365", NumberUtils.toString(15.2365f, Integer.MAX_VALUE));
+        assertEquals("42.0", NumberUtils.toString(42.0f, Integer.MAX_VALUE));
+        assertEquals("-15.2365", NumberUtils.toString(-15.2365f, Integer.MAX_VALUE));
+    }
+
+    @Test
     public void testToStringNeg() throws Exception {
         String result = NumberUtils.toString(-15.2365f, 2);
         assertEquals("-15.23", result);
@@ -289,6 +296,18 @@ public class NumberUtilsTest {
         assertEquals("1.1 mb", NumberUtils.toBinaryByte(1234567, 1).toLowerCase());
         assertEquals("1.17 mb", NumberUtils.toBinaryByte(1234567, 2).toLowerCase());
         assertEquals("1.177 mb", NumberUtils.toBinaryByte(1234567, 3).toLowerCase());
+    }
+
+    @Test
+    public void testToDecimalByteMaxFractionLengthSentinel() {
+        assertEquals("1.234567 mb", NumberUtils.toDecimalByte(1234567, Integer.MAX_VALUE).toLowerCase());
+        assertEquals("1.048576 mb", NumberUtils.toDecimalByte(1048576, Integer.MAX_VALUE).toLowerCase());
+    }
+
+    @Test
+    public void testToBinaryByteMaxFractionLengthSentinel() {
+        assertEquals("1.0 kb", NumberUtils.toBinaryByte(1024, Integer.MAX_VALUE).toLowerCase());
+        assertEquals("1.1773748 mb", NumberUtils.toBinaryByte(1234567, Integer.MAX_VALUE).toLowerCase());
     }
 
     @Test
