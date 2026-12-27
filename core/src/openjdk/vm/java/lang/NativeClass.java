@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import org.jnode.vm.VmSystem;
 import org.jnode.vm.SoftByteCodes;
 import org.jnode.vm.classmgr.VmType;
+import org.jnode.vm.classmgr.NotResolvedYetException;
 import org.jnode.vm.classmgr.VmClassLoader;
 import org.jnode.vm.classmgr.VmArrayClass;
 import org.jnode.vm.classmgr.VmMethod;
@@ -138,17 +139,48 @@ class NativeClass {
      * @see java.lang.Class#getInterfaces0()
      */
     private static <T> Class<?>[] getInterfaces0(Class<T> instance) {
-//        if (interfaces == null) {
-            final ArrayList<Class<?>> list = new ArrayList<Class<?>>();
-            final VmType<T> vmClass = getLinkedVmClass(instance);
-            final int cnt = vmClass.getNoInterfaces();
+        // ANCHOR-L2-261: getInterfaces must return the DIRECTLY declared
+        // interfaces in class-file order (JVMS 4.1, the interfaces table).
+        // This used to walk the transitive allInterfaceTable, which VmType
+        // builds from a HashSet -- its iteration order follows identity
+        // hashes, so the result changed with the heap layout of the boot
+        // image. Measured 2026-12-27: on a rebuilt image
+        // gnu.testlet.java.lang.Class.ClassTest check 1 flipped from
+        // [Cloneable, Serializable, Testlet] to [Testlet, Cloneable,
+        // Serializable] and failed the identity check against
+        // Class.forName results, identically on two fresh boots; earlier
+        // images had matched the declaration order only by hash luck, and
+        // the host JDK 1.8.0_271 passes. The declared table keeps the
+        // class-file order and makes the result deterministic across
+        // images and GC states. The closure stays in allInterfaceTable for
+        // field/method lookup and the IMT.
+        //
+        // A class CAN be queried here before it reaches the DEFINED state,
+        // where VmImplementedInterface.getResolvedVmClass() still throws
+        // NotResolvedYetException: the old closure path answered empty for
+        // such types, and a strict declared read here throws instead --
+        // measured 2026-12-27, both compilers: the kernel-command-line
+        // `run` died silently during boot, its buffered results.txt never
+        // reached the FAT, and the boot stalled right after "Configuring
+        // loopback" (the agent shell stayed alive, so it was the blocked
+        // command, not a dead VM). Fall back to the closure table for the
+        // not-yet-defined case; once defined, the declared path is exact.
+        final VmType<T> vmClass = getLinkedVmClass(instance);
+        final int cnt = vmClass.getNoDeclaredInterfaces();
+        try {
+            final Class<?>[] list = new Class<?>[cnt];
             for (int i = 0; i < cnt; i++) {
-                list.add(vmClass.getInterface(i).asClass());
+                list[i] = vmClass.getDeclaredInterface(i).asClass();
             }
-//            interfaces = list;
-//        }
-//        return (Class[]) interfaces.toArray(new Class[interfaces.size()]);
-        return list.toArray(new Class[list.size()]);
+            return list;
+        } catch (NotResolvedYetException ex) {
+            final int allCnt = vmClass.getNoInterfaces();
+            final Class<?>[] all = new Class<?>[allCnt];
+            for (int i = 0; i < allCnt; i++) {
+                all[i] = vmClass.getInterface(i).asClass();
+            }
+            return all;
+        }
     }
     
     /**

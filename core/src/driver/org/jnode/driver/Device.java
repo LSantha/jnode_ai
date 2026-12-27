@@ -216,15 +216,44 @@ public class Device implements ResourceOwner {
             throw new IllegalArgumentException("API interface must be an interface");
         }
         apis.put(apiInterface, apiImplementation);
-        final Class[] interfaces = apiInterface.getInterfaces();
-        if (interfaces != null) {
-            for (Class intf : interfaces) {
-                if (DeviceAPI.class.isAssignableFrom(intf)) {
-                    if (!apis.containsKey(intf)) {
-                        apis.put((Class<? extends DeviceAPI>) intf, apiImplementation);
-                    }
+        // ANCHOR-L2-261: Class.getInterfaces() follows the JDK contract:
+        // it returns the DIRECTLY declared interfaces only. It used to
+        // return JNode's transitive allInterfaceTable, and this walk
+        // silently relied on that, registering every ancestor API (e.g.
+        // IDEDeviceAPI -> PartitionableBlockDeviceAPI -> BlockDeviceAPI ->
+        // DeviceAPI) from a single level of results. With the declared-only
+        // contract the walk stopped one level deep: BlockDeviceAPI was
+        // never registered on the IDE disk, the partition driver died in
+        // MappedBlockDeviceSupport with "BlockDeviceAPI not found on
+        // device", earlymount skipped the FAT, and the autonomous boot
+        // neither ran autorun.ini nor halted (measured 2026-12-27 by
+        // `device start hda` on the broken image). Compute the transitive
+        // closure here instead, the way JDK code always has: recursively
+        // over Class.getInterfaces().
+        registerAncestorAPIs(apiInterface, apiImplementation);
+    }
+
+    /**
+     * Register the implementation for every ancestor API interface of
+     * {@code intf} that is not already registered. Recurses through the
+     * declared interfaces, so API hierarchies deeper than one level are
+     * covered without relying on Class.getInterfaces() being transitive.
+     *
+     * @param intf the API interface just registered
+     * @param impl its implementation
+     */
+    private void registerAncestorAPIs(Class<?> intf, DeviceAPI impl) {
+        final Class[] parents = intf.getInterfaces();
+        if (parents == null) {
+            return;
+        }
+        for (Class parent : parents) {
+            if (DeviceAPI.class.isAssignableFrom(parent)) {
+                if (!apis.containsKey(parent)) {
+                    apis.put((Class<? extends DeviceAPI>) parent, impl);
                 }
             }
+            registerAncestorAPIs(parent, impl);
         }
     }
 

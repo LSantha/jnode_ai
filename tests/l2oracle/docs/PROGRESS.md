@@ -676,3 +676,63 @@ regress-noclasslib, 2026-12-27 -- build, anchors, t0, t3, t1, alljunit and
 census all PASS on classlib-2026.12.26_01, census OK=12197 FAILED=0,
 probe shape 30/30, all 17 census metrics 0. tools/build.sh compiles all
 24 tool classes and CompilerEval javacs clean from the jar-only classpaths.
+2026-12-27 GUEST REVALIDATION ON CLASSLIB-2026.12.26_01; THREE VM FIXES
+=============================================================================
+The official 12-shard PR gate on a fresh attested L2/L2 image (built from
+626584770 + the jar-only tree) collected 593/593 results. Eight shards
+matched the Dec-17 baseline exactly; four carried result changes, every
+one of them compiler-independent (L1A and L2 byte-identical on the changed
+testlets, single- and pair-class differentials) -- zero L2 codegen
+regressions. One real VM bug, one latent VM bug it exposed, and one
+framework consumer both had in common:
+
+1. Class.init 14/1 -> 13/1 with IllegalAccessException at check 13.
+   ANCHOR-L2-260: the JDK-8 no-arg Reflection.getCallerClass() read the
+   invoke-elided class context, so when its @CallerSensitive caller was
+   Method.invoke itself the answer shifted one frame too deep
+   (PluginTestHarness instead of the testlet). New raw (non-elided) walk
+   in VmSystem.getRawClassContext, the no-arg bridge switched to it, and
+   the inliner depth-reader set extended. Host JDK 1.8.0_271 is 15/15;
+   both compilers returned exactly to the 14/1@13 baseline shape with no
+   exception.
+
+2. ClassTest test_getInterfaces check 1 flipped with the image layout.
+   ANCHOR-L2-261: Class.getInterfaces0 walked the transitive
+   allInterfaceTable -- HashSet-ordered, so identity hashes decided the
+   order and any bootimage change could flip it. Now reads the declared
+   interface table (class-file order, VmType.getDeclaredInterface), with
+   a not-yet-defined fallback to the old closure.
+
+3. The declared-only semantics broke the boot. Device.registerAPI
+   registered ancestor APIs (IDEDeviceAPI -> PartitionableBlockDeviceAPI
+   -> BlockDeviceAPI) by silently relying on the old TRANSITIVE
+   getInterfaces; with declared-only semantics BlockDeviceAPI never
+   reached the IDE disk, IDEDiskPartitionDriver died in
+   MappedBlockDeviceSupport, earlymount skipped the FAT and the
+   autonomous boot never ran autorun.ini nor halted -- five boots of
+   fixed images looked "wedged at Configuring loopback" while the boot
+   had in fact simply finished without a halt. Diagnosed live on the
+   idle guest (device start hda printed the full chain); registerAPI now
+   computes its own recursive ancestor closure, JDK-style. Earlymount,
+   halts and the driver stack are fully restored. A first attempt that
+   blamed a Device-not-a-partition race was REVERTED: no such window
+   exists (devices only become visible after startDevice inside
+   register), and the retry was masking the deterministic failure for 30s.
+
+VALIDATION: host gate green after every step (labels getcaller-fix,
+getifaces-fix, getifaces-fix2, earlymount-fix, deviceapi-fix). Pair runs
+on both compilers byte-identical: ClassTest 56/13 with test_getInterfaces
+green, Class.init 14/1@13, earlymount OK, guest halts in ~30s. Shard-003
+re-run: PASS, 50/50 results, all baseline-matched (manifest in
+/tmp/opencode/l2-cls1226-pr-shards/shard-003). Shards 006/007/008 remain
+red ONLY on the library-alignment deltas (DecimalFormat.format 119/1,
+AcuniaArrayListTest 156/5, SimpleDateFormat.parse 24/0 fully green,
+SimpleDateFormat.regress ['0'], Calendar.set ok 39/0) -- the host JDK
+fails the same regressed checks, so those are reviewed-baseline updates,
+not bugs.
+
+INFRA: run_mauve reuses fat_ci.vdi paths; a recreated VDI with a new UUID
+collides with the stale VirtualBox media registry entry and startvm fails
+with stderr swallowed -- the run then burns its full timeout and reports
+verdict=MISSING. Closing the medium before reruns fixes it; a hardening
+patch (closemedium + unsilenced storageattach/startvm) is proposed.

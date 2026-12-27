@@ -10,7 +10,7 @@ at the listed location plus the commit that introduced it
 fail when the fix is reverted (see AGENTS.md, "every fix ships with a
 regression guard").
 
-173 anchors indexed; 90 with a named guard, 83 with a commit link.
+174 anchors indexed; 90 with a named guard, 84 with a commit link.
 
 | Anchor | Summary (from the code comment) | Source | Guard | Commit |
 |---|---|---|---|---|
@@ -51,7 +51,7 @@ regression guard").
 | ANCHOR-L2-084 | byte source via SR1 (EAX); the | core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:4758<br>core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:8012 (+1) |  |  |
 | ANCHOR-L2-085 | record every definition so loop-carried ranges span | core/src/core/org/jnode/vm/compiler/ir/Variable.java:47<br>core/src/core/org/jnode/vm/compiler/ir/LiveRange.java:46 (+1) |  |  |
 | ANCHOR-L2-086 | spill homes are JVM slots, not variables. Base the | core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:359 |  |  |
-| ANCHOR-L2-087 | the packed all/lib/classlib.jar is the only classlib | core/src/test/org/jnode/vm/compiler/ir/L2PipelineTest.java:132<br>core/src/test/org/jnode/vm/compiler/ir/L2TestVm.java:53 |  |  |
+| ANCHOR-L2-087 | the packed all/lib/classlib.jar is the only classlib | core/src/test/org/jnode/vm/compiler/ir/L2PipelineTest.java:132<br>core/src/test/org/jnode/vm/compiler/ir/L2TestVm.java:53 |  | a0ea77afa |
 | ANCHOR-L2-088 | float constant return (EAX holds the bits). | core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:699<br>core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:702 |  |  |
 | ANCHOR-L2-089 | LONG, DOUBLE and FLOAT spill directly (wide values | core/src/core/org/jnode/vm/compiler/ir/LinearScanAllocator.java:232 |  |  |
 | ANCHOR-L2-090 | type the slot (loads set types but constants did | core/src/core/org/jnode/vm/compiler/ir/IRGenerator.java:404<br>core/src/core/org/jnode/vm/compiler/ir/IRGenerator.java:423 (+2) |  |  |
@@ -167,7 +167,7 @@ regression guard").
 | ANCHOR-L2-237 | IR-level method inlining for L2, approach B. Runs after | core/src/core/org/jnode/vm/x86/compiler/l2/X86Level2Compiler.java:320<br>core/src/core/org/jnode/vm/compiler/ir/Variable.java:64 (+20) |  | 6e2f3cda6 |
 | ANCHOR-L2-238 | (array base handshake): true exactly when checkBounds | core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:136<br>core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:5332 (+6) |  | 0ccdd70e4, 6e2f3cda6 |
 | ANCHOR-L2-239 | the allocator that assigned this method's homes, set | core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:221<br>core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:286 (+9) |  | 0ccdd70e4 |
-| ANCHOR-L2-240 | at AOT/build time the refs of foreign | core/src/core/org/jnode/vm/compiler/ir/MethodInliner.java:116<br>core/src/core/org/jnode/vm/compiler/ir/MethodInliner.java:515 |  |  |
+| ANCHOR-L2-240 | at AOT/build time the refs of foreign | core/src/core/org/jnode/vm/compiler/ir/MethodInliner.java:116<br>core/src/core/org/jnode/vm/compiler/ir/MethodInliner.java:521 |  |  |
 | ANCHOR-L2-241 | mark this quad as grafted from {@code origin}'s body. | core/src/core/org/jnode/vm/x86/compiler/l2/X86Level2Compiler.java:173<br>core/src/core/org/jnode/vm/x86/compiler/l2/X86Level2Compiler.java:228 (+4) |  | 6e2f3cda6 |
 | ANCHOR-L2-242 | compare-fold fixture (Sieve geometry): the branch bound is | core/src/core/org/jnode/vm/x86/compiler/l2/X86Level2Compiler.java:500<br>core/src/core/org/jnode/vm/x86/compiler/l2/X86Level2Compiler.java:555 (+11) | testBceFoldCompareToImmediate (L2PipelineTest.java) | 0ccdd70e4, e8c561bfc |
 | ANCHOR-L2-243 | (index staging handshake): true exactly when checkBounds | core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:145<br>core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:5609 (+5) |  | b0153e930, 0ccdd70e4 |
@@ -187,3 +187,4 @@ regression guard").
 | ANCHOR-L2-257 | fixture: a multi-definition variable that must NOT be | core/src/core/org/jnode/vm/x86/compiler/l2/X86Level2Compiler.java:539<br>core/src/core/org/jnode/vm/compiler/ir/IRControlFlowGraph.java:3315 (+2) | testCrossBlockCopyCoalescing (L2PipelineTest.java) | 3c14121b3, 8343c9ddc |
 | ANCHOR-L2-258 | a nested inner-loop entry may lie on the outer backedge | core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:425<br>core/src/core/org/jnode/vm/x86/compiler/l2/GenericX86CodeGenerator.java:8615 (+6) | testNestedLoopPhiResetUsesDominatingTag (L2PipelineTest.java) |  |
 | ANCHOR-L2-259 | after inlining, the leap predicate's merged result has | core/src/core/org/jnode/vm/compiler/ir/IRControlFlowGraph.java:3044<br>core/src/core/org/jnode/vm/compiler/ir/PrimitiveTest.java:1689 (+2) | testMultiDefinitionBranchFolding (L2PipelineTest.java) |  |
+| ANCHOR-L2-260 | getRawClassContext joins the set -- it backs the | core/src/core/org/jnode/vm/compiler/ir/MethodInliner.java:431 |  |  |

@@ -1245,6 +1245,19 @@ public abstract class VmType<T> extends VmAnnotatedElement implements
     }
 
     /**
+     * Get one of the interfaces directly declared by this class, in
+     * class-file declaration order. Unlike {@link #getInterface(int)} this
+     * reads the declared table, not the transitive allInterfaceTable
+     * (which is HashSet-ordered -- see ANCHOR-L2-261 in NativeClass).
+     *
+     * @param index
+     * @return the declared interface
+     */
+    public final VmInterfaceClass<?> getDeclaredInterface(int index) {
+        return interfaceTable[index].getResolvedVmClass();
+    }
+
+    /**
      * Get the number of methods declared in this class
      *
      * @return int
