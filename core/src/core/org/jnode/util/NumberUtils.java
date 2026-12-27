@@ -313,7 +313,7 @@ public class NumberUtils {
         SizeUnit sizeUnit = getSizeUnit(size);
         if (sizeUnit != null) {
             multiplier = sizeUnit.getMultiplier();
-            size = size.substring(0, size.length() - sizeUnit.getUnit().length());
+            size = size.substring(0, size.length() - unitLength(size, sizeUnit));
         }
 
         return Long.parseLong(size) * multiplier;
@@ -324,14 +324,29 @@ public class NumberUtils {
             return null;
 
         size = size.trim();
+        SizeUnit result = null;
+        int resultLength = 0;
         for (SizeUnit unit : SizeUnit.values()) {
-            String unitStr = unit.getUnit();
-            if (size.endsWith(unitStr)) {
-                return unit;
+            int length = unitLength(size, unit);
+            if (length > resultLength) {
+                result = unit;
+                resultLength = length;
             }
         }
 
-        return null;
+        return result;
+    }
+
+    private static int unitLength(String size, SizeUnit unit) {
+        String unitStr = unit.getUnit();
+        if (size.endsWith(unitStr + "B")) {
+            return unitStr.length() + 1;
+        }
+        if (size.endsWith(unitStr)) {
+            return unitStr.length();
+        }
+
+        return 0;
     }
 
     /**

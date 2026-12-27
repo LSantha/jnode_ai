@@ -344,4 +344,27 @@ public class NumberUtilsTest {
         assertEquals(0, NumberUtils.getSize(""));
         assertEquals(0, NumberUtils.getSize("   "));
     }
+
+    @Test
+    public void testGetSizeUnitWithByteMarker() {
+        assertSame(SizeUnit.B, NumberUtils.getSizeUnit("1B"));
+        assertSame(SizeUnit.K, NumberUtils.getSizeUnit("1KB"));
+        assertSame(SizeUnit.M, NumberUtils.getSizeUnit("1MB"));
+        assertSame(SizeUnit.G, NumberUtils.getSizeUnit("1GB"));
+        assertSame(SizeUnit.T, NumberUtils.getSizeUnit("1TB"));
+        assertSame(SizeUnit.P, NumberUtils.getSizeUnit("1PB"));
+        assertSame(SizeUnit.E, NumberUtils.getSizeUnit("1EB"));
+        assertNull(NumberUtils.getSizeUnit("1kb"));
+    }
+
+    @Test
+    public void testGetSizeWithByteMarker() {
+        assertEquals(1L, NumberUtils.getSize("1B"));
+        assertEquals(1024L, NumberUtils.getSize("1KB"));
+        assertEquals(1048576L, NumberUtils.getSize("1MB"));
+        assertEquals(1073741824L, NumberUtils.getSize("1GB"));
+        assertEquals(2097152L, NumberUtils.getSize("2MB"));
+        assertEquals(102400L, NumberUtils.getSize("100K"));
+        assertEquals(1024L, NumberUtils.getSize("1024"));
+    }
 }
