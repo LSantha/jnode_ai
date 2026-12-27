@@ -35,7 +35,7 @@ public class NumberUtils {
         String s = Float.toString(value);
         final int idx = s.indexOf('.');
         if (idx >= 0) {
-            final int len = Math.min(s.length(), idx + maxFractionLength + 1);
+            final int len = (int) Math.min(s.length(), (long) idx + maxFractionLength + 1);
             return s.substring(0, len);
         } else {
             return s;
