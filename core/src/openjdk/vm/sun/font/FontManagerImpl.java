@@ -25,22 +25,15 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * JNode implementation of the FontManager.getFont2D native
- * (see NativeFontManager): resolves a java.awt.Font to a
- * real MemTrueTypeFont backed by one of the TTF files
- * shipped in jnode-fonts.jar, replacing the previous dummy
- * Font2D stub whose strike returned null glyph images (the
- * actual reason SunGraphics2D text failed before reaching
- * the freetype scaler contract).
+ * JNode's OS-side support for the classlib sun.font layer: registers
+ * the TTF faces shipped in jnode-fonts.jar (as MemTrueTypeFont, loaded
+ * into memory because TrueTypeFont's FileChannel-based reading is
+ * unusable in this VM) with the FontManager registries, and provides
+ * the FontAccess hook used by the Font.getFont2D path.
  *
- * Font files live only as jar resources and TrueTypeFont's
- * FileChannel-based reading is unusable in this VM (JIT
- * compilation of RandomAccessFile.getChannel fails), so the
- * resource bytes are loaded into memory once and served by
- * MemTrueTypeFont. Logical families map to
- * the shipped faces (DejaVu Sans/Mono, Times); italic on
- * faces without an oblique file falls back to algorithmic
- * shear in FreetypeScalerImpl.
+ * Logical families map to the shipped faces (DejaVu Sans/Mono,
+ * Times); italic on faces without an oblique file falls back to
+ * algorithmic shear in FreetypeScalerImpl.
  */
 final class FontManagerImpl {
 
@@ -76,76 +69,74 @@ final class FontManagerImpl {
     // use - see registerIntoTables), matching upstream
     // semantics: getDefaultLogicalFont casts to CompositeFont.
     private static Font2D compositeFor(String fullName, Font2D phys,
-                                       String fileKey) {
+                                       String fileKey, SunFontManager fm) {
         return new CompositeFont(fullName,
             new String[] { fileKey },
             new String[] { phys.getFontName(null) },
-            1, null, null, true, SunFontManager.getInstance());
+            1, null, null, true, fm);
     }
 
     private static void wireLogical(String name, Font2D plain, Font2D bold,
-                                    String plainKey, String boldKey) {
+                                    String plainKey, String boldKey,
+                                    SunFontManager fm) {
         FontFamily fam = FontFamily.getFamily(name);
         if (fam == null) {
             fam = new FontFamily(name, true, Font2D.DEFAULT_RANK);
         }
         if (plain != null) {
-            fam.setFont(compositeFor(name + ".plain", plain, plainKey),
+            fam.setFont(compositeFor(name + ".plain", plain, plainKey, fm),
                 Font.PLAIN);
         }
         if (bold != null) {
-            fam.setFont(compositeFor(name + ".bold", bold, boldKey),
+            fam.setFont(compositeFor(name + ".bold", bold, boldKey, fm),
                 Font.BOLD);
         }
     }
 
-    // Populate FontManager's private registries (the same tables
-    // registerFont/addToFontList maintain) via reflection: the
+    // Populate the SunFontManager singleton's registries (the same
+    // tables registerFont/addToFontList maintain) via reflection: the
     // public registerFont path is unusable in-guest (its
     // doPrivileged helper fails JIT compilation), and
-    // registerFontFile's TrueTypeFont file reads fail likewise.
-    private static void registerIntoTables(
+    // registerFontFile's TrueTypeFont file reads fail likewise. The
+    // tables are instance fields on the OpenJDK 8 SunFontManager.
+    @SuppressWarnings("unchecked")
+    private static void registerIntoTables(SunFontManager fm,
             java.util.Map<String, Font2D> byFile) {
         try {
-            Class<?> fm = Class.forName("sun.font.FontManager");
+            Class<?> fmClass = SunFontManager.class;
             java.lang.reflect.Field fFam =
-                fm.getDeclaredField("createdByFamilyName");
+                fmClass.getDeclaredField("createdByFamilyName");
             fFam.setAccessible(true);
-            @SuppressWarnings("unchecked")
             java.util.Hashtable<String, FontFamily> famTab =
-                (java.util.Hashtable<String, FontFamily>) fFam.get(null);
+                (java.util.Hashtable<String, FontFamily>) fFam.get(fm);
             if (famTab == null) {
                 famTab = new java.util.Hashtable<String, FontFamily>();
-                fFam.set(null, famTab);
+                fFam.set(fm, famTab);
             }
             java.lang.reflect.Field fFull =
-                fm.getDeclaredField("createdByFullName");
+                fmClass.getDeclaredField("createdByFullName");
             fFull.setAccessible(true);
-            @SuppressWarnings("unchecked")
             java.util.Hashtable<String, Font2D> fullTab =
-                (java.util.Hashtable<String, Font2D>) fFull.get(null);
+                (java.util.Hashtable<String, Font2D>) fFull.get(fm);
             if (fullTab == null) {
                 fullTab = new java.util.Hashtable<String, Font2D>();
-                fFull.set(null, fullTab);
+                fFull.set(fm, fullTab);
             }
             java.lang.reflect.Field fPhys =
-                fm.getDeclaredField("physicalFonts");
+                fmClass.getDeclaredField("physicalFonts");
             fPhys.setAccessible(true);
-            @SuppressWarnings("unchecked")
             java.util.Map<String, PhysicalFont> phys =
-                (java.util.Map<String, PhysicalFont>) fPhys.get(null);
+                (java.util.Map<String, PhysicalFont>) fPhys.get(fm);
             java.lang.reflect.Field fFull2 =
-                fm.getDeclaredField("fullNameToFont");
+                fmClass.getDeclaredField("fullNameToFont");
             fFull2.setAccessible(true);
-            @SuppressWarnings("unchecked")
             java.util.Map<String, Font2D> full2 =
-                (java.util.Map<String, Font2D>) fFull2.get(null);
+                (java.util.Map<String, Font2D>) fFull2.get(fm);
             java.lang.reflect.Field fInit =
-                fm.getDeclaredField("initialisedFonts");
+                fmClass.getDeclaredField("initialisedFonts");
             fInit.setAccessible(true);
-            @SuppressWarnings("unchecked")
             java.util.Map<String, Font2DHandle> initFonts =
-                (java.util.Map<String, Font2DHandle>) fInit.get(null);
+                (java.util.Map<String, Font2DHandle>) fInit.get(fm);
             for (java.util.Map.Entry<String, Font2D> e : byFile.entrySet()) {
                 Font2D f2d = e.getValue();
                 if (initFonts != null) {
@@ -169,13 +160,13 @@ final class FontManagerImpl {
                 }
             }
             java.lang.reflect.Field fReg =
-                fm.getDeclaredField("fontsAreRegistered");
+                fmClass.getDeclaredField("fontsAreRegistered");
             fReg.setAccessible(true);
-            fReg.setBoolean(null, true);
+            fReg.setBoolean(fm, true);
             java.lang.reflect.Field fCache =
-                fm.getDeclaredField("fontNameCache");
+                fmClass.getDeclaredField("fontNameCache");
             fCache.setAccessible(true);
-            Object cache = fCache.get(null);
+            Object cache = fCache.get(fm);
             if (cache instanceof java.util.Map) {
                 ((java.util.Map<?, ?>) cache).clear();
             }
@@ -185,8 +176,8 @@ final class FontManagerImpl {
         }
     }
 
-    public static synchronized void registerShippedFonts() {
-        if (shippedFontsRegistered) {
+    public static synchronized void registerShippedFonts(SunFontManager fm) {
+        if (shippedFontsRegistered || fm == null) {
             return;
         }
         boolean anyRegistered = false;
@@ -215,27 +206,35 @@ final class FontManagerImpl {
             }
         }
         if (anyRegistered) {
-            registerIntoTables(byFile);
+            registerIntoTables(fm, byFile);
             wireLogical("sansserif", byFile.get("DejaVuSans.ttf"),
                 byFile.get("DejaVuSans-Bold.ttf"),
                 "/jnode/fonts/DejaVuSans.ttf",
-                "/jnode/fonts/DejaVuSans-Bold.ttf");
+                "/jnode/fonts/DejaVuSans-Bold.ttf", fm);
             wireLogical("dialog", byFile.get("DejaVuSans.ttf"),
                 byFile.get("DejaVuSans-Bold.ttf"),
                 "/jnode/fonts/DejaVuSans.ttf",
-                "/jnode/fonts/DejaVuSans-Bold.ttf");
+                "/jnode/fonts/DejaVuSans-Bold.ttf", fm);
             wireLogical("serif", byFile.get("times.ttf"), null,
-                "/jnode/fonts/times.ttf", null);
+                "/jnode/fonts/times.ttf", null, fm);
             wireLogical("monospaced", byFile.get("DejaVuSansMono.ttf"),
                 byFile.get("DejaVuSansMono-Bold.ttf"),
                 "/jnode/fonts/DejaVuSansMono.ttf",
-                "/jnode/fonts/DejaVuSansMono-Bold.ttf");
+                "/jnode/fonts/DejaVuSansMono-Bold.ttf", fm);
             wireLogical("dialoginput", byFile.get("DejaVuSansMono.ttf"),
                 byFile.get("DejaVuSansMono-Bold.ttf"),
                 "/jnode/fonts/DejaVuSansMono.ttf",
-                "/jnode/fonts/DejaVuSansMono-Bold.ttf");
+                "/jnode/fonts/DejaVuSansMono-Bold.ttf", fm);
         }
         shippedFontsRegistered = anyRegistered;
+    }
+
+    public static void registerShippedFonts() {
+        try {
+            registerShippedFonts(
+                (SunFontManager) FontManagerFactory.getInstance());
+        } catch (Throwable ignored) {
+        }
     }
     private static boolean fontAccessRegistered;
 
@@ -273,10 +272,11 @@ final class FontManagerImpl {
         registerShippedFonts();
         if (!fontAccessRegistered) {
             fontAccessRegistered = true;
-            // FontManagerFactory resolves via the classlib's own
-            // @vm-specific default (sun.font.FontManager); setting the
-            // sun.font.fontmanager property here would leak onto the
-            // host JDK's bootstrap FontManagerFactory in host-run tests.
+            // The classlib FontManagerFactory resolves
+            // sun.font.JNodeFontManager via the sun.font.fontmanager
+            // property set by VmSystem; setting that property here
+            // would leak onto the host JDK's bootstrap
+            // FontManagerFactory in host-run tests.
             try {
                 if (FontAccess.getFontAccess() == null) {
                     FontAccess.setFontAccess(new JNodeFontAccess());

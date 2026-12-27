@@ -26,6 +26,23 @@ package sun.font;
  */
 class NativeFileFontStrike {
     /**
+     * @see sun.font.FileFontStrike#initNative()
+     */
+    private static boolean initNative() {
+        // Windows GDI rasteriser only; JNode never uses it.
+        return false;
+    }
+
+    /**
+     * @see sun.font.FileFontStrike#_getGlyphImageFromWindows(String, int, int, int, boolean)
+     */
+    private static long _getGlyphImageFromWindows(FileFontStrike instance,
+            String family, int style, int size, int glyphCode, boolean fracMetrics) {
+        // Windows GDI rasteriser only; JNode never uses it.
+        return 0L;
+    }
+
+    /**
      * @see sun.font.FileFontStrike#getNullScalerContext(long)
      */
     private static long getNullScalerContext(long arg1) {
