@@ -64,6 +64,21 @@ function helpersFor(opts) {
   return { h: createHelpers({ github, context, core: createCore() }), calls };
 }
 
+// Same wiring with the log lines captured, because #1014 is about what the
+// merge path says: a missing Reviewed-by line must show up in the run log.
+function helpersForRecording(opts) {
+  const { github, calls } = createGithub(opts);
+  const context = { repo: { owner: "LSantha", repo: "jnode_ai" } };
+  const infos = [];
+  const warnings = [];
+  const core = {
+    info: (m) => infos.push(String(m)),
+    warning: (m) => warnings.push(String(m)),
+    error: () => {}
+  };
+  return { h: createHelpers({ github, context, core }), calls, github, infos, warnings };
+}
+
 function commit(message) {
   return { commit: { message } };
 }
@@ -565,4 +580,124 @@ test("issueFromTitle accepts colon, en-dash, whitespace and hyphen separators", 
   assert.strictEqual(h.issueFromTitle("#42\u2013 x"), 42);
   assert.strictEqual(h.issueFromTitle("#42 x"), 42);
   assert.strictEqual(h.issueFromTitle("plain title"), 0);
+});
+
+// ---------------------------------------------------------------------------
+// #1014: the merge path must say what it attributed. The #1008 squash
+// (e778248f2b) lost `Reviewed-by: opencode/deepseek-v4.1-flash-free` while the
+// run log carried three lines and no warning, so the comment shapes below are
+// that PR's own stream, fetched from the API, and the tests pin both the
+// collection and the new log output.
+// ---------------------------------------------------------------------------
+
+const PR1008_BODIES = [
+  "/oc review\n\nYou are reviewing a pull request for the automated pipeline. Your final line must be exactly one of:\nVerdict: approve\nVerdict: request-changes\n\nPost this verdict as an ordinary COMMENT on the pull request (a native GitHub review is not usable here: the PR is authored by the maintainer, so GitHub blocks self-approval).\n\nImmediately after the Verdict line, add one more line naming the model that produced this review, copied verbatim from the model your runtime reports (never invented):\nAssisted-by: <model id>\n\nA reviewer makes no commit, so this comment is the only place its model can be recorded; mergePR folds it into the merge commit as Reviewed-by. Use \"Verdict: request-changes\" if the PR needs code changes. Use \"Verdict: approve\" only if the PR is correct and ready for the next phase.",
+  "## \ud83e\udd16 Code Review\n\nReviewed commit `0ea9a04` against `master` (`21e4101`).\n\n**Findings:** No blocking or non-blocking issues.\n- `.github/scripts/ticket-runner.js:862` - `approveAndMerge` catch returns `state.phase` to `HUMAN_REVIEW` before persisting, preserving the recorded approval and making `/oc approve` retry through the existing CI and base-currency gates; the failure comment names that retry path.\n- `.github/scripts/ticket-runner.js:1230` - the review-approved auto-merge catch returns to `HUMAN_REVIEW` likewise, so a native approval or `/oc approve` re-enters `approveAndMerge`; `/run` now reports waiting for human approval instead of posting an agent prompt, and the watchdog already skips `HUMAN_REVIEW`.\n- `.github/scripts/tests/ticket-runner.test.js:2509` - five tests cover both failure sites, repeated `/oc approve`, native approval retry, and `/run` on the stranded ticket; assertions match the corrected contract.\n- Verified locally: `node --test .github/scripts/tests/*.test.js` -> 342 pass, 0 fail; change is confined to two files (17 production additions), with no Java/ISO impact.\n\nVerdict: approve\nAssisted-by: opencode/deepseek-v4.1-flash-free",
+  "Reviewed PR #1008 and posted the verdict comment: https://github.com/LSantha/jnode_ai/pull/1008#issuecomment-8119857202\n\nBoth merge-failure catch sites now return to `HUMAN_REVIEW`, restoring a valid retry path through `/oc approve` or native approval, and the failure comments name it. The five new tests cover both failure sites and retry paths. Local verification: `node --test .github/scripts/tests/*.test.js` -> 342 pass, 0 fail.\n\nVerdict: approve\nAssisted-by: opencode/deepseek-v4.1-flash-free\n\n[github run](LSantha/jnode_ai/actions/runs/52104680332)\n<!-- opencode.ai/s/ses_d48a3e998ffeAfFvSh1i443MEB -->",
+  "Agent review passed. Awaiting human approval via native GitHub PR Review UI, or `/oc approve` on the PR.",
+  "/oc approve"
+];
+const PR1008_COMMENTS = PR1008_BODIES.map((body) => ({ body }));
+
+test("collectReviewerModels recovers #1008's model from its real comment stream", async () => {
+  const { h } = helpersFor({ comments: PR1008_COMMENTS });
+  // The verdict quotes `/oc approve` inside backticks. Discrimination that read
+  // that as a trigger would skip the comment and drop the only real trailer,
+  // which is the behaviour this fixture exists to rule out.
+  assert.deepStrictEqual(await h.collectReviewerModels(99), [
+    "opencode/deepseek-v4.1-flash-free"
+  ]);
+});
+
+test("mergePR builds the Reviewed-by line that #1008's merge is missing", async () => {
+  const { h, calls } = helpersFor({
+    comments: PR1008_COMMENTS,
+    commits: [commit("#1007 - Return a failed merge to HUMAN_REVIEW\n\nAssisted-by: opencode/mimo-v2.6-flash-free")],
+    prBody: "## Summary\n\nBoth failure sites return the ticket to HUMAN_REVIEW.\n\nCloses #1007"
+  });
+  await h.mergePR(99);
+  const message = calls.merge[0].commit_message;
+  assert.ok(message, "an attributed merge carries an explicit message");
+  assert.ok(
+    message.includes("Reviewed-by: opencode/deepseek-v4.1-flash-free"),
+    "the reviewer's model reaches the squash body: " + message
+  );
+});
+
+test("mergePR logs the models it is about to attribute on every merge", async () => {
+  const attributed = helpersForRecording({
+    comments: PR1008_COMMENTS,
+    commits: [commit("#1007 - Return a failed merge to HUMAN_REVIEW\n\nAssisted-by: opencode/mimo-v2.6-flash-free")]
+  });
+  await attributed.h.mergePR(99);
+  assert.ok(
+    attributed.infos.some((line) => line.includes("PR #99") &&
+      line.includes("opencode/deepseek-v4.1-flash-free")),
+    "the attributed merge names its models: " + attributed.infos.join(" | ")
+  );
+
+  const bare = helpersForRecording({ commits: [commit("#42 - Subject")] });
+  await bare.h.mergePR(99);
+  assert.ok(
+    bare.infos.some((line) => line.includes("PR #99") && line.includes("none")),
+    "an unattributed merge still says so instead of logging nothing: " +
+      bare.infos.join(" | ")
+  );
+  assert.strictEqual(bare.warnings.length, 0, "no trailer means no loss to report");
+});
+
+test("collectReviewerModels warns and names the source on a non-array response", async () => {
+  const rec = helpersForRecording({ reviews: [{ body: "Assisted-by: from-reviews" }] });
+  rec.github.rest.issues.listComments = async () => ({ data: { message: "Not Found" } });
+  assert.deepStrictEqual(await rec.h.collectReviewerModels(99), ["from-reviews"],
+    "the healthy source still contributes");
+  const named = rec.warnings.filter((line) => line.includes("issues.listComments"));
+  assert.ok(named.length > 0, "the skipped source is named: " + rec.warnings.join(" | "));
+  assert.ok(
+    named.some((line) => line.includes("non-array")),
+    "the non-array shape itself is reported: " + rec.warnings.join(" | ")
+  );
+});
+
+test("mergePR warns when the stream carries a trailer but no model was collected", async () => {
+  const rec = helpersForRecording({
+    comments: [{ body: "Verdict: approve\nAssisted-by: <model id>" }],
+    commits: [commit("#42 - Subject")]
+  });
+  await rec.h.mergePR(99);
+  assert.strictEqual("commit_message" in rec.calls.merge[0], false);
+  const warn = rec.warnings.find((line) => line.includes("PR #99") &&
+    line.includes("Assisted-by: trailer"));
+  assert.ok(warn, "the lost attribution is visible in the log: " + rec.warnings.join(" | "));
+  assert.ok(warn.includes("no model"), "the warning says what was not collected: " + warn);
+});
+
+test("collectReviewerModels retries a failed source read exactly once", async () => {
+  const rec = helpersForRecording({ comments: [{ body: "Assisted-by: from-comments" }] });
+  let attempts = 0;
+  const listReviews = rec.github.rest.pulls.listReviews;
+  rec.github.rest.pulls.listReviews = (args) => {
+    attempts += 1;
+    if (attempts === 1) return Promise.reject(new Error("transient 502"));
+    return listReviews(args);
+  };
+  assert.deepStrictEqual(await rec.h.collectReviewerModels(99), ["from-comments"]);
+  assert.strictEqual(attempts, 2, "the failed read is retried once, not twice");
+  assert.ok(
+    rec.warnings.some((line) => line.includes("retrying once")),
+    "the retry is logged: " + rec.warnings.join(" | ")
+  );
+});
+
+test("collectReviewerModels gives up after the retry and names the dead source", async () => {
+  const rec = helpersForRecording({
+    reviews: new Error("boom"),
+    comments: [{ body: "Assisted-by: from-comments" }]
+  });
+  assert.deepStrictEqual(await rec.h.collectReviewerModels(99), ["from-comments"]);
+  assert.ok(
+    rec.warnings.some((line) => line.includes("pulls.listReviews") &&
+      line.includes("read failed") && line.includes("after one retry")),
+    "a permanently failing source is reported by name: " + rec.warnings.join(" | ")
+  );
 });

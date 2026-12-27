@@ -481,9 +481,46 @@ module.exports = function createHelpers({ github, context, core }) {
   // replayed verbatim into a commit message.
   var MODEL_TRAILER_RE = /^[ \t]*(?:[-*+][ \t]*)?\*{0,2}Assisted-by\*{0,2}:[ \t*]*([A-Za-z0-9._:@/-]+)/gim;
 
+  // The same line matched on its key alone, with no requirement that the value
+  // parse as a model id. This is the "a trailer was written" probe behind the
+  // empty-collection warning: a stream that carries trailer lines yet yields no
+  // model has lost attribution somewhere between the comment and the merge.
+  var TRAILER_KEY_RE = /^[ \t]*(?:[-*+][ \t]*)?\*{0,2}Assisted-by\*{0,2}:/im;
+
   /**
-   * Distinct model IDs advertised by `Assisted-by:` trailers on the PR's review
-   * and comment bodies, in first-seen order.
+   * One source read, retried once.
+   *
+   * Returns `{ list }` on success, `{ error }` when both attempts threw and
+   * `{ nonArray: true }` when both attempts answered with something that is not
+   * a list. The retry is cheap insurance against the transient read hiccup that
+   * is the only plausible cause left for #1008's missing `Reviewed-by`: the
+   * discrimination logic was reproduced correct against that PR's real comment
+   * set, so the loss had to happen in a read nobody was watching.
+   */
+  async function readSourceList(source, prNumber) {
+    var label = source.name + " for PR #" + prNumber;
+    var outcome = null;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        var res = await source.read();
+        var list = res && res.data;
+        if (Array.isArray(list)) return { list: list };
+        outcome = { nonArray: true };
+      } catch (e) {
+        outcome = { error: e };
+      }
+      if (attempt === 0) {
+        core.warning("collectReviewerModels: " + label + " did not yield a list; retrying once");
+      }
+    }
+    return outcome;
+  }
+
+  /**
+   * Attribution report for a PR: the distinct model IDs advertised by
+   * `Assisted-by:` trailers on the review and comment bodies (first-seen
+   * order), plus the number of non-trigger comments that carry a trailer key at
+   * all.
    *
    * The resolver models reach the squash body through commit trailers, but a
    * reviewer makes no commit, so its model only ever exists as a line in the
@@ -492,32 +529,56 @@ module.exports = function createHelpers({ github, context, core }) {
    * Trigger comments are skipped for the same reason `getAgentReviewVerdict`
    * skips them: they quote the skill text that spells the trailer out, and
    * reading one would credit the human who typed the trigger.
+   *
+   * `trailerBodies` is what makes an empty collection diagnosable: zero models
+   * alongside zero trailer lines is a PR nobody annotated, while zero models
+   * alongside trailer lines present means attribution existed in the stream and
+   * was lost before the merge (#1008).
    */
-  async function collectReviewerModels(prNumber) {
+  async function collectReviewerReport(prNumber) {
     var bodies = [];
     var sources = [
-      function () { return github.rest.pulls.listReviews({ owner, repo, pull_number: prNumber, per_page: 100 }); },
-      function () { return github.rest.issues.listComments({ owner, repo, issue_number: prNumber, per_page: 100 }); }
+      {
+        name: "pulls.listReviews",
+        read: function () {
+          return github.rest.pulls.listReviews({ owner, repo, pull_number: prNumber, per_page: 100 });
+        }
+      },
+      {
+        name: "issues.listComments",
+        read: function () {
+          return github.rest.issues.listComments({ owner, repo, issue_number: prNumber, per_page: 100 });
+        }
+      }
     ];
     for (var s = 0; s < sources.length; s++) {
-      var res;
-      try {
-        res = await sources[s]();
-      } catch (e) {
-        core.warning("collectReviewerModels: read failed for PR #" + prNumber + ": " + e.message);
+      var source = sources[s];
+      var outcome = await readSourceList(source, prNumber);
+      if (outcome.list) {
+        var list = outcome.list;
+        for (var i = 0; i < list.length; i++) {
+          bodies.push((list[i] && list[i].body) || "");
+        }
         continue;
       }
-      var list = res && res.data;
-      if (!Array.isArray(list)) continue;
-      for (var i = 0; i < list.length; i++) {
-        bodies.push((list[i] && list[i].body) || "");
+      // Both failure shapes name their source: a skipped source is exactly how
+      // a model disappears without a trace, and #1008's log named nothing.
+      if (outcome.error) {
+        core.warning("collectReviewerModels: " + source.name + " read failed for PR #" +
+          prNumber + " after one retry: " + outcome.error.message);
+      } else {
+        core.warning("collectReviewerModels: " + source.name +
+          " returned a non-array response for PR #" + prNumber +
+          " after one retry; its comments were not scanned for attribution");
       }
     }
     var seen = {};
     var models = [];
+    var trailerBodies = 0;
     for (var j = 0; j < bodies.length; j++) {
       var body = bodies[j];
       if (isTriggerComment(body)) continue;
+      if (TRAILER_KEY_RE.test(body)) trailerBodies++;
       MODEL_TRAILER_RE.lastIndex = 0;
       var m;
       while ((m = MODEL_TRAILER_RE.exec(body)) !== null) {
@@ -527,7 +588,11 @@ module.exports = function createHelpers({ github, context, core }) {
         models.push(id);
       }
     }
-    return models;
+    return { models: models, trailerBodies: trailerBodies };
+  }
+
+  async function collectReviewerModels(prNumber) {
+    return (await collectReviewerReport(prNumber)).models;
   }
 
   /** Split a commit message into its subject line and the remainder. */
@@ -722,8 +787,12 @@ module.exports = function createHelpers({ github, context, core }) {
       owner, repo, pull_number: prNumber, merge_method: "squash"
     };
     var commitMessage = null;
+    var models = [];
+    var trailerBodies = 0;
     try {
-      var models = await collectReviewerModels(prNumber);
+      var report = await collectReviewerReport(prNumber);
+      models = report.models;
+      trailerBodies = report.trailerBodies;
       if (models.length) {
         var commits = await github.rest.pulls.listCommits({
           owner, repo, pull_number: prNumber, per_page: 100
@@ -742,6 +811,16 @@ module.exports = function createHelpers({ github, context, core }) {
       core.warning("mergePR: could not build the Reviewed-by message for PR #" +
         prNumber + ": " + e.message);
       commitMessage = null;
+    }
+    // Every merge says what it is about to attribute, so an unattributed merge
+    // is a visible line rather than an absence in the log (#1008 merged with no
+    // trace of the Reviewed-by line it dropped).
+    core.info("mergePR: collected reviewer models for PR #" + prNumber + ": " +
+      (models.length ? models.join(", ") : "none"));
+    if (models.length === 0 && trailerBodies > 0) {
+      core.warning("mergePR: PR #" + prNumber + " has " + trailerBodies +
+        " non-trigger comment(s) carrying an Assisted-by: trailer but collected" +
+        " no model; merging without Reviewed-by");
     }
     // commit_message replaces the message BODY only; the subject stays under the
     // repo's squash_merge_commit_title setting. Only override when there is
