@@ -23,7 +23,6 @@ package org.jnode.driver.net.rtl8139;
 import org.jnode.net.SocketBuffer;
 import org.jnode.net.ethernet.EthernetConstants;
 import org.jnode.system.resource.MemoryResource;
-import org.jnode.system.resource.ResourceManager;
 import org.vmmagic.unboxed.Address;
 
 /**
@@ -36,15 +35,17 @@ public class RTL8139TxBuffer implements RTL8139Constants {
 
     private static final int FRAME_SIZE = EthernetConstants.ETH_FRAME_LEN;
 
-    /**
-     * The actual data
-     */
-    private final byte[] data;
+    public static final int SIZE = (DPD_SIZE + FRAME_SIZE) + 16 /* alignment */;
 
     /**
-     * MemoryResource mapper around data
+     * DMA-visible buffer for the frame data.
      */
     private final MemoryResource mem;
+
+    /**
+     * Scratch buffer used to copy from SocketBuffer into DMA memory.
+     */
+    private final byte[] data;
 
     /**
      * Offset within mem of first DPD
@@ -57,23 +58,13 @@ public class RTL8139TxBuffer implements RTL8139Constants {
     private final Address firstDPDAddress;
 
     /**
-     * Create a new instance
-     *
-     * @param rm
+     * Create a new instance backed by a slice of a DMA-visible MemoryResource.
      */
-
-    public RTL8139TxBuffer(ResourceManager rm) {
-        // Create a large enough buffer
-        final int size = (DPD_SIZE + FRAME_SIZE) + 16 /* alignment */;
-        this.data = new byte[size];
-        this.mem = rm.asMemoryResource(data);
-
-        final Address memAddr = mem.getAddress();
-        // int addr = Address.as32bit(memAddr);
-        int offset = 0;
-
+    public RTL8139TxBuffer(MemoryResource mem, int offset) {
+        this.mem = mem;
+        this.data = new byte[SIZE];
         this.firstDPDOffset = offset;
-        this.firstDPDAddress = memAddr.add(firstDPDOffset);
+        this.firstDPDAddress = mem.getAddress().add(firstDPDOffset);
     }
 
     /**
@@ -88,7 +79,9 @@ public class RTL8139TxBuffer implements RTL8139Constants {
             throw new IllegalArgumentException("Length must be <= ETH_FRAME_LEN");
         }
 
-        src.get(data, firstDPDOffset, 0, len);
+        // Copy into the DMA-visible MemoryResource (not the Java byte[] view).
+        src.get(data, 0, 0, len);
+        mem.setBytes(data, 0, firstDPDOffset, len);
     }
 
     /**

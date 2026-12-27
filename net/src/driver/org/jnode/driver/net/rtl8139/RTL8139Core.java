@@ -27,6 +27,7 @@ import javax.naming.NameNotFoundException;
 import org.jnode.driver.Device;
 import org.jnode.driver.DriverException;
 import org.jnode.driver.bus.pci.PCIBaseAddress;
+import org.jnode.driver.bus.pci.PCIConstants;
 import org.jnode.driver.bus.pci.PCIDevice;
 import org.jnode.driver.bus.pci.PCIHeaderType0;
 import org.jnode.driver.net.NetworkException;
@@ -40,6 +41,7 @@ import org.jnode.net.ethernet.EthernetConstants;
 import org.jnode.system.resource.IOResource;
 import org.jnode.system.resource.IRQHandler;
 import org.jnode.system.resource.IRQResource;
+import org.jnode.system.resource.MemoryResource;
 import org.jnode.system.resource.ResourceManager;
 import org.jnode.system.resource.ResourceNotFreeException;
 import org.jnode.system.resource.ResourceOwner;
@@ -75,6 +77,10 @@ public class RTL8139Core extends AbstractDeviceCore implements RTL8139Constants,
      * flags needed to setup device
      */
     private final RTL8139Flags flags;
+    /**
+     * DMA buffer for rx ring + tx buffers
+     */
+    private final MemoryResource dmaMem;
     /**
      * main driver this belongs to
      */
@@ -134,10 +140,22 @@ public class RTL8139Core extends AbstractDeviceCore implements RTL8139Constants,
             throw ex;
         }
 
-        this.rxRing = new RTL8139RxRing(RX_FRAMES, rm);
+        // Enable device to become a bus master on the PCI bus. Without the
+        // bus master bit no DMA transfer can happen: emulators (QEMU)
+        // disable the whole device DMA address space until it is set, and
+        // the transmit/receive engines then move zeroed buffers only.
+        device.getConfig().asHeaderType0()
+            .setCommand(device.getConfig().asHeaderType0().getCommand() | PCIConstants.PCI_COMMAND_MASTER);
+
+        final int rxSize = RTL8139RxRing.SIZE;
+        final int txSize = RTL8139TxBuffer.SIZE;
+        final int totalSize = rxSize + (txBuffers.length * txSize);
+        this.dmaMem = rm.claimMemoryResource(owner, null, totalSize, ResourceManager.MEMMODE_NORMAL);
+
+        this.rxRing = new RTL8139RxRing(RX_FRAMES, dmaMem, 0);
 
         for (int i = 0; i < txBuffers.length; i++) {
-            txBuffers[i] = new RTL8139TxBuffer(rm);
+            txBuffers[i] = new RTL8139TxBuffer(dmaMem, rxSize + (i * txSize));
             setReg32(REG_TX_ADDR0 + (4 * i), txBuffers[i].getFirstDPDAddress().toInt());
         }
 
@@ -349,6 +367,9 @@ public class RTL8139Core extends AbstractDeviceCore implements RTL8139Constants,
         rxRing.initialize();
 
         setReg32(REG_RX_BUF, rxRing.getFirstUPDAddress().toInt());
+        for (int i = 0; i < txBuffers.length; i++) {
+            setReg32(REG_TX_ADDR0 + (4 * i), txBuffers[i].getFirstDPDAddress().toInt());
+        }
 
         autoNegotiate();
 
@@ -403,6 +424,7 @@ public class RTL8139Core extends AbstractDeviceCore implements RTL8139Constants,
     public void release() {
         io.release();
         irq.release();
+        dmaMem.release();
     }
 
     /**
