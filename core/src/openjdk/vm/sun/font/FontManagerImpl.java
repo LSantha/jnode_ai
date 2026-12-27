@@ -48,6 +48,195 @@ final class FontManagerImpl {
         new HashMap<String, MemTrueTypeFont>();
     private static final Map<Font, Boolean> CREATED_FONTS =
         Collections.synchronizedMap(new WeakHashMap<Font, Boolean>());
+
+    static boolean isCreatedFont(Font f) {
+        return f != null && CREATED_FONTS.containsKey(f);
+    }
+
+    static void setCreatedFont(Font f) {
+        if (f != null) {
+            CREATED_FONTS.put(f, Boolean.TRUE);
+        }
+    }
+
+    private static boolean shippedFontsRegistered;
+
+    // Register the shipped TTF faces with the classlib
+    // FontManager under their real family names, so upstream
+    // findFont2D/FDM resolution finds them without any
+    // classlib-side fallback heuristics. The public
+    // registerFont path is unusable in-guest (its
+    // doPrivileged helper fails JIT compilation), so the
+    // registries are populated directly (see
+    // registerIntoTables). Idempotent; failures are swallowed
+    // (the legacy per-request MemTrueTypeFont.load path in
+    // getFont2DInternal still serves).
+    // Logical families hold real CompositeFonts (single slot
+    // each, component resolved from initialisedFonts on first
+    // use - see registerIntoTables), matching upstream
+    // semantics: getDefaultLogicalFont casts to CompositeFont.
+    private static Font2D compositeFor(String fullName, Font2D phys,
+                                       String fileKey) {
+        return new CompositeFont(fullName,
+            new String[] { fileKey },
+            new String[] { phys.getFontName(null) },
+            1, null, null, true, SunFontManager.getInstance());
+    }
+
+    private static void wireLogical(String name, Font2D plain, Font2D bold,
+                                    String plainKey, String boldKey) {
+        FontFamily fam = FontFamily.getFamily(name);
+        if (fam == null) {
+            fam = new FontFamily(name, true, Font2D.DEFAULT_RANK);
+        }
+        if (plain != null) {
+            fam.setFont(compositeFor(name + ".plain", plain, plainKey),
+                Font.PLAIN);
+        }
+        if (bold != null) {
+            fam.setFont(compositeFor(name + ".bold", bold, boldKey),
+                Font.BOLD);
+        }
+    }
+
+    // Populate FontManager's private registries (the same tables
+    // registerFont/addToFontList maintain) via reflection: the
+    // public registerFont path is unusable in-guest (its
+    // doPrivileged helper fails JIT compilation), and
+    // registerFontFile's TrueTypeFont file reads fail likewise.
+    private static void registerIntoTables(
+            java.util.Map<String, Font2D> byFile) {
+        try {
+            Class<?> fm = Class.forName("sun.font.FontManager");
+            java.lang.reflect.Field fFam =
+                fm.getDeclaredField("createdByFamilyName");
+            fFam.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            java.util.Hashtable<String, FontFamily> famTab =
+                (java.util.Hashtable<String, FontFamily>) fFam.get(null);
+            if (famTab == null) {
+                famTab = new java.util.Hashtable<String, FontFamily>();
+                fFam.set(null, famTab);
+            }
+            java.lang.reflect.Field fFull =
+                fm.getDeclaredField("createdByFullName");
+            fFull.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            java.util.Hashtable<String, Font2D> fullTab =
+                (java.util.Hashtable<String, Font2D>) fFull.get(null);
+            if (fullTab == null) {
+                fullTab = new java.util.Hashtable<String, Font2D>();
+                fFull.set(null, fullTab);
+            }
+            java.lang.reflect.Field fPhys =
+                fm.getDeclaredField("physicalFonts");
+            fPhys.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, PhysicalFont> phys =
+                (java.util.Map<String, PhysicalFont>) fPhys.get(null);
+            java.lang.reflect.Field fFull2 =
+                fm.getDeclaredField("fullNameToFont");
+            fFull2.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Font2D> full2 =
+                (java.util.Map<String, Font2D>) fFull2.get(null);
+            java.lang.reflect.Field fInit =
+                fm.getDeclaredField("initialisedFonts");
+            fInit.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            java.util.Map<String, Font2DHandle> initFonts =
+                (java.util.Map<String, Font2DHandle>) fInit.get(null);
+            for (java.util.Map.Entry<String, Font2D> e : byFile.entrySet()) {
+                Font2D f2d = e.getValue();
+                if (initFonts != null) {
+                    // Deferred composite slots resolve through
+                    // initialisedFonts first (no file reads).
+                    initFonts.put("/jnode/fonts/" + e.getKey(), f2d.handle);
+                }
+                String famName = f2d.getFamilyName(null);
+                FontFamily fam = FontFamily.getFamily(famName);
+                if (fam != null) {
+                    famTab.put(famName.toLowerCase(java.util.Locale.ENGLISH), fam);
+                }
+                String full = f2d.getFontName(null);
+                String fullLower = full.toLowerCase(java.util.Locale.ENGLISH);
+                fullTab.put(fullLower, f2d);
+                if (full2 != null) {
+                    full2.put(fullLower, f2d);
+                }
+                if (phys != null && f2d instanceof PhysicalFont) {
+                    phys.put(full, (PhysicalFont) f2d);
+                }
+            }
+            java.lang.reflect.Field fReg =
+                fm.getDeclaredField("fontsAreRegistered");
+            fReg.setAccessible(true);
+            fReg.setBoolean(null, true);
+            java.lang.reflect.Field fCache =
+                fm.getDeclaredField("fontNameCache");
+            fCache.setAccessible(true);
+            Object cache = fCache.get(null);
+            if (cache instanceof java.util.Map) {
+                ((java.util.Map<?, ?>) cache).clear();
+            }
+        } catch (Throwable t) {
+            // Best-effort: registries stay unpopulated for the
+            // failed entries; per-request loading still serves.
+        }
+    }
+
+    public static synchronized void registerShippedFonts() {
+        if (shippedFontsRegistered) {
+            return;
+        }
+        boolean anyRegistered = false;
+        final String[] files = {
+            "DejaVuSans.ttf", "DejaVuSans-Bold.ttf",
+            "DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf",
+            "times.ttf"
+        };
+        final java.util.Map<String, Font2D> byFile =
+            new java.util.HashMap<String, Font2D>();
+        for (String file : files) {
+            try {
+                MemTrueTypeFont tt = createTrueTypeFont(file);
+                if (tt == null) {
+                    continue;
+                }
+                byFile.put(file, tt);
+                String famName = tt.getFamilyName(null);
+                FontFamily fam = FontFamily.getFamily(famName);
+                if (fam == null) {
+                    fam = new FontFamily(famName, false, Font2D.DEFAULT_RANK);
+                }
+                fam.setFont(tt, tt.style);
+                anyRegistered = true;
+            } catch (Throwable t) {
+            }
+        }
+        if (anyRegistered) {
+            registerIntoTables(byFile);
+            wireLogical("sansserif", byFile.get("DejaVuSans.ttf"),
+                byFile.get("DejaVuSans-Bold.ttf"),
+                "/jnode/fonts/DejaVuSans.ttf",
+                "/jnode/fonts/DejaVuSans-Bold.ttf");
+            wireLogical("dialog", byFile.get("DejaVuSans.ttf"),
+                byFile.get("DejaVuSans-Bold.ttf"),
+                "/jnode/fonts/DejaVuSans.ttf",
+                "/jnode/fonts/DejaVuSans-Bold.ttf");
+            wireLogical("serif", byFile.get("times.ttf"), null,
+                "/jnode/fonts/times.ttf", null);
+            wireLogical("monospaced", byFile.get("DejaVuSansMono.ttf"),
+                byFile.get("DejaVuSansMono-Bold.ttf"),
+                "/jnode/fonts/DejaVuSansMono.ttf",
+                "/jnode/fonts/DejaVuSansMono-Bold.ttf");
+            wireLogical("dialoginput", byFile.get("DejaVuSansMono.ttf"),
+                byFile.get("DejaVuSansMono-Bold.ttf"),
+                "/jnode/fonts/DejaVuSansMono.ttf",
+                "/jnode/fonts/DejaVuSansMono-Bold.ttf");
+        }
+        shippedFontsRegistered = anyRegistered;
+    }
     private static boolean fontAccessRegistered;
 
     private FontManagerImpl() {
@@ -81,6 +270,7 @@ final class FontManagerImpl {
     }
 
     private static synchronized void ensureFontAccessRegistered() {
+        registerShippedFonts();
         if (!fontAccessRegistered) {
             fontAccessRegistered = true;
             // FontManagerFactory resolves via the classlib's own
@@ -127,6 +317,10 @@ final class FontManagerImpl {
         if (fam.indexOf("mono") >= 0 || fam.indexOf("fixed") >= 0
                 || fam.indexOf("courier") >= 0 || fam.indexOf("dialoginput") >= 0) {
             return bold ? "DejaVuSansMono-Bold.ttf" : "DejaVuSansMono.ttf";
+        }
+        if (fam.indexOf("sans") >= 0) {
+            // Must precede serif: "sansserif" contains "serif".
+            return bold ? "DejaVuSans-Bold.ttf" : "DejaVuSans.ttf";
         }
         if (fam.indexOf("serif") >= 0 || fam.indexOf("times") >= 0
                 || fam.indexOf("roman") >= 0) {

@@ -40,6 +40,16 @@ class NativeFontManager {
         // the classlib's own @vm-specific default (sun.font.FontManager);
         // setting the sun.font.fontmanager property here would leak onto
         // the host JDK's bootstrap FontManagerFactory in host-run tests.
+        // Register the shipped fonts now (called from
+        // FontManager.<clinit>, before any font lookup): registration
+        // uses createTrueTypeFont (pure byte parsing + FontFamily
+        // registration), not Font.createFont/registerFont, so it is
+        // safe mid-clinit. Early-boot lookups (FBConsole) precede
+        // toolkit init and would otherwise find no fonts at all.
+        try {
+            FontManagerImpl.registerShippedFonts();
+        } catch (Throwable ignored) {
+        }
     }
     
     /**
@@ -53,15 +63,14 @@ class NativeFontManager {
      * @see sun.font.FontManager#isCreatedFont(java.awt.Font)
      */
     private static boolean isCreatedFont(Font arg1) {
-        //todo implement it
-        return false;
+        return FontManagerImpl.isCreatedFont(arg1);
     }
-    
+
     /**
      * @see sun.font.FontManager#setCreatedFont(java.awt.Font)
      */
     private static void setCreatedFont(Font arg1) {
-        //todo implement it
+        FontManagerImpl.setCreatedFont(arg1);
     }
     
     /**
@@ -105,6 +114,7 @@ class NativeFontManager {
         //todo implement it
         return 0;
     }
+
     /**
      * @see sun.font.FontManager#getFontConfig(java.lang.String, sun.font.FontManager.FontConfigInfo[])
      */

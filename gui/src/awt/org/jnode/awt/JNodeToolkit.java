@@ -114,6 +114,7 @@ public abstract class JNodeToolkit extends ClasspathToolkit
 
     protected static final Logger log = Logger.getLogger(JNodeToolkit.class);
 
+    private static boolean fontRegistrationTried;
     private final Object initCloseLock = new Object();
     private EventQueue waitingNativeQueue;
     private Clipboard systemClipboard;
@@ -656,6 +657,23 @@ public abstract class JNodeToolkit extends ClasspathToolkit
      * @see java.awt.Toolkit#getFontMetrics(java.awt.Font)
      */
     public FontMetrics getFontMetrics(Font font) {
+        // First font sizing request: register the shipped TTF
+        // faces with the classlib FontManager (by their real
+        // family names) so upstream findFont2D resolution finds
+        // them without classlib-side fallback heuristics.
+        // Reflective: the implementation lives in the sun.font
+        // vm layer (package-private class). Idempotent.
+        if (!fontRegistrationTried) {
+            fontRegistrationTried = true;
+            try {
+                java.lang.reflect.Method m =
+                    Class.forName("sun.font.FontManagerImpl")
+                        .getMethod("registerShippedFonts");
+                m.setAccessible(true);
+                m.invoke(null);
+            } catch (Throwable ignored) {
+            }
+        }
         final FontManager fm = getFontManager();
         if (fm != null) {
             return fm.getFontMetrics(font);
