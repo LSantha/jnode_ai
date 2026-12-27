@@ -853,11 +853,19 @@ module.exports = async ({ github, context, core }) => {
       await closeIssueWithLabel(issueNumber);
     } catch (err) {
       core.error("Failed to merge PR #" + prNumber + ": " + err.message);
+      // A failed merge must not leave the ticket parked in MERGE: that phase has
+      // no exit - /oc approve is gated on HUMAN_REVIEW, /run falls through to the
+      // generic agent prompt and the watchdog skips it - so the only recovery is
+      // a hand edit of the state block. The approval that got us here is already
+      // recorded, so returning to HUMAN_REVIEW keeps it valid and makes a repeated
+      // /oc approve retry the merge through the same CI and base re-check.
+      state.phase = "HUMAN_REVIEW";
       state.history.push({ event: "merge_failed", error: err.message, timestamp: new Date().toISOString() });
       await updateIssueState(issueNumber, state);
       await github.rest.issues.createComment({
         owner, repo, issue_number: prNumber,
-        body: "⚠️ Ticket runner: failed to auto-merge PR #" + prNumber + ": " + err.message
+        body: "⚠️ Ticket runner: failed to auto-merge PR #" + prNumber + ": " + err.message +
+          "\n\nBack in HUMAN_REVIEW: the approval still stands, so post `/oc approve` on this PR to retry the merge."
       });
     }
   }
@@ -1214,11 +1222,18 @@ module.exports = async ({ github, context, core }) => {
             core.info("Ticket runner: #" + issueNumber + " merged and closed.");
           } catch (err) {
             core.error("Failed to merge PR #" + state.pr + ": " + err.message);
+            // Same stranding rule as approveAndMerge's catch: MERGE has no exit,
+            // so a failed merge goes back to a phase with a retry path. Here the
+            // approval was the agent review, not a human one, so HUMAN_REVIEW is
+            // where the retry must come from - a human /oc approve or a native
+            // approval re-enters approveAndMerge and re-checks CI and base.
+            state.phase = "HUMAN_REVIEW";
             state.history.push({ event: "merge_failed", error: err.message, timestamp: new Date().toISOString() });
             await updateIssueState(issueNumber, state);
             await github.rest.issues.createComment({
               owner, repo, issue_number: state.pr,
-              body: "⚠️ Ticket runner: failed to auto-merge PR #" + state.pr + ": " + err.message
+              body: "⚠️ Ticket runner: failed to auto-merge PR #" + state.pr + ": " + err.message +
+                "\n\nThe agent review already approved this PR, but the merge did not land. Post `/oc approve` on it to retry the merge."
             });
           }
         }

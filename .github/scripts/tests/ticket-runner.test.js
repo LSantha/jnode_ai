@@ -2506,6 +2506,150 @@ test("ticket-runner.js event handling suite", async (t) => {
     );
   });
 
+  // #1007: a mergePR failure must land in a phase that still has a retry path.
+  // MERGE has none - /oc approve is gated on HUMAN_REVIEW, /run falls through to
+  // the generic agent prompt and the watchdog skips it - so both failure sites
+  // return the ticket to HUMAN_REVIEW instead of stranding it.
+  async function failMergeViaApprove() {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "HUMAN_REVIEW",
+      pr: 99,
+      turn: 1,
+      max_turns: 3,
+      retries: 0,
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const mocks = createMocks("issue_comment", {
+      commentBody: "/oc approve",
+      commentOnPR: true,
+      issueBody: initialBody,
+      issueLabels: [{ name: "kind/bug" }],
+      mergeError: "Base branch was modified. Review and try the merge again."
+    });
+    await runTicketRunner(mocks);
+    return mocks;
+  }
+
+  await t.test("/oc approve on a failed merge returns the ticket to HUMAN_REVIEW (#1007)", async () => {
+    const mocks = await failMergeViaApprove();
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.deepStrictEqual(mocks.calls.mergePR, [99], "the merge was attempted");
+    assert.strictEqual(state.phase, "HUMAN_REVIEW", "the ticket is not stranded in MERGE");
+    assert.ok(state.history.some(e => e.event === "merge_failed"), "merge_failed is recorded in the history");
+    assert.ok(
+      mocks.calls.createComment.some(c => c.issue_number === 99 && c.body.includes("`/oc approve` on this PR to retry")),
+      "the failure comment names the retry path"
+    );
+  });
+
+  await t.test("a repeated /oc approve retries the merge after a failure (#1007)", async () => {
+    const failed = await failMergeViaApprove();
+
+    const retry = createMocks("issue_comment", {
+      commentBody: "/oc approve",
+      commentOnPR: true,
+      issueBody: failed.getIssueBody(),
+      issueLabels: [{ name: "kind/bug" }]
+    });
+    await runTicketRunner(retry);
+
+    const state = _parseState(retry.getIssueBody());
+    assert.deepStrictEqual(retry.calls.mergePR, [99], "the approval re-enters approveAndMerge");
+    assert.strictEqual(state.phase, "DONE", "the retry merges and closes the ticket");
+  });
+
+  await t.test("/run on a ticket whose merge failed posts no agent prompt (#1007)", async () => {
+    const failed = await failMergeViaApprove();
+
+    const run = createMocks("issue_comment", {
+      commentBody: "/run",
+      issueBody: failed.getIssueBody(),
+      issueLabels: [{ name: "kind/bug" }]
+    });
+    await runTicketRunner(run);
+
+    assert.deepStrictEqual(run.calls.mergePR, [], "/run does not merge");
+    assert.ok(
+      !run.calls.createComment.some(c => c.issue_number === 99 && c.body.includes("/oc Please proceed with this task.")),
+      "no agent prompt is posted on the approved PR"
+    );
+    assert.ok(
+      run.calls.createComment.some(c => c.issue_number === 42 && c.body.includes("waiting for human approval")),
+      "the /run reply points at the approval path"
+    );
+  });
+
+  await t.test("auto-merge failure returns the ticket to HUMAN_REVIEW (#1007)", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "REVIEW",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "auto-merge" }],
+      mergeError: "Base branch was modified. Review and try the merge again."
+    });
+    mocks.setCommentsOnPR([{ body: "Verdict: approve" }]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.deepStrictEqual(mocks.calls.mergePR, [99], "the merge was attempted");
+    assert.strictEqual(state.phase, "HUMAN_REVIEW", "the ticket is not stranded in MERGE");
+    assert.ok(state.history.some(e => e.event === "merge_failed"), "merge_failed is recorded in the history");
+    assert.ok(
+      mocks.calls.createComment.some(c => c.issue_number === 99 && c.body.includes("Post `/oc approve` on it to retry")),
+      "the failure comment names the retry path"
+    );
+    assert.ok(!mocks.calls.addLabels.some(l => l.labels.includes("agent/done")), "Issue is not labelled done");
+    assert.ok(
+      !mocks.calls.createComment.some(c => c.body.includes("/oc Please proceed with this task.")),
+      "no agent prompt is produced from the failed merge"
+    );
+  });
+
+  await t.test("a native approval after an auto-merge failure retries the merge (#1007)", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "REVIEW",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const failed = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "auto-merge" }],
+      mergeError: "Base branch was modified. Review and try the merge again."
+    });
+    failed.setCommentsOnPR([{ body: "Verdict: approve" }]);
+    await runTicketRunner(failed);
+
+    const retry = createMocks("pull_request_review", {
+      issueBody: failed.getIssueBody(),
+      issueLabels: [{ name: "kind/bug" }, { name: "auto-merge" }],
+      reviewState: "approved"
+    });
+    await runTicketRunner(retry);
+
+    const state = _parseState(retry.getIssueBody());
+    assert.deepStrictEqual(retry.calls.mergePR, [99], "the approval re-enters approveAndMerge");
+    assert.strictEqual(state.phase, "DONE", "the retry merges and closes the ticket");
+  });
+
   await t.test("REVIEW approve defers with an honest CI message when CI is red", async () => {
     const initialBody = _replaceOrAppendStatus("Task", {
       phase: "REVIEW",
