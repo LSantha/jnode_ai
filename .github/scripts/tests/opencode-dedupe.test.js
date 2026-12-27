@@ -191,7 +191,7 @@ test("opencode.yml wires concurrency, run-name, dedupe step and payload-only sel
   const text = fs.readFileSync(path.join(__dirname, "..", "..", "workflows", "opencode.yml"), "utf8");
   assert.match(text, /concurrency:\n\s+group: opencode-\$\{\{ github\.event_name \}\}-\$\{\{[^}]*github\.event\.comment\.id/);
   assert.match(text, /^run-name: "\(comment \$\{\{ github\.event\.comment\.id \}\}\) Issue #/m);
-  assert.match(text, /actions: write/);
+  assert.match(text, /actions: read/);
   assert.match(text, /require\(['"]\.\/\.github\/scripts\/opencode-dedupe\.js['"]\)/);
   assert.match(text, /steps\.dedupe\.outputs\.should_run == 'true'/);
   assert.doesNotMatch(text, /steps\.dedupe\.outputs\.should_run != 'false'/);

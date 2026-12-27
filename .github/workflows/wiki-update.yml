@@ -25,7 +25,6 @@ jobs:
       id-token: write
       contents: write
       issues: write
-      actions: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
