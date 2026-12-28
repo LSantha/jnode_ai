@@ -35,7 +35,8 @@
 const MODEL_VARIANTS = {
   "opencode/mimo-v2.6-flash-free": "",
   "opencode/beam-free": "max",
-  "opencode/deepseek-v4.1-flash-free": "max"
+  "opencode/deepseek-v4.1-flash-free": "max",
+  "opencode/muse-ember-1.1-free": "max"
 };
 
 const DEFAULT_VARIANT = "high";
@@ -46,8 +47,13 @@ const DEFAULT_VARIANT = "high";
 // coding is the workhorse: every ticket's DEV turn and every /oc fix, and the
 // review role is deliberately a different model, so the work is checked by
 // something other than what wrote it. History of this slot, newest first:
-//   - mimo-v2.6-flash-free (from 2026-12-02): the maintainer's pick, replacing
-//     beam. It exposes NO variant on the endpoint (verified: none/low/medium/
+//   - muse-ember-1.1-free at max (from 2026-12-28): the free Muse Ember 1.1 on
+//     the opencode provider, at the highest effort level its endpoint offers
+//     (probed live: minimal/low/medium/high/xhigh/max are accepted, bogus and
+//     thinking are rejected as "Variant unavailable"; max is the ladder top,
+//     matching the owner's "max wherever the model offers it" rule).
+//   - mimo-v2.6-flash-free (2026-12-02 to 2026-12-28): the maintainer's pick,
+//     replacing beam. It exposes NO variant on the endpoint (verified: none/low/medium/
 //     minimal/xhigh/max/thinking are all rejected as "Variant unavailable"), so
 //     it is listed with an empty variant value and runs without one - do not
 //     give it an effort entry. Free, 200k context, 32k output, multimodal
@@ -90,7 +96,7 @@ const DEFAULT_VARIANT = "high";
 //     below posts a review on another known model without editing this file,
 //     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
-  coding: "opencode/mimo-v2.6-flash-free",
+  coding: "opencode/muse-ember-1.1-free",
   review: "opencode/deepseek-v4.1-flash-free",
   triage: "opencode/deepseek-v4.1-flash-free"
 };
