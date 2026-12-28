@@ -27,6 +27,7 @@ import org.jnode.plugin.model.PluginDescriptorModelTest;
 import org.jnode.plugin.model.PluginJarTest;
 import org.jnode.test.core.HeapHammerTest;
 import org.jnode.test.threads.ThreadingTestJUnit4;
+import org.jnode.test.util.BCDUtilsTest;
 import org.jnode.test.util.NumberUtilsTest;
 import org.jnode.test.util.VersionTest;
 import org.jnode.vm.classmgr.VmTypeStateTest;
@@ -50,6 +51,7 @@ import org.junit.runners.Suite.SuiteClasses;
  */
 @RunWith(Suite.class)
 @SuiteClasses({
+    BCDUtilsTest.class,
     NumberUtilsTest.class,
     ResourceTest.class,
     SignatureTest.class,
