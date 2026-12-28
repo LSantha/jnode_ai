@@ -79,7 +79,6 @@ public class TcpInoutCommand extends AbstractCommand {
     }
 
     public void execute() throws IOException {
-        Socket socket;
         if (argLocalPort.isSet()) {
             int port = argLocalPort.getValue();
             ServerSocket ss = ServerSocketFactory.getDefault().createServerSocket(port);

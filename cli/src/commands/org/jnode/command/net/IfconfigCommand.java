@@ -55,7 +55,7 @@ public class IfconfigCommand extends AbstractCommand {
     private static final String fmt_devices = "%s: MAC-Address %s MTU %s%n    %s%n";
     private static final String fmt_ip      = "IP address(es) for %s %s%n";
     private static final String fmt_set_ip  = "IP Address for %s set to %s%n";
-    private static final int CONFIG_WAIT_MS = 1000;
+    private static final int CONFIG_WAIT_MS = 5000;
     private static final int CONFIG_WAIT_INTERVAL_MS = 20;
     
     private final DeviceArgument argDevice;

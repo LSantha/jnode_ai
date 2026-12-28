@@ -162,9 +162,10 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
 
         int seq = hdr2.getSeqNumber();
         Request r = removeRequest(seq);
-        if (r == null || r.Obsolete()) {
+        if (r == null || r.isObsolete()) {
             return;
         }
+        r.cancelRequest();
 
         long timestamp = match(hdr2.getIdentifier(), seq, r);
 
@@ -180,9 +181,9 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
             this.hdr2 = hdr2;
             this.roundt = roundtrip;
             response = true;
+            this.stat.recordPacket(roundtrip);
         }
         wait = false;
-        this.stat.recordPacket(roundtrip);
     }
 
     // response data
@@ -221,33 +222,40 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
             this.seq = seq;
         }
 
-        void arm() {
+        synchronized void arm() {
             if (!cancelled) {
                 timer.schedule(this, timeout);
             }
         }
 
         public void run() {
-            Obsolete();
+            timeoutFired();
         }
 
-        synchronized boolean Obsolete() {
-            if (!obsolete) {
-                this.obsolete = true;
-                this.cancelled = true;
-                this.timer.cancel();
-                this.stat.recordLost();
-                removeRequest(this.seq);
-                wait = false;
-                return false;
-            } else {
-                return true;
+        /**
+         * The reply did not arrive within the timeout: mark the request lost.
+         * Skipped when the reply arrived in the meantime and cancelled us.
+         */
+        synchronized void timeoutFired() {
+            if (cancelled) {
+                return;
             }
+            this.obsolete = true;
+            this.timer.cancel();
+            this.stat.recordLost();
+            removeRequest(this.seq);
+            wait = false;
+        }
+
+        synchronized boolean isObsolete() {
+            return obsolete;
         }
 
         synchronized void cancelRequest() {
-            this.cancelled = true;
-            this.timer.cancel();
+            if (!cancelled) {
+                this.cancelled = true;
+                this.timer.cancel();
+            }
         }
 
         long getTimestamp() {
