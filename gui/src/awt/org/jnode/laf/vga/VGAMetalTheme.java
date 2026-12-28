@@ -17,7 +17,7 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
-package org.jnode.awt.swingpeers;
+package org.jnode.laf.vga;
 
 import java.awt.Font;
 
@@ -86,11 +86,11 @@ public class VGAMetalTheme extends MetalTheme {
     /**
      * The selected frame's close button uses the primary control
      * shadow as its background (MetalInternalFrameTitlePane):
-     * keep it light gray to match the selected title bar.
+     * keep it white to match the selected title bar.
      */
     @Override
     public ColorUIResource getPrimaryControlShadow() {
-        return LIGHT_GRAY;
+        return WHITE;
     }
 
     @Override
@@ -139,7 +139,7 @@ public class VGAMetalTheme extends MetalTheme {
 
     @Override
     public ColorUIResource getWindowTitleBackground() {
-        return LIGHT_GRAY;
+        return WHITE;
     }
 
     @Override
@@ -149,12 +149,12 @@ public class VGAMetalTheme extends MetalTheme {
 
     @Override
     public ColorUIResource getWindowTitleInactiveBackground() {
-        return DARK_GRAY;
+        return LIGHT_GRAY;
     }
 
     @Override
     public ColorUIResource getWindowTitleInactiveForeground() {
-        return WHITE;
+        return BLACK;
     }
 
     @Override
@@ -222,10 +222,12 @@ public class VGAMetalTheme extends MetalTheme {
             "info", YELLOW,
             "infoText", BLACK,
 
-            "InternalFrame.activeTitleBackground", LIGHT_GRAY,
+            "InternalFrame.activeTitleBackground", WHITE,
             "InternalFrame.activeTitleForeground", BLACK,
-            "InternalFrame.inactiveTitleBackground", DARK_GRAY,
-            "InternalFrame.inactiveTitleForeground", WHITE,
+            "InternalFrame.inactiveTitleBackground", LIGHT_GRAY,
+            "InternalFrame.inactiveTitleForeground", BLACK,
+
+            "InternalFrameUI", "org.jnode.laf.vga.VGAInternalFrameUI",
 
             "InternalFrame.closeIcon", new VGAFrameIcon(VGAFrameIcon.CLOSE),
             "InternalFrame.maximizeIcon", new VGAFrameIcon(VGAFrameIcon.MAXIMIZE),

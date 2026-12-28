@@ -216,7 +216,7 @@ public class TaskBar extends JPanel {
 
         JMenuItem vga_theme = new JMenuItem("VGA");
         lfMenu.add(vga_theme);
-        vga_theme.addActionListener(new SetLFAction("org.jnode.awt.swingpeers.VGALookAndFeel"));
+        vga_theme.addActionListener(new SetLFAction("org.jnode.laf.vga.VGALookAndFeel"));
         settingsMenu.add(desktopColorMI = new JMenuItem("Desktop color"));
         final JCheckBoxMenuItem desktopImage = new JCheckBoxMenuItem("Desktop image");
         desktopImage.setSelected(false);

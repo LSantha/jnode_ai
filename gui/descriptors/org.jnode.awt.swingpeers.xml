@@ -34,6 +34,7 @@
   <runtime>
     <library name="jnode-gui.jar">
       <export name="org.jnode.awt.swingpeers.*"/>
+      <export name="org.jnode.laf.vga.*"/>
     </library>
   </runtime>
 

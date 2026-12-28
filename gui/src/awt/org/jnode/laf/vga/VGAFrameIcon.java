@@ -17,19 +17,18 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
-package org.jnode.awt.swingpeers;
+package org.jnode.laf.vga;
 
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Graphics;
 import javax.swing.Icon;
-import javax.swing.JComponent;
 
 /**
  * Minimal internal-frame title bar icons for the VGA look and feel.
- * The glyph is drawn in the title text colour without filling the
- * background, so the title bar (light gray when selected, dark gray
- * when not) shows through the transparent button area. The stock
+ * The glyph is drawn as a black outline without filling the
+ * background, so the title bar (white when selected, light gray when
+ * not) shows through the transparent button area. The stock
  * Metal icons fill their own box with the primary-control/control
  * colours, which did not match the VGA title bars.
  */
@@ -57,9 +56,7 @@ public final class VGAFrameIcon implements Icon {
     }
 
     public void paintIcon(Component c, Graphics g, int x, int y) {
-        final boolean active = (c instanceof JComponent)
-            && Boolean.TRUE.equals(((JComponent) c).getClientProperty("paintActive"));
-        g.setColor(active ? Color.BLACK : Color.WHITE);
+        g.setColor(Color.BLACK);
         g.translate(x, y);
         switch (kind) {
             case CLOSE:

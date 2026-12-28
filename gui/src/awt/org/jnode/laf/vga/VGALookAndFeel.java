@@ -17,7 +17,7 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
 
-package org.jnode.awt.swingpeers;
+package org.jnode.laf.vga;
 
 import javax.swing.plaf.metal.MetalLookAndFeel;
 
