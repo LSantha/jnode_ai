@@ -184,6 +184,11 @@ public class VGASurface extends AbstractSurface implements VgaConstants, Hardwar
     public void drawLine(int x1, int y1, int x2, int y2, int color, int mode) {
         if (y1 == y2) {
             bitmapGraphics.drawLine(Math.min(x1, x2), y1, Math.abs(x2 - x1) + 1, color, mode);
+        } else if (x1 == x2) {
+            // Vertical line: one-pixel-wide fill through the plane-outer
+            // path instead of the per-pixel Bresenham loop (each pixel
+            // there reprogrammed all four VGA planes).
+            fillRect(x1, Math.min(y1, y2), 1, Math.abs(y2 - y1) + 1, color, mode);
         } else {
             super.drawLine(x1, y1, x2, y2, color, mode);
         }
