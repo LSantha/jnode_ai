@@ -235,6 +235,7 @@ Three families (color-coded). `sync-labels.js` ensures they exist.
 
 | Label | Meaning |
 |-------|---------|
+| `agent/queued` | Triaged and ready, waiting for a free ticket-execution slot (queue cap 1; the ticket runner drains it after an `opencode` run completes) |
 | `agent/in-progress` | Agent is currently working (added by `opencode.yml` start) |
 | `agent/needs-info` | Agent posted a VAGUE `## Triage` (contains the needs-info literals); waiting for the reporter |
 | `agent/blocked` | Agent is blocked on an external dependency or build failure |

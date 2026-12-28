@@ -127,6 +127,14 @@ module.exports = async ({ github, context, core }) => {
   const ACTIONABLE_KINDS = ["kind/bug", "kind/feature", "kind/chore", "kind/wiki", "kind/test"];
   const AUTO_BLOCKING_LABELS = ["agent/done", "agent/investigated", "agent/skip", "agent/blocked",
     "agent/needs-info", "agent/duplicate", "agent/failed", "agent/in-progress"];
+  // Repo-wide cap on auto-started ticket executions (DEV runs). Start at 1
+  // until serial execution is validated; triage runs are not gated by this
+  // (they stay short and parallel). A ticket that cleared triage and the
+  // auto-start guards while the cap is full carries QUEUED_LABEL instead of
+  // starting, and drainQueue starts the oldest one when an execution
+  // completes. See the queue gate in autoInitRun.
+  const MAX_CONCURRENT_TICKET_EXECUTIONS = 1;
+  const QUEUED_LABEL = "agent/queued";
   // A comment carrying a slash-command is a TRIGGER, never a REPORT.
   // Triggers routinely quote report strings (e.g. "## Triage", "Verdict: ..."),
   // so every report scan must skip them or it matches its own trigger.
@@ -274,6 +282,8 @@ module.exports = async ({ github, context, core }) => {
 
       // Trigger the DEV phase
       await h.triggerTask(issueNumber);
+      // A manual /run bypasses the queue cap, so clear a leftover queue label.
+      await dequeueTicket(issueNumber);
       core.info("Ticket runner: DEV phase triggered for #" + issueNumber);
     } else {
       // Re-trigger current phase
@@ -475,11 +485,22 @@ module.exports = async ({ github, context, core }) => {
         return false;
       }
     }
+    // Repo-wide concurrency gate: serial ticket execution (limit 1 until
+    // serial execution is validated). Triaging is not gated - this point is
+    // only reached after a clear ## Triage and every auto-start guard. A
+    // ticket that cannot start now is parked with QUEUED_LABEL; drainQueue
+    // starts it when an in-flight execution completes.
+    var activeExec = await countActiveTicketExecutions();
+    if (activeExec < 0 || activeExec >= MAX_CONCURRENT_TICKET_EXECUTIONS) {
+      await queueTicket(issueNumber);
+      return false;
+    }
     var st = initState();
     st.history.push({ event: "auto_start", reason: reason, timestamp: new Date().toISOString() });
     var newBody = replaceOrAppendStatus(body, st, issueNumber);
     await github.rest.issues.update({ owner, repo, issue_number: issueNumber, body: newBody });
     await h.triggerTask(issueNumber);
+    await dequeueTicket(issueNumber);
     core.info("Ticket runner: auto-started DEV for #" + issueNumber + " (" + reason + ").");
     return true;
   }
@@ -572,6 +593,106 @@ module.exports = async ({ github, context, core }) => {
   function refsNumber(text, number) {
     if (!text) return false;
     return new RegExp("(^|[^0-9A-Za-z_])#" + number + "(?![0-9])").test(text);
+  }
+
+  // How many agent executions (opencode.yml runs) are queued or in flight in
+  // the whole repository. Triage runs are deliberately not counted: triage
+  // stays parallel and short, and the cap is about ticket EXECUTION only.
+  // Returns -1 on a read error - callers must treat that as busy (fail
+  // closed, like hasActiveRunFor).
+  async function countActiveTicketExecutions() {
+    try {
+      var res = await github.rest.actions.listWorkflowRuns({
+        owner: owner, repo: repo, workflow_id: "opencode.yml", per_page: 100
+      });
+      var runs = (res && res.data) ? res.data : [];
+      var n = 0;
+      for (var i = 0; i < runs.length; i++) {
+        if (runs[i].status === "queued" || runs[i].status === "in_progress") n++;
+      }
+      return n;
+    } catch (err) {
+      core.warning("Ticket runner: could not count active agent runs: " + err.message);
+      return -1;
+    }
+  }
+
+  // Park a triaged, ready ticket until a slot opens. Only autoInitRun (reached
+  // only after a clear ## Triage and the auto-start guards) calls this, so an
+  // untriaged, needs-info, refusal or blocked ticket is never queued.
+  async function queueTicket(issueNumber) {
+    try {
+      await github.rest.issues.addLabels({
+        owner: owner, repo: repo, issue_number: issueNumber, labels: [QUEUED_LABEL]
+      });
+      core.info("Ticket runner: #" + issueNumber + " queued (" + QUEUED_LABEL +
+        "): another agent execution is in flight (limit " + MAX_CONCURRENT_TICKET_EXECUTIONS + ").");
+    } catch (err) {
+      core.warning("Ticket runner: could not apply " + QUEUED_LABEL + " to #" + issueNumber + ": " + err.message);
+    }
+  }
+
+  // Best-effort label removal; a ticket that never had the label is a no-op.
+  async function dequeueTicket(issueNumber) {
+    try {
+      await github.rest.issues.removeLabel({
+        owner: owner, repo: repo, issue_number: issueNumber, name: QUEUED_LABEL
+      });
+      core.info("Ticket runner: dequeued #" + issueNumber + ".");
+    } catch (err) {
+      // 404 when the label is not on the issue: fine.
+    }
+  }
+
+  // Start the oldest queued ticket while a slot is free. Called after every
+  // opencode workflow_run completion - the completion is what frees a slot.
+  // FIFO by issue creation. The queue label is not a trust bypass: every
+  // guard re-runs at start time (autoStartGuards + clear-triage check), and
+  // an issue that is no longer eligible is dequeued.
+  async function drainQueue() {
+    var active = await countActiveTicketExecutions();
+    if (active < 0) {
+      core.info("Ticket runner: queue drain skipped: could not count active agent executions.");
+      return;
+    }
+    if (active >= MAX_CONCURRENT_TICKET_EXECUTIONS) return;
+
+    var res;
+    try {
+      res = await github.rest.issues.listForRepo({
+        owner: owner, repo: repo, labels: QUEUED_LABEL, state: "open", per_page: 100
+      });
+    } catch (err) {
+      core.warning("Ticket runner: queue drain could not list " + QUEUED_LABEL + " issues: " + err.message);
+      return;
+    }
+    var queued = (res && res.data) ? res.data.slice() : [];
+    if (!queued.length) return;
+    queued.sort(function (a, b) {
+      var ca = a.created_at || "";
+      var cb = b.created_at || "";
+      if (ca !== cb) return ca < cb ? -1 : 1;
+      return (a.number || 0) - (b.number || 0);
+    });
+
+    for (var i = 0; i < queued.length; i++) {
+      if (active >= MAX_CONCURRENT_TICKET_EXECUTIONS) break;
+      var n = queued[i].number;
+      var g = await autoStartGuards(n);
+      if (!g.ok) {
+        core.info("Ticket runner: queue: #" + n + " is no longer eligible (" + g.reason + "); dequeuing.");
+        await dequeueTicket(n);
+        continue;
+      }
+      var t = await triageStatus(n);
+      if (!t.present || !t.clear || t.count > 3) {
+        core.info("Ticket runner: queue: #" + n + " no longer has a clear triage; dequeuing.");
+        await dequeueTicket(n);
+        continue;
+      }
+      var started = await autoInitRun(n, "queue drain");
+      if (started) active += 1;
+    }
   }
 
   // Post /oc fix for a CI failure unless already posted (marker), the PR is
@@ -669,62 +790,67 @@ module.exports = async ({ github, context, core }) => {
       return;
     }
 
-    var runTitle = context.payload.workflow_run.display_title ||
-                   (context.payload.workflow_run.head_commit && context.payload.workflow_run.head_commit.message) || "";
-    var match = runTitle.match(/Issue #(\d+)/);
-    if (!match) return;
-    var runIssueNumber = parseInt(match[1], 10);
-
-    core.info("Ticket runner: workflow_run for issue #" + runIssueNumber + " (conclusion: " + conclusion + ")");
-
-    var issueBody = "";
-    var state = null;
-
     try {
-      var issueData = await github.rest.issues.get({
-        owner, repo, issue_number: runIssueNumber
-      });
-      issueBody = issueData.data.body || "";
-      state = parseState(issueBody);
-    } catch (_) {}
+      var runTitle = context.payload.workflow_run.display_title ||
+                     (context.payload.workflow_run.head_commit && context.payload.workflow_run.head_commit.message) || "";
+      var match = runTitle.match(/Issue #(\d+)/);
+      if (!match) return;
+      var runIssueNumber = parseInt(match[1], 10);
 
-    // If no state found directly on runIssueNumber, check if it was a PR run linked to an issue
-    if (!state) {
-      var found = await findIssueByPR(runIssueNumber);
-      if (found) {
-        var origPrNumber = runIssueNumber;
-        runIssueNumber = found.issueNumber;
-        issueBody = found.body;
-        state = found.state;
-        core.info("Ticket runner: mapped PR #" + origPrNumber + " to issue #" + runIssueNumber);
+      core.info("Ticket runner: workflow_run for issue #" + runIssueNumber + " (conclusion: " + conclusion + ")");
+
+      var issueBody = "";
+      var state = null;
+
+      try {
+        var issueData = await github.rest.issues.get({
+          owner, repo, issue_number: runIssueNumber
+        });
+        issueBody = issueData.data.body || "";
+        state = parseState(issueBody);
+      } catch (_) {}
+
+      // If no state found directly on runIssueNumber, check if it was a PR run linked to an issue
+      if (!state) {
+        var found = await findIssueByPR(runIssueNumber);
+        if (found) {
+          var origPrNumber = runIssueNumber;
+          runIssueNumber = found.issueNumber;
+          issueBody = found.body;
+          state = found.state;
+          core.info("Ticket runner: mapped PR #" + origPrNumber + " to issue #" + runIssueNumber);
+        }
       }
+
+      if (!state) {
+        // A run title matching "Issue #N" names an ISSUE, not a PR, so
+        // findIssueByPR(runIssueNumber) above is only meaningful when the trigger
+        // was a PR run. When it maps an issue back to itself with a null state we
+        // still have a candidate ticket: recover its lost block before falling
+        // through to auto-start, whose autoStartGuards refuse on agent/done and
+        // would strand a ticket that already has a merge-ready PR.
+        var recovered = await recoverLostState(runIssueNumber, conclusion);
+        if (recovered) return;
+        await maybeAutoStartAfterTriage(runIssueNumber);
+        return;
+      }
+
+      if (isTerminalPhase(state.phase)) {
+        core.info("Ticket runner: issue #" + runIssueNumber + " already in terminal state " + state.phase);
+        return;
+      }
+
+      var phaseFailed = conclusion !== "success";
+      // A cancelled run is not a failed turn: it produced no work to judge, and
+      // counting it as one made cancelling a duplicate agent spawn its
+      // replacement (#824). Thread the distinction into the phase handlers.
+      var cancelled = conclusion === "cancelled";
+
+      await advancePhase(runIssueNumber, state, phaseFailed, cancelled);
+    } finally {
+      // An opencode completion frees a ticket-execution slot.
+      await drainQueue();
     }
-
-    if (!state) {
-      // A run title matching "Issue #N" names an ISSUE, not a PR, so
-      // findIssueByPR(runIssueNumber) above is only meaningful when the trigger
-      // was a PR run. When it maps an issue back to itself with a null state we
-      // still have a candidate ticket: recover its lost block before falling
-      // through to auto-start, whose autoStartGuards refuse on agent/done and
-      // would strand a ticket that already has a merge-ready PR.
-      var recovered = await recoverLostState(runIssueNumber, conclusion);
-      if (recovered) return;
-      await maybeAutoStartAfterTriage(runIssueNumber);
-      return;
-    }
-
-    if (isTerminalPhase(state.phase)) {
-      core.info("Ticket runner: issue #" + runIssueNumber + " already in terminal state " + state.phase);
-      return;
-    }
-
-    var phaseFailed = conclusion !== "success";
-    // A cancelled run is not a failed turn: it produced no work to judge, and
-    // counting it as one made cancelling a duplicate agent spawn its
-    // replacement (#824). Thread the distinction into the phase handlers.
-    var cancelled = conclusion === "cancelled";
-
-    await advancePhase(runIssueNumber, state, phaseFailed, cancelled);
   }
 
   async function handlePullRequestReview() {

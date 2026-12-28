@@ -42,6 +42,7 @@ const KIND = [
 ];
 
 const AGENT = [
+  { name: 'agent/queued',       color: 'cccccc', description: 'Triaged and ready, waiting for a free ticket-execution slot.' },
   { name: 'agent/in-progress',  color: 'cccccc', description: 'The OpenCode agent is currently working on this issue.' },
   { name: 'agent/needs-info',   color: 'cccccc', description: 'The agent has posted clarifying questions; waiting for the reporter.' },
   { name: 'agent/blocked',      color: 'cccccc', description: 'The agent is blocked on an external dependency or build failure.' },
