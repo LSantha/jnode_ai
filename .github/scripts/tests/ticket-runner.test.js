@@ -223,7 +223,7 @@ function createMocks(eventName, {
       actions: {
         listWorkflowRuns: async ({ workflow_id }) => {
           calls.listWorkflowRuns.push(workflow_id);
-          return { data: activeRuns[workflow_id] || [] };
+          return { data: { total_count: (activeRuns[workflow_id] || []).length, workflow_runs: activeRuns[workflow_id] || [] } };
         }
       },
       git: {
@@ -2266,13 +2266,13 @@ test("ticket-runner.js event handling suite", async (t) => {
   // path, cap 1. Triaging stays parallel; only auto-started DEV runs are
   // gated. A ticket that cleared triage while another execution is in flight
   // waits with agent/queued and starts when an opencode completion drains it.
-  function queuedIssue(number) {
+  function queuedIssue(number, createdAt) {
     return {
       number: number,
       body: "Queued ticket body",
       labels: [{ name: "kind/bug" }],
       state: "open",
-      created_at: "2026-12-28T10:00:00Z",
+      created_at: createdAt || "2026-12-28T10:00:00Z",
       user: { login: "LSantha", type: "User" }
     };
   }
@@ -2389,6 +2389,43 @@ test("ticket-runner.js event handling suite", async (t) => {
     assert.ok(!mocks.calls.createComment.some(c => c.issue_number === 43), "not started");
     assert.ok(mocks.calls.removeLabel.some(r => r.issue_number === 43 && r.name === "agent/queued"),
       "dequeued");
+  });
+
+  await t.test("an agent/queued label event drains the queue (completion-independent trigger)", async () => {
+    const queued = queuedIssue(43);
+    const mocks = createMocks("issues", {
+      issueNumber: 43,
+      labelName: "agent/queued",
+      issueBody: "Queued ticket body",
+      issueLabels: [{ name: "kind/bug" }, { name: "agent/queued" }],
+      queuedIssues: [queued]
+    });
+    wireQueuedIssue(mocks, queued);
+    await runTicketRunner(mocks);
+
+    assert.ok(mocks.calls.createComment.some(c => c.issue_number === 43 && c.body.includes("/oc Please proceed")),
+      "the queued ticket started on the label event");
+    assert.ok(mocks.calls.removeLabel.some(r => r.issue_number === 43 && r.name === "agent/queued"),
+      "the queue label is removed on start");
+  });
+
+  await t.test("the queue drains FIFO by issue creation", async () => {
+    const older = queuedIssue(44, "2026-12-28T09:00:00Z");
+    const newer = queuedIssue(43, "2026-12-28T10:00:00Z");
+    const mocks = createMocks("workflow_run", {
+      issueBody: _replaceOrAppendStatus("Bug description", { phase: "DONE", pr: 99 }, 42),
+      issueLabels: [{ name: "kind/bug" }, { name: "agent/done" }],
+      runDisplayTitle: "Issue #42 - Bug description",
+      queuedIssues: [newer, older]
+    });
+    wireQueuedIssue(mocks, newer);
+    wireQueuedIssue(mocks, older);
+    await runTicketRunner(mocks);
+
+    assert.ok(mocks.calls.createComment.some(c => c.issue_number === 44 && c.body.includes("/oc Please proceed")),
+      "the older queued ticket started first");
+    assert.ok(!mocks.calls.createComment.some(c => c.issue_number === 43),
+      "the newer queued ticket waits for the next slot");
   });
 
   await t.test("workflow_run with a lost state block and an existing PR self-heals to REVIEW", async () => {
