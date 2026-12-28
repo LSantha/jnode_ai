@@ -47,12 +47,16 @@ test("every role in the map resolves to a model and a variant", () => {
   }
 });
 
+test("the coding role runs muse-ember at its highest effort", () => {
+  assert.strictEqual(modelFor("coding").model, "opencode/muse-ember-1.1-free");
+  assert.strictEqual(modelFor("coding").variant, "max");
+  assert.strictEqual(variantFor("opencode/muse-ember-1.1-free"), "max");
+});
+
 test("a model with no variants resolves to an empty variant, not the default", () => {
   // Verified against the live endpoint: every effort value is rejected as
   // "Variant unavailable" for mimo-v2.6-flash-free.
   assert.strictEqual(variantFor("opencode/mimo-v2.6-flash-free"), "");
-  assert.strictEqual(modelFor("coding").model, "opencode/mimo-v2.6-flash-free");
-  assert.strictEqual(modelFor("coding").variant, "");
 });
 
 test("models with an effort ladder keep a non-empty variant", () => {
