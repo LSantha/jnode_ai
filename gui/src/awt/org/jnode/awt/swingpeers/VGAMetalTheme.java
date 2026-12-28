@@ -83,6 +83,16 @@ public class VGAMetalTheme extends MetalTheme {
         return BROWN;
     }
 
+    /**
+     * The selected frame's close button uses the primary control
+     * shadow as its background (MetalInternalFrameTitlePane):
+     * keep it light gray to match the selected title bar.
+     */
+    @Override
+    public ColorUIResource getPrimaryControlShadow() {
+        return LIGHT_GRAY;
+    }
+
     @Override
     public ColorUIResource getDesktopColor() {
         // The VGA palette's brown (168,84,0). It is the only brown in
@@ -129,22 +139,22 @@ public class VGAMetalTheme extends MetalTheme {
 
     @Override
     public ColorUIResource getWindowTitleBackground() {
-        return DARK_GRAY;
-    }
-
-    @Override
-    public ColorUIResource getWindowTitleForeground() {
-        return WHITE;
-    }
-
-    @Override
-    public ColorUIResource getWindowTitleInactiveBackground() {
         return LIGHT_GRAY;
     }
 
     @Override
-    public ColorUIResource getWindowTitleInactiveForeground() {
+    public ColorUIResource getWindowTitleForeground() {
         return BLACK;
+    }
+
+    @Override
+    public ColorUIResource getWindowTitleInactiveBackground() {
+        return DARK_GRAY;
+    }
+
+    @Override
+    public ColorUIResource getWindowTitleInactiveForeground() {
+        return WHITE;
     }
 
     @Override
@@ -212,10 +222,15 @@ public class VGAMetalTheme extends MetalTheme {
             "info", YELLOW,
             "infoText", BLACK,
 
-            "InternalFrame.activeTitleBackground", DARK_GRAY,
-            "InternalFrame.activeTitleForeground", WHITE,
-            "InternalFrame.inactiveTitleBackground", LIGHT_GRAY,
-            "InternalFrame.inactiveTitleForeground", BLACK,
+            "InternalFrame.activeTitleBackground", LIGHT_GRAY,
+            "InternalFrame.activeTitleForeground", BLACK,
+            "InternalFrame.inactiveTitleBackground", DARK_GRAY,
+            "InternalFrame.inactiveTitleForeground", WHITE,
+
+            "InternalFrame.closeIcon", new VGAFrameIcon(VGAFrameIcon.CLOSE),
+            "InternalFrame.maximizeIcon", new VGAFrameIcon(VGAFrameIcon.MAXIMIZE),
+            "InternalFrame.iconifyIcon", new VGAFrameIcon(VGAFrameIcon.ICONIFY),
+            "InternalFrame.minimizeIcon", new VGAFrameIcon(VGAFrameIcon.RESTORE),
 
             "List.focusCellHighlightBorder",
                 new javax.swing.plaf.BorderUIResource.LineBorderUIResource(BROWN),
