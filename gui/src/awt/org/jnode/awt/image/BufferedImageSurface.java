@@ -24,13 +24,16 @@ import java.awt.AWTError;
 import java.awt.Color;
 import java.awt.Rectangle;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.ColorModel;
+import java.awt.image.IndexColorModel;
 import java.awt.image.DataBuffer;
 import java.awt.image.Raster;
 import java.awt.image.SampleModel;
 import java.awt.image.SinglePixelPackedSampleModel;
 import java.awt.image.WritableRaster;
+import org.jnode.awt.util.AwtUtils;
 import org.jnode.awt.util.BitmapGraphics;
 import org.jnode.driver.video.Surface;
 import org.jnode.driver.video.util.AbstractSurface;
@@ -67,7 +70,12 @@ public class BufferedImageSurface extends AbstractSurface {
      * @return The color value
      */
     protected int convertColor(Color color) {
-        // TODO Make dependent on BufferedImage type
+        // Index conversion is only for the bulk 8bpp backing store;
+        // the bitmapGraphics==null fallback paints via
+        // BufferedImage.setRGB/getRGB, which expects ARGB.
+        if ((bitmapGraphics != null) && (model instanceof IndexColorModel)) {
+            return AwtUtils.getClosestColorIndex((IndexColorModel) model, color.getRGB());
+        }
         return color.getRGB();
     }
 
@@ -80,6 +88,12 @@ public class BufferedImageSurface extends AbstractSurface {
      * @param mode
      */
     public void drawPixel(int x, int y, int color, int mode) {
+        if ((bitmapGraphics != null) && (model instanceof IndexColorModel)
+                && ((color & 0xFF000000) != 0)) {
+            // ARGB arriving here (BDF blending): the 8bpp backing
+            // store would cast the low byte as an index.
+            color = AwtUtils.getClosestColorIndex((IndexColorModel) model, color);
+        }
         if (bitmapGraphics != null) {
             bitmapGraphics.drawPixels(x, y, 1, color, mode);
         } else {
@@ -191,15 +205,92 @@ public class BufferedImageSurface extends AbstractSurface {
      */
     public void drawAlphaRaster(Raster raster, AffineTransform tx, int srcX, int srcY,
                                 int dstX, int dstY, int width, int height, Color color) {
-        if (bitmapGraphics != null) {
+        if (model instanceof IndexColorModel) {
+            drawAlphaRasterIndexed(raster, tx, srcX, srcY, dstX, dstY, width, height, color);
+        } else if (bitmapGraphics != null) {
             bitmapGraphics.drawAlphaRaster(raster, tx, srcX, srcY, dstX, dstY, width, height, convertColor(color));
         } else {
             throw new AWTError("Not implemented");
         }
     }
 
+    /**
+     * Source-over blend an alpha raster onto an indexed image.
+     * BitmapGraphics8bpp's alpha path XORs coverage with the color
+     * bytes and writes the result as indices over the whole glyph
+     * cell ("still buggy" per its own comment), which made all
+     * text vanish on indexed surfaces (the VGA compatible image).
+     * Blending here goes through palette RGB both ways.
+     */
+    private void drawAlphaRasterIndexed(Raster raster, AffineTransform tx, int srcX, int srcY,
+                                        int dstX, int dstY, int width, int height, Color color) {
+        int dx = dstX;
+        int dy = dstY;
+        if (tx != null) {
+            final Point2D dst = tx.transform(new Point2D.Float(dstX, dstY), null);
+            dx = (int) dst.getX();
+            dy = (int) dst.getY();
+        }
+        if (dx < 0) {
+            srcX -= dx;
+            width += dx;
+            dx = 0;
+        }
+        if (dy < 0) {
+            srcY -= dy;
+            height += dy;
+            dy = 0;
+        }
+        width = Math.min(width, this.width - dx);
+        height = Math.min(height, this.height - dy);
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        final IndexColorModel icm = (IndexColorModel) model;
+        final WritableRaster wr = sImage.getRaster();
+        final int fg = color.getRGB();
+        final int fr = (fg >> 16) & 0xFF;
+        final int fgG = (fg >> 8) & 0xFF;
+        final int fb = fg & 0xFF;
+        final int fgIndex = AwtUtils.getClosestColorIndex(icm, fg);
+        final byte[] alpha = new byte[width];
+        final byte[] indices = new byte[width];
+        for (int row = 0; row < height; row++) {
+            raster.getDataElements(srcX, srcY + row, width, 1, alpha);
+            wr.getDataElements(dx, dy + row, width, 1, indices);
+            boolean changed = false;
+            for (int col = 0; col < width; col++) {
+                final int a = alpha[col] & 0xFF;
+                if (a == 0) {
+                    continue;
+                }
+                if (a == 255) {
+                    indices[col] = (byte) fgIndex;
+                } else {
+                    final int drgb = icm.getRGB(indices[col] & 0xFF);
+                    final int ia = 255 - a;
+                    final int r = (fr * a + ((drgb >> 16) & 0xFF) * ia) / 255;
+                    final int g = (fgG * a + ((drgb >> 8) & 0xFF) * ia) / 255;
+                    final int b = (fb * a + (drgb & 0xFF) * ia) / 255;
+                    indices[col] = (byte) AwtUtils.getClosestColorIndex(
+                        icm, (0xFF << 24) | (r << 16) | (g << 8) | b);
+                }
+                changed = true;
+            }
+            if (changed) {
+                wr.setDataElements(dx, dy + row, width, 1, indices);
+            }
+        }
+    }
+
     @Override
     public int getRGBPixel(final int x, final int y) {
+        if (model instanceof IndexColorModel) {
+            if ((x >= 0) && (x < width) && (y >= 0) && (y < height)) {
+                return ((IndexColorModel) model).getRGB(sImage.getRaster().getSample(x, y, 0));
+            }
+            return 0;
+        }
         if (0 <= x && x < bitmapGraphics.getWidth() && 0 <= y && y < bitmapGraphics.getHeight()) {
             return bitmapGraphics.doGetPixel(x, y);
         } else {
@@ -210,6 +301,19 @@ public class BufferedImageSurface extends AbstractSurface {
 
     @Override
     public int[] getRGBPixels(Rectangle region) {
+        if (model instanceof IndexColorModel) {
+            final IndexColorModel icm = (IndexColorModel) model;
+            final int[] result = new int[region.width * region.height];
+            final byte[] indices = new byte[region.width];
+            final WritableRaster wr = sImage.getRaster();
+            for (int row = 0; row < region.height; row++) {
+                wr.getDataElements(region.x, region.y + row, region.width, 1, indices);
+                for (int col = 0; col < region.width; col++) {
+                    result[row * region.width + col] = icm.getRGB(indices[col] & 0xFF);
+                }
+            }
+            return result;
+        }
         return bitmapGraphics.doGetPixels(region);
     }
 }
