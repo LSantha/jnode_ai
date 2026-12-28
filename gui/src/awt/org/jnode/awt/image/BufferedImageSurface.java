@@ -28,7 +28,9 @@ import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.ColorModel;
 import java.awt.image.IndexColorModel;
+import java.awt.image.ComponentSampleModel;
 import java.awt.image.DataBuffer;
+import java.awt.image.DataBufferByte;
 import java.awt.image.Raster;
 import java.awt.image.SampleModel;
 import java.awt.image.SinglePixelPackedSampleModel;
@@ -60,6 +62,16 @@ public class BufferedImageSurface extends AbstractSurface {
             final int dataTypeSize = DataBuffer.getDataTypeSize(dataType);
             this.bitmapGraphics = BitmapGraphics.createInstance(dataBuffer, width, height,
                 sppSM.getScanlineStride() * dataTypeSize / 8, model.getTransparency());
+        } else if ((dataBuffer instanceof DataBufferByte)
+                && (model instanceof IndexColorModel)
+                && (sampleModel instanceof ComponentSampleModel)
+                && (sampleModel.getNumBands() == 1)
+                && (sampleModel.getSampleSize(0) == 8)) {
+            // 8bpp indexed image (the VGA-compatible offscreen buffer):
+            // back it with BitmapGraphics8bpp so fillRect/drawLine use
+            // bulk byte writes instead of the per-pixel setRGB fallback.
+            this.bitmapGraphics = BitmapGraphics.createInstance(dataBuffer, width, height,
+                ((ComponentSampleModel) sampleModel).getScanlineStride(), model.getTransparency());
         } else {
             this.bitmapGraphics = null;
         }
@@ -87,13 +99,21 @@ public class BufferedImageSurface extends AbstractSurface {
      * @param color
      * @param mode
      */
-    public void drawPixel(int x, int y, int color, int mode) {
+    /**
+     * Convert an ARGB colour to a palette index for the 8bpp indexed
+     * backing store. Values with a clear alpha byte are palette
+     * indices already and pass through unchanged.
+     */
+    private int toIndex(int color) {
         if ((bitmapGraphics != null) && (model instanceof IndexColorModel)
                 && ((color & 0xFF000000) != 0)) {
-            // ARGB arriving here (BDF blending): the 8bpp backing
-            // store would cast the low byte as an index.
-            color = AwtUtils.getClosestColorIndex((IndexColorModel) model, color);
+            return AwtUtils.getClosestColorIndex((IndexColorModel) model, color);
         }
+        return color;
+    }
+
+    public void drawPixel(int x, int y, int color, int mode) {
+        color = toIndex(color);
         if (bitmapGraphics != null) {
             bitmapGraphics.drawPixels(x, y, 1, color, mode);
         } else {
@@ -150,6 +170,7 @@ public class BufferedImageSurface extends AbstractSurface {
      * @param mode
      */
     public void drawLine(int x1, int y1, int x2, int y2, int color, int mode) {
+        color = toIndex(color);
         if ((y1 == y2) && (bitmapGraphics != null)) {
             bitmapGraphics.drawLine(Math.min(x1, x2), y1, Math.abs(x2 - x1) + 1, color, mode);
         } else if ((x1 == x2) && (bitmapGraphics != null)) {
@@ -173,6 +194,7 @@ public class BufferedImageSurface extends AbstractSurface {
      */
     @Override
     public void fillRect(int x, int y, int w, int h, int color, int mode) {
+        color = toIndex(color);
         if (bitmapGraphics != null) {
             // Bulk fill (row-wise mem.setInt in the 32bpp impl);
             // the superclass path draws line-by-line -> per-pixel

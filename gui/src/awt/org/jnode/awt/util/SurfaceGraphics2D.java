@@ -59,6 +59,7 @@ import java.awt.image.DataBuffer;
 import java.awt.image.DataBufferInt;
 import java.awt.image.DirectColorModel;
 import java.awt.image.ImageObserver;
+import java.awt.image.IndexColorModel;
 import java.awt.image.PixelGrabber;
 import java.awt.image.Raster;
 import java.awt.image.RenderedImage;
@@ -468,6 +469,24 @@ public abstract class SurfaceGraphics2D extends Graphics2D {
         // the taskbar, while direct desktop passes clipped.
         final boolean hasPaint = simpleGraphics.hasPaintClip();
         final List<Rectangle> effectiveBounds = simpleGraphics.clipToPaint(bounds);
+        if ((compAlpha == 1.0f) && (scm instanceof IndexColorModel)
+                && !((IndexColorModel) scm).hasAlpha()
+                && scm.equals(surface.getColorModel())
+                && (m[0] == 1.0) && (m[3] == 1.0) && (m[1] == 0.0) && (m[2] == 0.0)
+                && (m[4] == Math.rint(m[4])) && (m[5] == Math.rint(m[5]))) {
+            // Integer-translation blit of an opaque indexed raster (the
+            // VGA-compatible offscreen buffers): use the surface's bulk
+            // indexed raster path. The generic per-pixel loop below
+            // calls surface.drawPixel per pixel, which on the planar VGA
+            // driver sets up the VGA registers for every single pixel.
+            final int offX = (int) Math.rint(m[4]);
+            final int offY = (int) Math.rint(m[5]);
+            for (Rectangle paintBounds : effectiveBounds) {
+                surface.drawCompatibleRaster(src, paintBounds.x + offX, paintBounds.y + offY,
+                    paintBounds.x, paintBounds.y, paintBounds.width, paintBounds.height, null);
+            }
+            return true;
+        }
         for (Rectangle paintBounds : effectiveBounds) {
         if (bulk != null) {
             drawRenderedImageBulk(ri, paintBounds, m, premultiplied, compAlpha, srcRule, bulk, deviceClip);
