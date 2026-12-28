@@ -23,9 +23,9 @@ package org.jnode.command.net;
 import java.io.PrintWriter;
 import java.net.SocketException;
 import java.net.UnknownHostException;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Timer;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.TimerTask;
 
 import org.jnode.net.SocketBuffer;
@@ -57,7 +57,7 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
                                                 " = %d/%.3f/%dms";
 
     // FIXME Some of the following could be command parameters ...
-    private final Statistics stat = new Statistics();
+    final Statistics stat = new Statistics();
     private boolean wait = true;
     private int count = 4;
     private boolean dontFragment = false;
@@ -146,44 +146,32 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
         out.format(fmt_stats, this.stat.getStatistics());
     }
 
-    private long match(int id, int seq, Request r) {
-        if (r != null && id == r.getId()) {
-            return r.getTimestamp();
-        } else {
-            return -1;
-        }
-    }
-
     public void packetReceived(SocketBuffer skbuf) {
         long received = System.currentTimeMillis();
 
         IPv4Header hdr1 = (IPv4Header) skbuf.getNetworkLayerHeader();
         ICMPEchoHeader hdr2 = (ICMPEchoHeader) skbuf.getTransportLayerHeader();
 
-        int seq = hdr2.getSeqNumber();
-        Request r = removeRequest(seq);
-        if (r == null || r.isObsolete()) {
+        final int seq = hdr2.getSeqNumber();
+        Request r = lookupRequest(seq);
+        if (r == null || !r.matches(hdr2.getIdentifier()) || !r.claimReply()) {
+            // unknown request, another request's reply (mismatched
+            // identifier), or already finished: claimReply() and
+            // timeoutFired() decide exactly once what happens to a request
             return;
         }
-        r.cancelRequest();
+        removeRequest(seq);
 
-        long timestamp = match(hdr2.getIdentifier(), seq, r);
-
-        long roundtrip = received - timestamp;
-        gotResponse(timestamp, hdr1, hdr2, roundtrip);
-        r.cancelRequest();
+        gotResponse(hdr1, hdr2, received - r.getTimestamp());
     }
 
-    private synchronized void gotResponse(long timestamp, IPv4Header hdr1, ICMPEchoHeader hdr2,
-            long roundtrip) {
-        if (timestamp != -1) {
-            this.hdr1 = hdr1;
-            this.hdr2 = hdr2;
-            this.roundt = roundtrip;
-            response = true;
-            this.stat.recordPacket(roundtrip);
-        }
+    private synchronized void gotResponse(IPv4Header hdr1, ICMPEchoHeader hdr2, long roundtrip) {
+        this.hdr1 = hdr1;
+        this.hdr2 = hdr2;
+        this.roundt = roundtrip;
+        response = true;
         wait = false;
+        this.stat.recordPacket(roundtrip);
     }
 
     // response data
@@ -192,10 +180,11 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
     private IPv4Header hdr1;
     private ICMPEchoHeader hdr2;
 
-    // requests are tracked here
-    private Map<Integer, Request> requests = new HashMap<Integer, Request>();
+    // requests are tracked here; touched by the command thread, the ICMP
+    // listener thread and the timer threads, hence the concurrent map
+    private final Map<Integer, Request> requests = new ConcurrentHashMap<Integer, Request>();
 
-    private void registerRequest(Request r) {
+    void registerRequest(Request r) {
         requests.put(r.seq, r);
     }
 
@@ -203,27 +192,37 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
         return requests.remove(seq);
     }
 
+    Request lookupRequest(int seq) {
+        return requests.get(seq);
+    }
+
     private boolean isEmpty() {
         return requests.isEmpty();
     }
 
     class Request extends TimerTask {
-        private Timer timer = new Timer();
-        private boolean obsolete = false;
-        private boolean cancelled = false;
-        private Statistics stat;
-        private long timestamp;
-        private int id, seq;
+        private final Timer timer = new Timer();
+        /**
+         * Set exactly once, by either claimReply() or timeoutFired():
+         * whichever wins decides whether the request counts as received
+         * or as lost.
+         */
+        private boolean finished = false;
+        private final Statistics stat;
+        private final long timestamp;
+        private final long timeout;
+        private final int id, seq;
 
         Request(Statistics stat, long timeout, long timestamp, int id, int seq) {
             this.stat = stat;
+            this.timeout = timeout;
             this.timestamp = timestamp;
             this.id = id;
             this.seq = seq;
         }
 
         synchronized void arm() {
-            if (!cancelled) {
+            if (!finished) {
                 timer.schedule(this, timeout);
             }
         }
@@ -233,29 +232,44 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
         }
 
         /**
-         * The reply did not arrive within the timeout: mark the request lost.
-         * Skipped when the reply arrived in the meantime and cancelled us.
+         * The reply did not arrive in time: mark the request lost. No-ops
+         * when a reply claimed the request first, so a request is never
+         * counted both lost and received.
          */
         synchronized void timeoutFired() {
-            if (cancelled) {
+            if (finished) {
                 return;
             }
-            this.obsolete = true;
-            this.timer.cancel();
-            this.stat.recordLost();
+            finished = true;
+            timer.cancel();
+            stat.recordLost();
             removeRequest(this.seq);
             wait = false;
         }
 
-        synchronized boolean isObsolete() {
-            return obsolete;
+        /**
+         * True iff the reply's identifier matches this request.
+         */
+        boolean matches(int id) {
+            return this.id == id;
         }
 
-        synchronized void cancelRequest() {
-            if (!cancelled) {
-                this.cancelled = true;
-                this.timer.cancel();
+        /**
+         * Atomically claim the reply for this request. Returns false when
+         * the request is unknown to us or already finished (a duplicate
+         * reply, or a timeout that fired first).
+         */
+        synchronized boolean claimReply() {
+            if (finished) {
+                return false;
             }
+            finished = true;
+            timer.cancel();
+            return true;
+        }
+
+        synchronized boolean isFinished() {
+            return finished;
         }
 
         long getTimestamp() {
@@ -271,7 +285,7 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
         }
     }
 
-    private class Statistics {
+    class Statistics {
         private int received = 0, lost = 0;
         private long min = Integer.MAX_VALUE, max = 0;
         private long sum;
@@ -289,6 +303,14 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
 
         void recordLost() {
             lost++;
+        }
+
+        int getReceived() {
+            return received;
+        }
+
+        int getLost() {
+            return lost;
         }
 
         String getStatistics() {

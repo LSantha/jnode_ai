@@ -109,7 +109,7 @@ public class IfconfigCommand extends AbstractCommand {
         }
     }
 
-    private ProtocolAddressInfo waitForProtocolAddressInfo(NetDeviceAPI api, IPv4Address ip) {
+    ProtocolAddressInfo waitForProtocolAddressInfo(NetDeviceAPI api, IPv4Address ip) {
         final long deadline = System.currentTimeMillis() + CONFIG_WAIT_MS;
         do {
             final ProtocolAddressInfo info = api.getProtocolAddressInfo(EthernetConstants.ETH_P_IP);
