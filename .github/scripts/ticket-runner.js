@@ -502,7 +502,8 @@ module.exports = async ({ github, context, core }) => {
     // (A true repo-wide mutex is not available to the job - the residual is
     // the same class as the #824 sibling-wakeup race documented above.)
     if (process.env.GITHUB_RUN_ID) {
-      await new Promise(function (r) { setTimeout(r, 1500); });
+      var recheck = Number(process.env.AUTO_START_SETTLE_MS);
+      await new Promise(function (r) { setTimeout(r, isNaN(recheck) ? 1500 : recheck); });
       activeExec = await countActiveTicketExecutions();
       if (activeExec < 0 || activeExec >= MAX_CONCURRENT_TICKET_EXECUTIONS) {
         await queueTicket(issueNumber);
@@ -730,7 +731,15 @@ module.exports = async ({ github, context, core }) => {
         await dequeueTicket(n);
         continue;
       }
-      var started = await autoInitRun(n, "queue drain");
+      var started = false;
+      try {
+        started = await autoInitRun(n, "queue drain");
+      } catch (err) {
+        // A transient API failure while starting must not lose the queued
+        // ticket: keep the label so the next drain retries it.
+        core.warning("Ticket runner: queue: starting #" + n + " failed: " + err.message + "; keeping it queued.");
+        continue;
+      }
       if (started) {
         active += 1;
         continue;

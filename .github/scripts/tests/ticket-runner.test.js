@@ -2433,6 +2433,78 @@ test("ticket-runner.js event handling suite", async (t) => {
       "the newer queued ticket waits for the next slot");
   });
 
+  await t.test("a transient guard read failure keeps the queued ticket", async () => {
+    const queued = queuedIssue(43);
+    const mocks = createMocks("workflow_run", {
+      issueBody: _replaceOrAppendStatus("Bug description", { phase: "DONE", pr: 99 }, 42),
+      issueLabels: [{ name: "kind/bug" }, { name: "agent/done" }],
+      runDisplayTitle: "Issue #42 - Bug description",
+      queuedIssues: [queued]
+    });
+    wireQueuedIssues(mocks, [queued]);
+    const origGet = mocks.github.rest.issues.get;
+    mocks.github.rest.issues.get = async (args) => {
+      if (args.issue_number === 43) throw new Error("backend 500");
+      return origGet(args);
+    };
+    await runTicketRunner(mocks);
+
+    assert.ok(!mocks.calls.createComment.some(c => c.issue_number === 43), "not started");
+    assert.ok(!mocks.calls.removeLabel.some(r => r.issue_number === 43), "still queued, not dequeued");
+  });
+
+  await t.test("a transient triage read failure keeps the queued ticket", async () => {
+    const queued = queuedIssue(43);
+    const mocks = createMocks("workflow_run", {
+      issueBody: _replaceOrAppendStatus("Bug description", { phase: "DONE", pr: 99 }, 42),
+      issueLabels: [{ name: "kind/bug" }, { name: "agent/done" }],
+      runDisplayTitle: "Issue #42 - Bug description",
+      queuedIssues: [queued]
+    });
+    wireQueuedIssues(mocks, [queued]);
+    mocks.github.rest.issues.listComments = async (args) => {
+      if (args.issue_number === 43) throw new Error("API hiccup");
+      return { data: [] };
+    };
+    await runTicketRunner(mocks);
+
+    assert.ok(!mocks.calls.createComment.some(c => c.issue_number === 43), "not started");
+    assert.ok(!mocks.calls.removeLabel.some(r => r.issue_number === 43), "still queued, not dequeued");
+  });
+
+  await t.test("the post-settle re-count queues when a sibling run appears in the window", async () => {
+    process.env.GITHUB_RUN_ID = "12345";
+    process.env.AUTO_START_SETTLE_MS = "0";
+    try {
+      const mocks = createMocks("issues", {
+        issueBody: "Bug description",
+        issueLabels: [{ name: "kind/bug" }, { name: "area/fs" }]
+      });
+      mocks.setIssueComments([{ body: "## Triage\n\n- [x] **Suggested next:** fix" }]);
+      let opencodeCalls = 0;
+      const origLW = mocks.github.rest.actions.listWorkflowRuns;
+      mocks.github.rest.actions.listWorkflowRuns = async ({ workflow_id }) => {
+        if (workflow_id === "opencode.yml") {
+          opencodeCalls += 1;
+          // 1 + 2 = hasActiveRunFor (twice), 3 = the gate count (empty),
+          // 4 = the post-settle re-count (a sibling run appeared).
+          if (opencodeCalls >= 4) {
+            return { data: { total_count: 1, workflow_runs: [{ status: "in_progress", display_title: "Issue #99 - sibling" }] } };
+          }
+        }
+        return origLW({ workflow_id });
+      };
+      await runTicketRunner(mocks);
+
+      assert.strictEqual(_parseState(mocks.getIssueBody()), null, "no state started");
+      assert.ok(mocks.calls.addLabels.some(l => l.labels.includes("agent/queued")), "queued by the re-count");
+      assert.ok(!mocks.calls.createComment.some(c => c.body.includes("/oc Please proceed")), "no trigger");
+    } finally {
+      delete process.env.GITHUB_RUN_ID;
+      delete process.env.AUTO_START_SETTLE_MS;
+    }
+  });
+
   await t.test("workflow_run with a lost state block and an existing PR self-heals to REVIEW", async () => {
     // The state block was destroyed by an external issue-body edit while the PR
     // stayed open, and the post-step had set agent/done. autoStartGuards refuses
