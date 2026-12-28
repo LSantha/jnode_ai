@@ -48,6 +48,7 @@ help            Output these messages
 			<batchtest fork="yes" todir="${basedir}/build/reports/junit">
 				<fileset dir="${basedir}/src/test">
 					<include name="org/jnode/test/cli/**/*Test.java"/>
+					<include name="org/jnode/command/net/*Test.java"/>
 				</fileset>
 			</batchtest>
 		</junit>
