@@ -129,10 +129,13 @@ public final class DesktopFrame extends JFrame implements JNodeAwtContext {
 
     private void saveBgColor() {
         Color color = desktop.getBackground();
-        if (color != null) {
-            Preferences prefs = Preferences.userNodeForPackage(DesktopFrame.class);
-            prefs.putInt(DESKTOP_BACKGROUND, color.getRGB());
+        if ((color == null) || (color instanceof javax.swing.plaf.UIResource)) {
+            // A look & feel colour (not a user choice): never persist
+            // it, or it overrides the next session's theme desktop.
+            return;
         }
+        Preferences prefs = Preferences.userNodeForPackage(DesktopFrame.class);
+        prefs.putInt(DESKTOP_BACKGROUND, color.getRGB());
     }
 
     /**
