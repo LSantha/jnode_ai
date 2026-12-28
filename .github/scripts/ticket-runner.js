@@ -495,6 +495,20 @@ module.exports = async ({ github, context, core }) => {
       await queueTicket(issueNumber);
       return false;
     }
+    // Narrow the read-then-act window: a sibling ticket-runner wakeup on a
+    // different issue has its own concurrency group and can have started a
+    // run between the settle and the count above. Re-count once before the
+    // state write; a run that appeared in that window queues this ticket.
+    // (A true repo-wide mutex is not available to the job - the residual is
+    // the same class as the #824 sibling-wakeup race documented above.)
+    if (process.env.GITHUB_RUN_ID) {
+      await new Promise(function (r) { setTimeout(r, 1500); });
+      activeExec = await countActiveTicketExecutions();
+      if (activeExec < 0 || activeExec >= MAX_CONCURRENT_TICKET_EXECUTIONS) {
+        await queueTicket(issueNumber);
+        return false;
+      }
+    }
     var st = initState();
     st.history.push({ event: "auto_start", reason: reason, timestamp: new Date().toISOString() });
     var newBody = replaceOrAppendStatus(body, st, issueNumber);
@@ -686,20 +700,45 @@ module.exports = async ({ github, context, core }) => {
     for (var i = 0; i < queued.length; i++) {
       if (active >= MAX_CONCURRENT_TICKET_EXECUTIONS) break;
       var n = queued[i].number;
-      var g = await autoStartGuards(n);
+      var g;
+      try {
+        g = await autoStartGuards(n);
+      } catch (err) {
+        core.warning("Ticket runner: queue: guards could not be read for #" + n + ": " + err.message + "; keeping it queued.");
+        continue;
+      }
       if (!g.ok) {
+        if (/^fetch failed/.test(g.reason)) {
+          // A transient read error is not ineligibility: keep the label so a
+          // later drain retries instead of dropping the ticket.
+          core.warning("Ticket runner: queue: #" + n + " guards could not be read (" + g.reason + "); keeping it queued.");
+          continue;
+        }
         core.info("Ticket runner: queue: #" + n + " is no longer eligible (" + g.reason + "); dequeuing.");
         await dequeueTicket(n);
         continue;
       }
-      var t = await triageStatus(n);
+      var t;
+      try {
+        t = await triageStatus(n);
+      } catch (err) {
+        core.warning("Ticket runner: queue: could not read the triage for #" + n + ": " + err.message + "; keeping it queued.");
+        continue;
+      }
       if (!t.present || !t.clear || t.count > 3) {
         core.info("Ticket runner: queue: #" + n + " no longer has a clear triage; dequeuing.");
         await dequeueTicket(n);
         continue;
       }
       var started = await autoInitRun(n, "queue drain");
-      if (started) active += 1;
+      if (started) {
+        active += 1;
+        continue;
+      }
+      // autoInitRun declined (the cap filled during its settle): re-count
+      // rather than looping over every queued ticket with a full settle each.
+      active = await countActiveTicketExecutions();
+      if (active < 0 || active >= MAX_CONCURRENT_TICKET_EXECUTIONS) break;
     }
   }
 
