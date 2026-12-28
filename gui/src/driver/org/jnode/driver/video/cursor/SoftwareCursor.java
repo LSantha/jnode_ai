@@ -25,7 +25,6 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.Raster;
 
 import org.jnode.awt.util.BitmapGraphics;
-import org.jnode.awt.util.BitmapGraphics32bpp;
 import org.jnode.driver.video.HardwareCursor;
 import org.jnode.driver.video.HardwareCursorAPI;
 import org.jnode.driver.video.HardwareCursorImage;
@@ -38,6 +37,7 @@ public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI 
     private boolean cursorVisible = false;
     private int[] screenBackup;
     private boolean cursorDrawn = false;
+    private int suspendCount = 0;
     private Rectangle cursorArea = new Rectangle(0, 0, 0, 0);
     private Rectangle screenArea = new Rectangle();
     private Rectangle readArea = new Rectangle();
@@ -121,16 +121,7 @@ public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI 
             hideCursor();
         }
         try {
-            if (graphics instanceof BitmapGraphics32bpp) {
-                ((BitmapGraphics32bpp) graphics).doSetPixels(pixels, r);
-            } else {
-                int k = 0;
-                for (int y = r.y; y < r.y + r.height; y++) {
-                    for (int x = r.x; x < r.x + r.width; x++) {
-                        graphics.drawPixels(x, y, 1, pixels[k++], Surface.PAINT_MODE);
-                    }
-                }
-            }
+            graphics.doSetPixels(pixels, r);
         } finally {
             if (intersects) {
                 showCursor();
@@ -316,10 +307,28 @@ public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI 
         }
     }
 
+    /**
+     * Hide the cursor and suppress the per-call hide/show cycle until
+     * {@link #resumeCursorDraw()} is called. Surfaces that paint
+     * shapes pixel by pixel (planar VGA) otherwise strobe the cursor
+     * on every pixel that lands under it.
+     */
+    public synchronized void suspendCursorDraw() {
+        if (suspendCount++ == 0) {
+            hideCursor();
+        }
+    }
+
+    public synchronized void resumeCursorDraw() {
+        if (suspendCount > 0 && --suspendCount == 0 && cursorVisible) {
+            showCursor();
+        }
+    }
+
     private boolean intersectsCursor(int x, int y, int width, int height) {
         boolean intersects = false;
 
-        if (cursorVisible && (width > 0) && (height > 0)) {
+        if ((suspendCount == 0) && cursorVisible && (width > 0) && (height > 0)) {
             screenArea.setBounds(x, y, width, height);
             intersects = cursorArea.intersects(screenArea);
         }
@@ -340,19 +349,16 @@ public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI 
 
         final int cursorX = (int) cursorArea.getX();
         final int cursorY = (int) cursorArea.getY();
-        final int screenWidth = graphics.getWidth();
-        for (int imageY = 0; imageY < height; imageY++) {
-            final int y = cursorY + imageY;
-            if ((y < 0) || (y >= graphics.getHeight())) {
-                continue;
-            }
-            final int firstX = Math.max(cursorX, 0);
-            final int lastX = Math.min(cursorX + width, screenWidth);
-            if (firstX < lastX) {
-                readArea.setBounds(firstX, y, lastX - firstX, 1);
-                final int[] row = graphics.doGetPixels(readArea);
-                System.arraycopy(row, 0, screenBackup, imageY * width + firstX - cursorX,
-                    row.length);
+        final int firstX = Math.max(cursorX, 0);
+        final int firstY = Math.max(cursorY, 0);
+        final int lastX = Math.min(cursorX + width, graphics.getWidth());
+        final int lastY = Math.min(cursorY + height, graphics.getHeight());
+        if ((firstX < lastX) && (firstY < lastY)) {
+            readArea.setBounds(firstX, firstY, lastX - firstX, lastY - firstY);
+            final int[] rows = graphics.doGetPixels(readArea);
+            for (int row = 0; row < readArea.height; row++) {
+                System.arraycopy(rows, row * readArea.width, screenBackup,
+                    (firstY + row - cursorY) * width + (firstX - cursorX), readArea.width);
             }
         }
 
@@ -362,14 +368,13 @@ public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI 
 
     private void hideCursor() {
         if (cursorDrawn && (cursorImage != null) && (screenBackup != null)) {
-            if ((graphics instanceof BitmapGraphics32bpp)
-                    && (cursorArea.x >= 0) && (cursorArea.y >= 0)
+            if ((cursorArea.x >= 0) && (cursorArea.y >= 0)
                     && ((cursorArea.x + cursorArea.width) <= graphics.getWidth())
                     && ((cursorArea.y + cursorArea.height) <= graphics.getHeight())) {
                 // Bulk restore of the saved screen area (the
                 // per-pixel putPixels path made constant cursor
                 // motion during paints stutter badly).
-                ((BitmapGraphics32bpp) graphics).doSetPixels(screenBackup, cursorArea);
+                graphics.doSetPixels(screenBackup, cursorArea);
             } else {
                 putPixels(screenBackup, null);
             }

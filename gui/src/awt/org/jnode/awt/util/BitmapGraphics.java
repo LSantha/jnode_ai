@@ -30,6 +30,7 @@ import java.awt.image.DataBufferShort;
 import java.awt.image.DataBufferUShort;
 import java.awt.image.Raster;
 import javax.naming.NamingException;
+import org.jnode.driver.video.Surface;
 import org.jnode.naming.InitialNaming;
 import org.jnode.system.resource.MemoryResource;
 import org.jnode.system.resource.ResourceManager;
@@ -67,6 +68,25 @@ public abstract class BitmapGraphics {
      * @return the pixel values
      */
     public abstract int[] doGetPixels(Rectangle r);
+
+    /**
+     * Bulk-write pixels into a rectangular region. The default
+     * paints pixel by pixel; subclasses with a bulk path (32bpp,
+     * planar VGA) override it. The software cursor uses this for
+     * backdrop save/restore, so a per-pixel fallback here makes
+     * cursor motion during paints crawl on such subclasses.
+     *
+     * @param pixels ARGB (or native-format) pixels, row-major
+     * @param r destination region
+     */
+    public void doSetPixels(int[] pixels, Rectangle r) {
+        int k = 0;
+        for (int y = r.y; y < r.y + r.height; y++) {
+            for (int x = r.x; x < r.x + r.width; x++) {
+                drawPixels(x, y, 1, pixels[k++], Surface.PAINT_MODE);
+            }
+        }
+    }
 
     /**
      * Draw an image to this surface
