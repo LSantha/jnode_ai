@@ -32,6 +32,9 @@ import org.jnode.awt.util.AwtUtils;
 import org.jnode.awt.util.BitmapGraphics;
 import org.jnode.driver.DriverException;
 import org.jnode.driver.video.FrameBufferConfiguration;
+import org.jnode.driver.video.HardwareCursor;
+import org.jnode.driver.video.HardwareCursorAPI;
+import org.jnode.driver.video.cursor.SoftwareCursor;
 import org.jnode.driver.video.util.AbstractSurface;
 import org.jnode.driver.video.vgahw.VgaConstants;
 import org.jnode.system.resource.ResourceNotFreeException;
@@ -39,13 +42,14 @@ import org.jnode.system.resource.ResourceNotFreeException;
 /**
  * @author epr
  */
-public class VGASurface extends AbstractSurface implements VgaConstants {
+public class VGASurface extends AbstractSurface implements VgaConstants, HardwareCursorAPI {
 
     private final VGADriver driver;
     private final StandardVGA vga;
     private final StandardVGAIO vgaIO;
     private final IndexColorModel model;
-    private final BitmapGraphics bitmapGraphics;
+    private final VGABitmapGraphics vgaGraphics;
+    private final SoftwareCursor bitmapGraphics;
 
     public VGASurface(VGADriver driver) throws ResourceNotFreeException, DriverException {
         super(640, 480);
@@ -53,7 +57,8 @@ public class VGASurface extends AbstractSurface implements VgaConstants {
         this.vgaIO = new StandardVGAIO(driver.getDevice(), vga.getVgaMem());
         this.driver = driver;
         this.model = VGADriver.COLOR_MODEL;
-        this.bitmapGraphics = new VGABitmapGraphics(vga, vgaIO, width, height, 0, width / 8);
+        this.vgaGraphics = new VGABitmapGraphics(vga, vgaIO, width, height, 0, width / 8);
+        this.bitmapGraphics = new SoftwareCursor(vgaGraphics);
     }
 
     /**
@@ -84,17 +89,54 @@ public class VGASurface extends AbstractSurface implements VgaConstants {
      * @param mode
      */
     public synchronized void draw(Shape shape, Shape clip, AffineTransform tx, Color color, int mode) {
-        vgaIO.setGRAF(0, convertColor(color));
-        vgaIO.setGRAF(3, (mode == PAINT_MODE) ? LOGOP_NONE : LOGOP_XOR);
-        draw(shape, clip, tx, 0, mode);
+        // Pass the converted index through. VGABitmapGraphics
+        // normalizes the GC state per primitive, so no register
+        // presets are needed (or wanted: they leaked into blits).
+        // Suspend the cursor for the whole shape: the loop paints
+        // pixel by pixel and would strobe it otherwise.
+        bitmapGraphics.suspendCursorDraw();
+        try {
+            draw(shape, clip, tx, convertColor(color), mode);
+        } finally {
+            bitmapGraphics.resumeCursorDraw();
+        }
+    }
+
+    @Override
+    public synchronized void fill(Shape shape, Shape clip, AffineTransform trans, Color color, int mode) {
+        bitmapGraphics.suspendCursorDraw();
+        try {
+            super.fill(shape, clip, trans, color, mode);
+        } finally {
+            bitmapGraphics.resumeCursorDraw();
+        }
+    }
+
+    @Override
+    public synchronized void fillRect(int x, int y, int w, int h, int color, int mode) {
+        // Bulk plane-outer fill (the AbstractSurface default loops
+        // rows through drawLine, re-normalizing GC state per row).
+        bitmapGraphics.suspendCursorDraw();
+        try {
+            bitmapGraphics.fillRect(x, y, w, h, color, mode);
+        } finally {
+            bitmapGraphics.resumeCursorDraw();
+        }
     }
 
     /**
      * @see org.jnode.driver.video.Surface#copyArea(int, int, int, int, int,
      *      int)
      */
-    public void copyArea(int x, int y, int width, int height, int dx, int dy) {
-        bitmapGraphics.copyArea(x, y, width, height, dx, dy);
+    public synchronized void copyArea(int x, int y, int width, int height, int dx, int dy) {
+        // Planar copy in the bitmap graphics (per-plane snapshot);
+        // the inherited raw mem.copy leaves stale planes behind.
+        bitmapGraphics.suspendCursorDraw();
+        try {
+            vgaGraphics.copyAreaPlanar(x, y, width, height, x + dx, y + dy);
+        } finally {
+            bitmapGraphics.resumeCursorDraw();
+        }
     }
 
     /**
@@ -166,6 +208,16 @@ public class VGASurface extends AbstractSurface implements VgaConstants {
     }
 
     @Override
+    public synchronized void setRGBPixels(int[] pixels, Rectangle region) {
+        bitmapGraphics.suspendCursorDraw();
+        try {
+            bitmapGraphics.doSetPixels(pixels, region);
+        } finally {
+            bitmapGraphics.resumeCursorDraw();
+        }
+    }
+
+    @Override
     public int getRGBPixel(int x, int y) {
         return bitmapGraphics.doGetPixel(x, y);
     }
@@ -173,5 +225,26 @@ public class VGASurface extends AbstractSurface implements VgaConstants {
     @Override
     public int[] getRGBPixels(Rectangle region) {
         return bitmapGraphics.doGetPixels(region);
+    }
+
+    /**
+     * @see org.jnode.driver.video.HardwareCursorAPI#setCursorImage(org.jnode.driver.video.HardwareCursor)
+     */
+    public void setCursorImage(HardwareCursor cursor) {
+        bitmapGraphics.setCursorImage(cursor);
+    }
+
+    /**
+     * @see org.jnode.driver.video.HardwareCursorAPI#setCursorPosition(int, int)
+     */
+    public void setCursorPosition(int x, int y) {
+        bitmapGraphics.setCursorPosition(x, y);
+    }
+
+    /**
+     * @see org.jnode.driver.video.HardwareCursorAPI#setCursorVisible(boolean)
+     */
+    public void setCursorVisible(boolean visible) {
+        bitmapGraphics.setCursorVisible(visible);
     }
 }

@@ -31,6 +31,7 @@
     <import plugin="org.jnode.driver.bus.pci"/>
     <import plugin="org.jnode.driver.video"/>
     <import plugin="org.jnode.driver.video.vgahw"/>
+    <import plugin="org.jnode.driver.video.cursor"/>
   </requires>
         
   <runtime>

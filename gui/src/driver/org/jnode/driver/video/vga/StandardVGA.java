@@ -46,6 +46,11 @@ public class StandardVGA {
     private static final int[] seq = {0x03, 0x01, 0x0F, 0x00, 0x06};
     private static final int[] crt = {0x5F, 0x4F, 0x50, 0x82, 0x54, 0x80, 0x0B, 0x3E, 0x00, 0x40, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0xEA, 0x8C, 0xDF, 0x28, 0x00, 0xE7, 0x04, 0xE3, 0xFF};
+    // GC6 = 0x05 as before: 0x0E (standard 128K map) left the
+    // VirtualBox display black - its CPU window/display fetch
+    // interaction differs from spec here. CPU reads are not used
+    // anymore (shadow framebuffer), so the 32K window only affects
+    // writes beyond offset 0x8000, which VBox serves regardless.
     private static final int[] gra = {0x00, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x05, 0x0F, 0xFF};
     private static final int[] att = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C,
         0x0D, 0x0E, 0x0F, 0x01, 0x00, 0x0F, 0x00, 0x00};
@@ -88,7 +93,16 @@ public class StandardVGA {
     }
 
     private void cls(VgaIO io) {
+        // Writes use GC3=0 (OR) with the plane latches at zero:
+        // set/reset disabled so CPU data is used, and the latches
+        // still hold the 0x00 loaded by saveFont's last read during
+        // startService. Do NOT read VGA memory here (address 0
+        // holds bootloader remnants and would poison the latch);
+        // VGABitmapGraphics never reads hardware again (shadow),
+        // so the latch stays zero for the whole session.
         io.setGRAF(0x08, 0xFF);
+        io.setGRAF(0x01, 0x00);
+        io.setGRAF(0x03, 0x00);
         vgaMem.clear(0, vgaMem.getSize().toInt());
     }
 

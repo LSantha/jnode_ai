@@ -30,6 +30,7 @@ import org.jnode.driver.DriverException;
 import org.jnode.driver.video.AbstractFrameBufferDriver;
 import org.jnode.driver.video.AlreadyOpenException;
 import org.jnode.driver.video.FrameBufferConfiguration;
+import org.jnode.driver.video.HardwareCursorAPI;
 import org.jnode.driver.video.NotOpenException;
 import org.jnode.driver.video.Surface;
 import org.jnode.driver.video.UnknownConfigurationException;
@@ -159,6 +160,7 @@ public class VGADriver extends AbstractFrameBufferDriver implements VgaConstants
                 vga = new VGASurface(this);
                 currentConfig = config;
                 vga.open(config);
+                getDevice().registerAPI(HardwareCursorAPI.class, vga);
                 return vga;
             } catch (ResourceNotFreeException ex) {
                 throw new DeviceException(ex);
@@ -192,6 +194,7 @@ public class VGADriver extends AbstractFrameBufferDriver implements VgaConstants
      * The given surface is closed.
      */
     synchronized void close(VGASurface vga) {
+        getDevice().unregisterAPI(HardwareCursorAPI.class);
         currentConfig = null;
     }
 }
