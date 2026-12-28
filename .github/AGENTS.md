@@ -37,7 +37,7 @@ CI infrastructure, agent automation, and label conventions for JNode.
 | `opencode` | `issue_comment: [created]` and `pull_request_review_comment: [created]` | body matches `/oc ` (prefix or preceded by space) AND verb is NOT `triage` and NOT `approve` (an anchored trigger - body starts with `/oc ` but not `/oc triage`/`/oc approve` - is exempt from the contains half, so quoting another verb in prose does not skip it; a genuine or embedded approve/triage still never starts a run) AND body has no `opencode.ai/s/` session link (agent self-trigger guard) AND author is COLLABORATOR / MEMBER / OWNER |
 | `triage` | `issue_comment: [created]` on issues (not PRs) | body verb is `triage` AND no session link AND author is COLLABORATOR / MEMBER / OWNER |
 | `auto-triage` | `issues: [opened]`, `issue_comment: [created]` | opened (non-bot, trusted author, no `no-auto`, untriaged) OR human reply on a `needs-info` waiter (trusted author, prior `## Triage`, <3 passes, no `in-progress`) |
-| `ticket-runner` | `issue_comment: [created]` (body starts with `/run` or `/oc approve`), `issues: [labeled]` (label starts with `kind/`), `workflow_run: [opencode, Java CI, Triage, completed]`, `pull_request_review: [submitted]` | startsWith `/run` or `/oc approve` (no `opencode.ai/s/` session link) OR actionable `kind/` label with clear triage OR `workflow_run` OR `pull_request_review` |
+| `ticket-runner` | `issue_comment: [created]` (body starts with `/run` or `/oc approve`), `issues: [labeled]` (label starts with `kind/`, or `agent/queued` to drain the queue), `workflow_run: [opencode, Java CI, Triage, completed]`, `pull_request_review: [submitted]` | startsWith `/run` or `/oc approve` (no `opencode.ai/s/` session link) OR `kind/` label with clear triage OR `agent/queued` label OR `workflow_run` OR `pull_request_review` |
 | `orchestrator` | `issue_comment: [created]` (body starts with `/orchestrate`) OR `workflow_run: [opencode, Java CI, completed]` | event is `issue_comment` with `/orchestrate` OR event is `workflow_run` |
 | `ant` (Java CI) | `push: [master]`, `pull_request: [master]` | always |
 | `watchdog` | `schedule` (every 15 min), `workflow_dispatch` (`apply`) | always (single sweep under `watchdog-sweep`) |
@@ -235,7 +235,7 @@ Three families (color-coded). `sync-labels.js` ensures they exist.
 
 | Label | Meaning |
 |-------|---------|
-| `agent/queued` | Triaged and ready, waiting for a free ticket-execution slot (queue cap 1; the ticket runner drains it after an `opencode` run completes) |
+| `agent/queued` | Triaged and ready, waiting for a free ticket-execution slot (queue cap 1; drained after an `opencode` run completes and when this label is applied) |
 | `agent/in-progress` | Agent is currently working (added by `opencode.yml` start) |
 | `agent/needs-info` | Agent posted a VAGUE `## Triage` (contains the needs-info literals); waiting for the reporter |
 | `agent/blocked` | Agent is blocked on an external dependency or build failure |

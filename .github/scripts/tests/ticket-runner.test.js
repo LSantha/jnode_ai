@@ -2277,26 +2277,32 @@ test("ticket-runner.js event handling suite", async (t) => {
     };
   }
 
-  function wireQueuedIssue(mocks, queued) {
+  function wireQueuedIssues(mocks, list) {
+    const byNumber = {};
+    list.forEach((q) => { byNumber[q.number] = q; });
     const orig = {
       get: mocks.github.rest.issues.get,
       listForRepo: mocks.github.rest.issues.listForRepo,
       listComments: mocks.github.rest.issues.listComments
     };
     mocks.github.rest.issues.get = async (args) => {
-      if (args.issue_number === queued.number) return { data: queued };
+      if (byNumber[args.issue_number]) return { data: byNumber[args.issue_number] };
       return orig.get(args);
     };
     mocks.github.rest.issues.listForRepo = async (params) => {
-      if (params && params.labels === "agent/queued") return { data: [queued] };
+      if (params && params.labels === "agent/queued") return { data: list };
       return orig.listForRepo(params);
     };
     mocks.github.rest.issues.listComments = async (args) => {
-      if (args.issue_number === queued.number) {
+      if (byNumber[args.issue_number]) {
         return { data: [{ body: "## Triage\n\n- [x] **Suggested next:** fix" }] };
       }
       return orig.listComments(args);
     };
+  }
+
+  function wireQueuedIssue(mocks, queued) {
+    wireQueuedIssues(mocks, [queued]);
   }
 
   await t.test("auto-start queues a triage-clear ticket when another execution is in flight (cap 1)", async () => {
@@ -2418,8 +2424,7 @@ test("ticket-runner.js event handling suite", async (t) => {
       runDisplayTitle: "Issue #42 - Bug description",
       queuedIssues: [newer, older]
     });
-    wireQueuedIssue(mocks, newer);
-    wireQueuedIssue(mocks, older);
+    wireQueuedIssues(mocks, [newer, older]); // listForRepo returns them newest-first
     await runTicketRunner(mocks);
 
     assert.ok(mocks.calls.createComment.some(c => c.issue_number === 44 && c.body.includes("/oc Please proceed")),
