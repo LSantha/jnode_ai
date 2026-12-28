@@ -146,15 +146,29 @@ public abstract class AbstractSurface implements Surface {
             // returns outside.
             for (int row = 0; row < bounds.height; row++) {
                 final int y = bounds.y + row;
+                final int py = (int) (ty + y);
+                int runStart = -1;
                 for (int col = 0; col < bounds.width; col++) {
                     final int x = bounds.x + col;
-                    if (txShape.contains(x + 0.5, y + 0.5)) {
-                        if ((txClip == null) || txClip.contains(x + 0.5, y + 0.5)) {
-                            drawPixel((int) (tx + x), (int) (ty + y), c, mode);
+                    final boolean inside = txShape.contains(x + 0.5, y + 0.5)
+                        && ((txClip == null) || txClip.contains(x + 0.5, y + 0.5));
+                    if (inside) {
+                        if (runStart < 0) {
+                            runStart = col;
                         }
+                    } else if (runStart >= 0) {
+                        // One horizontal run fill instead of a drawPixel
+                        // call per pixel (the planar VGA driver pays a
+                        // full plane-register setup for every pixel).
+                        fillRect((int) (tx + bounds.x + runStart), py, col - runStart, 1, c, mode);
+                        runStart = -1;
                     }
                 }
+                if (runStart >= 0) {
+                    fillRect((int) (tx + bounds.x + runStart), py, bounds.width - runStart, 1, c, mode);
+                }
             }
+            return;
         }
     }
 
