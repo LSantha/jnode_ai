@@ -43,7 +43,8 @@ function createMocks(eventName, {
   reviewAssociation = "OWNER",
   reviewState = "approved",
   orchestratorMasters = [],
-  activeRuns = {}
+  activeRuns = {},
+  queuedIssues = []
 } = {}) {
   const logs = { info: [], error: [], warn: [] };
   const calls = {
@@ -51,6 +52,7 @@ function createMocks(eventName, {
     updateIssue: [],
     createComment: [],
     addLabels: [],
+    removeLabel: [],
     mergePR: [],
     listComments: [],
     listWorkflowRuns: []
@@ -144,9 +146,18 @@ function createMocks(eventName, {
             for (const l of labels) currentIssueLabels.push({ name: l });
           }
         },
+        removeLabel: async ({ issue_number, name }) => {
+          calls.removeLabel.push({ issue_number, name });
+          if (issue_number === issueNumber) {
+            currentIssueLabels = currentIssueLabels.filter(l => (l.name || l) !== name);
+          }
+        },
         listForRepo: async (params) => {
           if (params && params.labels === "kind/orchestrator") {
             return { data: masterIssues };
+          }
+          if (params && params.labels === "agent/queued") {
+            return { data: queuedIssues };
           }
           return {
             data: [
@@ -289,6 +300,7 @@ function createMocks(eventName, {
     setCheckRuns: (r) => { checkRuns = r; },
     setPRMerged: (m) => { currentPRMerged = m; },
     setIssueState: (s) => { currentIssueState = s; },
+    setQueuedIssues: (q) => { queuedIssues = q; },
     getIssueBody: () => currentIssueBody
   };
 }
@@ -2248,6 +2260,135 @@ test("ticket-runner.js event handling suite", async (t) => {
     const state = _parseState(mocks.getIssueBody());
     assert.strictEqual(state.phase, "DEV");
     assert.ok(mocks.calls.createComment.some(c => c.body.includes("/oc Please proceed")));
+  });
+
+  // #1016 (ticket queue): serial ticket execution for the direct ticket-runner
+  // path, cap 1. Triaging stays parallel; only auto-started DEV runs are
+  // gated. A ticket that cleared triage while another execution is in flight
+  // waits with agent/queued and starts when an opencode completion drains it.
+  function queuedIssue(number) {
+    return {
+      number: number,
+      body: "Queued ticket body",
+      labels: [{ name: "kind/bug" }],
+      state: "open",
+      created_at: "2026-12-28T10:00:00Z",
+      user: { login: "LSantha", type: "User" }
+    };
+  }
+
+  function wireQueuedIssue(mocks, queued) {
+    const orig = {
+      get: mocks.github.rest.issues.get,
+      listForRepo: mocks.github.rest.issues.listForRepo,
+      listComments: mocks.github.rest.issues.listComments
+    };
+    mocks.github.rest.issues.get = async (args) => {
+      if (args.issue_number === queued.number) return { data: queued };
+      return orig.get(args);
+    };
+    mocks.github.rest.issues.listForRepo = async (params) => {
+      if (params && params.labels === "agent/queued") return { data: [queued] };
+      return orig.listForRepo(params);
+    };
+    mocks.github.rest.issues.listComments = async (args) => {
+      if (args.issue_number === queued.number) {
+        return { data: [{ body: "## Triage\n\n- [x] **Suggested next:** fix" }] };
+      }
+      return orig.listComments(args);
+    };
+  }
+
+  await t.test("auto-start queues a triage-clear ticket when another execution is in flight (cap 1)", async () => {
+    const mocks = createMocks("issues", {
+      issueBody: "Bug description",
+      issueLabels: [{ name: "kind/bug" }, { name: "area/fs" }],
+      activeRuns: {
+        "opencode.yml": [{ status: "in_progress", display_title: "Issue #99 - Another ticket" }]
+      }
+    });
+    mocks.setIssueComments([
+      { body: "## Triage\n\n- [x] **Repro:** 1. boot\n- [x] **Suggested next:** fix" }
+    ]);
+    await runTicketRunner(mocks);
+
+    assert.strictEqual(_parseState(mocks.getIssueBody()), null, "no runner state while queued");
+    assert.ok(mocks.calls.addLabels.some(l => l.labels.includes("agent/queued")), "the ticket is queued");
+    assert.ok(!mocks.calls.createComment.some(c => c.body.includes("/oc Please proceed")), "no DEV trigger yet");
+  });
+
+  await t.test("a ticket whose triage needs more info is never queued", async () => {
+    const mocks = createMocks("issues", {
+      issueBody: "Bug description",
+      issueLabels: [{ name: "kind/bug" }, { name: "area/fs" }],
+      activeRuns: {
+        "opencode.yml": [{ status: "in_progress", display_title: "Issue #99 - Another ticket" }]
+      }
+    });
+    mocks.setIssueComments([
+      { body: "## Triage\n\nneeds more info from reporter" }
+    ]);
+    await runTicketRunner(mocks);
+
+    assert.ok(!mocks.calls.addLabels.some(l => l.labels.includes("agent/queued")), "needs-info ticket is not queued");
+    assert.ok(!mocks.calls.createComment.some(c => c.body.includes("/oc Please proceed")), "no DEV trigger");
+  });
+
+  await t.test("an opencode completion drains the oldest queued ticket", async () => {
+    const queued = queuedIssue(43);
+    const mocks = createMocks("workflow_run", {
+      issueBody: _replaceOrAppendStatus("Bug description", { phase: "DONE", pr: 99 }, 42),
+      issueLabels: [{ name: "kind/bug" }, { name: "agent/done" }],
+      runDisplayTitle: "Issue #42 - Bug description",
+      queuedIssues: [queued]
+    });
+    wireQueuedIssue(mocks, queued);
+    await runTicketRunner(mocks);
+
+    assert.ok(mocks.calls.createComment.some(c => c.issue_number === 43 && c.body.includes("/oc Please proceed")),
+      "the queued ticket started");
+    assert.ok(mocks.calls.removeLabel.some(r => r.issue_number === 43 && r.name === "agent/queued"),
+      "the queue label is removed on start");
+  });
+
+  await t.test("queue drain is skipped while the cap is full", async () => {
+    const queued = queuedIssue(43);
+    const mocks = createMocks("workflow_run", {
+      issueBody: _replaceOrAppendStatus("Bug description", { phase: "DONE", pr: 99 }, 42),
+      issueLabels: [{ name: "kind/bug" }, { name: "agent/done" }],
+      runDisplayTitle: "Issue #42 - Bug description",
+      queuedIssues: [queued],
+      activeRuns: {
+        "opencode.yml": [{ status: "in_progress", display_title: "Issue #77 - Still running" }]
+      }
+    });
+    wireQueuedIssue(mocks, queued);
+    await runTicketRunner(mocks);
+
+    assert.ok(!mocks.calls.createComment.some(c => c.issue_number === 43), "no start while at cap");
+    assert.ok(!mocks.calls.removeLabel.some(r => r.issue_number === 43), "still queued");
+  });
+
+  await t.test("a queued ticket whose triage is no longer clear is dequeued, not started", async () => {
+    const queued = queuedIssue(43);
+    const mocks = createMocks("workflow_run", {
+      issueBody: _replaceOrAppendStatus("Bug description", { phase: "DONE", pr: 99 }, 42),
+      issueLabels: [{ name: "kind/bug" }, { name: "agent/done" }],
+      runDisplayTitle: "Issue #42 - Bug description",
+      queuedIssues: [queued]
+    });
+    wireQueuedIssue(mocks, queued);
+    mocks.github.rest.issues.listComments = async (args) => {
+      if (args.issue_number === 43) {
+        return { data: [{ body: "## Triage\n\nneeds more info from reporter" }] };
+      }
+      return { data: [] };
+    };
+    await runTicketRunner(mocks);
+
+    assert.ok(!mocks.calls.createComment.some(c => c.issue_number === 43), "not started");
+    assert.ok(mocks.calls.removeLabel.some(r => r.issue_number === 43 && r.name === "agent/queued"),
+      "dequeued");
   });
 
   await t.test("workflow_run with a lost state block and an existing PR self-heals to REVIEW", async () => {
