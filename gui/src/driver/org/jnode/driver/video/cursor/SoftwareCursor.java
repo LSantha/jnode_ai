@@ -28,7 +28,6 @@ import org.jnode.awt.util.BitmapGraphics;
 import org.jnode.driver.video.HardwareCursor;
 import org.jnode.driver.video.HardwareCursorAPI;
 import org.jnode.driver.video.HardwareCursorImage;
-import org.jnode.driver.video.Surface;
 import org.jnode.vm.Unsafe;
 
 public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI {
@@ -354,85 +353,72 @@ public class SoftwareCursor extends BitmapGraphics implements HardwareCursorAPI 
         final int lastX = Math.min(cursorX + width, graphics.getWidth());
         final int lastY = Math.min(cursorY + height, graphics.getHeight());
         if ((firstX < lastX) && (firstY < lastY)) {
-            readArea.setBounds(firstX, firstY, lastX - firstX, lastY - firstY);
-            final int[] rows = graphics.doGetPixels(readArea);
-            for (int row = 0; row < readArea.height; row++) {
-                System.arraycopy(rows, row * readArea.width, screenBackup,
-                    (firstY + row - cursorY) * width + (firstX - cursorX), readArea.width);
+            final int rw = lastX - firstX;
+            final int rh = lastY - firstY;
+            readArea.setBounds(firstX, firstY, rw, rh);
+            final int[] backdrop = graphics.doGetPixels(readArea);
+            final int[] cursorPixels = cursorImage.getImage();
+            final int[] composed = ensureComposeBuf(rw * rh);
+            for (int row = 0; row < rh; row++) {
+                final int dstRow = row * rw;
+                final int backupRow = (firstY + row - cursorY) * width + (firstX - cursorX);
+                final int cursorRow = (firstY + row - cursorY) * width + (firstX - cursorX);
+                for (int col = 0; col < rw; col++) {
+                    final int bg = backdrop[dstRow + col];
+                    screenBackup[backupRow + col] = bg;
+                    final int c = cursorPixels[cursorRow + col];
+                    composed[dstRow + col] = (c == 0) ? bg : c;
+                }
             }
+            // One bulk write instead of a drawPixels call per color
+            // run (each run set up the VGA registers again).
+            graphics.doSetPixels(composed, readArea);
         }
 
-        putPixels(cursorImage.getImage(), screenBackup);
         cursorDrawn = true;
     }
 
     private void hideCursor() {
         if (cursorDrawn && (cursorImage != null) && (screenBackup != null)) {
-            if ((cursorArea.x >= 0) && (cursorArea.y >= 0)
-                    && ((cursorArea.x + cursorArea.width) <= graphics.getWidth())
-                    && ((cursorArea.y + cursorArea.height) <= graphics.getHeight())) {
+            final int width = cursorImage.getWidth();
+            final int height = cursorImage.getHeight();
+            final int cursorX = (int) cursorArea.getX();
+            final int cursorY = (int) cursorArea.getY();
+            if ((cursorX >= 0) && (cursorY >= 0)
+                    && ((cursorX + width) <= graphics.getWidth())
+                    && ((cursorY + height) <= graphics.getHeight())) {
                 // Bulk restore of the saved screen area (the
                 // per-pixel putPixels path made constant cursor
                 // motion during paints stutter badly).
                 graphics.doSetPixels(screenBackup, cursorArea);
             } else {
-                putPixels(screenBackup, null);
+                final int firstX = Math.max(cursorX, 0);
+                final int firstY = Math.max(cursorY, 0);
+                final int lastX = Math.min(cursorX + width, graphics.getWidth());
+                final int lastY = Math.min(cursorY + height, graphics.getHeight());
+                if ((firstX < lastX) && (firstY < lastY)) {
+                    final int rw = lastX - firstX;
+                    final int rh = lastY - firstY;
+                    final int[] cropped = ensureComposeBuf(rw * rh);
+                    for (int row = 0; row < rh; row++) {
+                        System.arraycopy(screenBackup,
+                            (firstY + row - cursorY) * width + (firstX - cursorX),
+                            cropped, row * rw, rw);
+                    }
+                    readArea.setBounds(firstX, firstY, rw, rh);
+                    graphics.doSetPixels(cropped, readArea);
+                }
             }
             cursorDrawn = false;
         }
     }
 
-    private void drawRun(int x, int y, int count, int color) {
-        if (count > 0) {
-            graphics.drawPixels(x, y, count, color, Surface.PAINT_MODE);
-        }
-    }
+    private int[] composeBuf;
 
-    private void putPixels(int[] pixels, int[] background) {
-        final int cursorX = (int) cursorArea.getX();
-        final int cursorY = (int) cursorArea.getY();
-        final int width = cursorImage.getWidth();
-        final int height = cursorImage.getHeight();
-
-        for (int imageY = 0; imageY < height; imageY++) {
-            final int y = cursorY + imageY;
-            if ((y < 0) || (y >= graphics.getHeight())) {
-                continue;
-            }
-            int runX = -1;
-            int runCount = 0;
-            int runColor = 0;
-            for (int imageX = 0; imageX < width; imageX++) {
-                final int x = cursorX + imageX;
-                if ((x < 0) || (x >= graphics.getWidth())) {
-                    drawRun(runX, y, runCount, runColor);
-                    runX = -1;
-                    runCount = 0;
-                    continue;
-                }
-                final int index = imageY * width + imageX;
-                final int cursorColor = pixels[index];
-                if ((background != null) && (cursorColor == 0)) {
-                    // Transparent cursor pixel: the saved background
-                    // is already on screen, writing it back is a
-                    // no-op -- skip instead of emitting a run.
-                    drawRun(runX, y, runCount, runColor);
-                    runX = -1;
-                    runCount = 0;
-                    continue;
-                }
-                final int color = background == null ? cursorColor :
-                    (cursorColor == 0 ? background[index] : cursorColor);
-                if ((runCount > 0) && (x == runX + runCount) && (color == runColor)) {
-                    runCount++;
-                } else {
-                    drawRun(runX, y, runCount, runColor);
-                    runX = x;
-                    runCount = 1;
-                    runColor = color;
-                }
-            }
-            drawRun(runX, y, runCount, runColor);
+    private int[] ensureComposeBuf(int n) {
+        if ((composeBuf == null) || (composeBuf.length < n)) {
+            composeBuf = new int[n];
         }
+        return composeBuf;
     }
 }

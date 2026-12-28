@@ -68,9 +68,13 @@ public class VGABitmapGraphics extends AbstractBitmapGraphics implements VgaCons
     private final int planeSize;
     private byte[] segBuffer;
     private byte[] segBuffer2;
-    private boolean argbCacheValid;
-    private int lastArgb;
-    private int lastIndex;
+    private byte[] planesBuf;
+    private byte[] coverBuf;
+    private byte[] rowBuf;
+    private byte[] snapBuf;
+    private final int[] idxCacheArgb = new int[8];
+    private final int[] idxCachePal = new int[8];
+    private int idxCacheNext;
 
     /**
      * @param vga
@@ -126,48 +130,54 @@ public class VGABitmapGraphics extends AbstractBitmapGraphics implements VgaCons
             return;
         }
 
-        final int srcFirstByte = srcX >> 3;
-        final int srcBpr = (((srcX & 7) + w) + 7) >> 3;
-        final int dstFirstByte = dstX >> 3;
-        final int dstBpr = (((dstX & 7) + w) + 7) >> 3;
-        final byte[] snap = new byte[4 * h * srcBpr];
-        final byte[] dstBuf = ensureSeg(dstBpr);
-        final byte[] dstRead = ensureSeg2(dstBpr);
-        final byte[] cover = new byte[dstBpr];
-        for (int i = 0; i < dstBpr; i++) {
-            cover[i] = (byte) coverMask(dstFirstByte + i, dstX, dstX + w);
-        }
-
+        final int srcShift = srcX & 7;
+        final int dstShift = dstX & 7;
+        final int srcFirst = srcX >> 3;
+        final int dstFirst = dstX >> 3;
+        final int srcBpr = (srcShift + w + 7) >> 3;
+        final int dstBpr = (dstShift + w + 7) >> 3;
+        final byte[] snap = ensureSnapBuf(h * srcBpr);
+        final byte[] dstBuf = ensureRowBuf(dstBpr);
+        final int delta = srcShift - dstShift;
         beginWrite();
         for (int plane = 0; plane < 4; plane++) {
-            final int planeOfs = plane * h * srcBpr;
+            final int shBase = plane * planeSize;
             for (int row = 0; row < h; row++) {
-                readPlane(plane, getOffset(srcFirstByte << 3, srcY + row), snap,
-                    planeOfs + row * srcBpr, srcBpr);
+                System.arraycopy(shadow, shBase + getOffset(srcFirst << 3, srcY + row),
+                    snap, row * srcBpr, srcBpr);
             }
-        }
-        for (int plane = 0; plane < 4; plane++) {
             vgaIO.setSEQ(2, 1 << plane);
-            final int planeOfs = plane * h * srcBpr;
             for (int row = 0; row < h; row++) {
-                for (int i = 0; i < dstBpr; i++) {
-                    dstBuf[i] = 0;
+                final int ofs = getOffset(dstFirst << 3, dstY + row);
+                final int sOfs = row * srcBpr;
+                if ((delta == 0) && (srcShift == 0) && ((w & 7) == 0)) {
+                    // Byte-aligned copy: direct bulk transfer.
+                    writePlane(plane, ofs, snap, sOfs, dstBpr);
+                    continue;
                 }
-                final int snapRow = planeOfs + row * srcBpr;
-                for (int col = 0; col < w; col++) {
-                    final int srcPos = (srcX & 7) + col;
-                    if (((snap[snapRow + (srcPos >> 3)] >> (7 - (srcPos & 7))) & 1) != 0) {
-                        final int dstPos = (dstX & 7) + col;
-                        dstBuf[dstPos >> 3] |= (byte) getBit(dstX + col);
+                readPlane(plane, ofs, dstBuf, 0, dstBpr);
+                if (delta == 0) {
+                    for (int i = 0; i < dstBpr; i++) {
+                        final int m = coverMask(dstFirst + i, dstX, dstX + w);
+                        dstBuf[i] = (byte) ((dstBuf[i] & ~m) | (snap[sOfs + i] & m));
+                    }
+                } else {
+                    for (int i = 0; i < dstBpr; i++) {
+                        int jj = i;
+                        int shift = delta;
+                        if (shift < 0) {
+                            shift += 8;
+                            jj--;
+                        }
+                        final int hi = ((jj >= 0) && (jj < srcBpr)) ? (snap[sOfs + jj] & 0xFF) : 0;
+                        final int lo = (((jj + 1) >= 0) && ((jj + 1) < srcBpr))
+                            ? (snap[sOfs + jj + 1] & 0xFF) : 0;
+                        final int v = (((hi << 8) | lo) >> (8 - shift)) & 0xFF;
+                        final int m = coverMask(dstFirst + i, dstX, dstX + w);
+                        dstBuf[i] = (byte) ((dstBuf[i] & ~m) | (v & m));
                     }
                 }
-                final int ofs = getOffset(dstFirstByte << 3, dstY + row);
-                readPlane(plane, ofs, dstRead, 0, dstBpr);
-                for (int i = 0; i < dstBpr; i++) {
-                    final int m = cover[i] & 0xFF;
-                    dstRead[i] = (byte) ((dstRead[i] & ~m) | (dstBuf[i] & m));
-                }
-                writePlane(plane, ofs, dstRead, 0, dstBpr);
+                writePlane(plane, ofs, dstBuf, 0, dstBpr);
             }
         }
         endWrite();
@@ -175,60 +185,57 @@ public class VGABitmapGraphics extends AbstractBitmapGraphics implements VgaCons
 
     protected void doDrawImage(Raster src, int srcX, int srcY, int dstX, int dstY, int width,
                                int height) {
-        beginWrite();
+        if (width <= 0 || height <= 0) {
+            return;
+        }
         final int dstShift = dstX & 7;
         final int pWidth = (dstShift + width + 7) >> 3;
         final boolean fullBytes = (dstShift == 0) && ((width & 7) == 0);
+        final boolean fullScreen = fullBytes && (dstX == 0) && (width == this.width);
         final int dstFirstByte = dstX >> 3;
-        final byte[] plane0 = new byte[pWidth];
-        final byte[] plane1 = new byte[pWidth];
-        final byte[] plane2 = new byte[pWidth];
-        final byte[] plane3 = new byte[pWidth];
-        final byte[][] planes = {plane0, plane1, plane2, plane3};
+        final int planeLen = pWidth * height;
+        final byte[] planes = ensurePlanesBuf(4 * planeLen);
+        for (int i = 0; i < 4 * planeLen; i++) {
+            planes[i] = 0;
+        }
         final byte[] buf = new byte[width];
-        final byte[] dstBuf = ensureSeg(pWidth);
         for (int row = 0; row < height; row++) {
-            final int y = dstY + row;
             src.getDataElements(srcX, srcY + row, width, 1, buf);
+            final int rowBase = row * pWidth;
             for (int col = 0; col < width; col++) {
-                final int bit = getBit(dstX + col);
-                final int pixel = buf[col] & 0xFF;
-                final int i = (dstShift + col) >> 3;
-                if ((pixel & 0x01) != 0) {
-                    plane0[i] |= bit;
-                }
-                if ((pixel & 0x02) != 0) {
-                    plane1[i] |= bit;
-                }
-                if ((pixel & 0x04) != 0) {
-                    plane2[i] |= bit;
-                }
-                if ((pixel & 0x08) != 0) {
-                    plane3[i] |= bit;
-                }
+                final int bit = 0x80 >> ((dstX + col) & 7);
+                final int pixel = buf[col] & 0x0F;
+                final int i = rowBase + ((dstShift + col) >> 3);
+                if ((pixel & 0x01) != 0) planes[i] |= (byte) bit;
+                if ((pixel & 0x02) != 0) planes[planeLen + i] |= (byte) bit;
+                if ((pixel & 0x04) != 0) planes[2 * planeLen + i] |= (byte) bit;
+                if ((pixel & 0x08) != 0) planes[3 * planeLen + i] |= (byte) bit;
             }
-
-            final int dstOfs = getOffset(dstX, y);
-            for (int plane = 0; plane < 4; plane++) {
-                vgaIO.setSEQ(2, 1 << plane);
-                final byte[] pb = planes[plane];
-                if (fullBytes) {
-                    writePlane(plane, dstOfs, pb, 0, pWidth);
-                } else {
-                    readPlane(plane, dstOfs, dstBuf, 0, pWidth);
+        }
+        beginWrite();
+        final byte[] dstBuf = ensureRowBuf(pWidth);
+        for (int plane = 0; plane < 4; plane++) {
+            vgaIO.setSEQ(2, 1 << plane);
+            final int pOfs = plane * planeLen;
+            if (fullScreen) {
+                // Whole-screen blit: each plane is one contiguous block.
+                writePlane(plane, dstY * bytesPerLine, planes, pOfs, planeLen);
+            } else if (fullBytes) {
+                for (int row = 0; row < height; row++) {
+                    writePlane(plane, getOffset(dstX, dstY + row), planes,
+                        pOfs + row * pWidth, pWidth);
+                }
+            } else {
+                for (int row = 0; row < height; row++) {
+                    final int ofs = getOffset(dstX, dstY + row);
+                    final int sOfs = pOfs + row * pWidth;
+                    readPlane(plane, ofs, dstBuf, 0, pWidth);
                     for (int i = 0; i < pWidth; i++) {
                         final int m = coverMask(dstFirstByte + i, dstX, dstX + width);
-                        dstBuf[i] = (byte) ((dstBuf[i] & ~m) | (pb[i] & m));
+                        dstBuf[i] = (byte) ((dstBuf[i] & ~m) | (planes[sOfs + i] & m));
                     }
-                    writePlane(plane, dstOfs, dstBuf, 0, pWidth);
+                    writePlane(plane, ofs, dstBuf, 0, pWidth);
                 }
-            }
-
-            for (int i = 0; i < pWidth; i++) {
-                plane0[i] = 0;
-                plane1[i] = 0;
-                plane2[i] = 0;
-                plane3[i] = 0;
             }
         }
         endWrite();
@@ -262,7 +269,41 @@ public class VGABitmapGraphics extends AbstractBitmapGraphics implements VgaCons
         final int index = indexOf(color);
         final boolean xor = (mode == Surface.XOR_MODE);
         beginWrite();
-        // Plane-outer: only four SEQ/GC4 switches for the whole rect.
+        if (!xor && (x == 0) && (width == this.width) && ((this.width & 7) == 0)) {
+            // Whole-row fill: every plane's rows are contiguous in memory.
+            final int bpr = bytesPerLine;
+            final int n = bpr * height;
+            final byte[] buf = ensureRowBuf(n);
+            for (int plane = 0; plane < 4; plane++) {
+                final byte v = (byte) (((index >> plane) & 1) != 0 ? 0xFF : 0x00);
+                for (int i = 0; i < n; i++) {
+                    buf[i] = v;
+                }
+                vgaIO.setSEQ(2, 1 << plane);
+                writePlane(plane, y * bpr, buf, 0, n);
+            }
+            endWrite();
+            return;
+        }
+        if (!xor && ((x & 7) == 0) && (((x + width) & 7) == 0)) {
+            // Byte-aligned rect: the per-row pattern is identical for
+            // every row, build it once per plane.
+            final int segLen = width >> 3;
+            final byte[] buf = ensureRowBuf(segLen);
+            for (int plane = 0; plane < 4; plane++) {
+                final byte v = (byte) (((index >> plane) & 1) != 0 ? 0xFF : 0x00);
+                for (int i = 0; i < segLen; i++) {
+                    buf[i] = v;
+                }
+                vgaIO.setSEQ(2, 1 << plane);
+                for (int row = 0; row < height; row++) {
+                    writePlane(plane, getOffset(x, y + row), buf, 0, segLen);
+                }
+            }
+            endWrite();
+            return;
+        }
+        // Unaligned or XOR: per-row read-modify-write through the shadow.
         for (int plane = 0; plane < 4; plane++) {
             vgaIO.setSEQ(2, 1 << plane);
             for (int row = 0; row < height; row++) {
@@ -280,47 +321,57 @@ public class VGABitmapGraphics extends AbstractBitmapGraphics implements VgaCons
     protected void doDrawAlphaRaster(Raster raster, int srcX, int srcY, int dstX, int dstY,
                                      int width, int height, int color) {
         // 16-color planar mode cannot blend coverage; draw every
-        // covered pixel in the foreground color (previously the
-        // coverage bytes were drawn as palette indices, which made
-        // TTF text invisible). Packed per row like doDrawImage so a
-        // glyph row costs 4 bulk writes, not one register setup per
-        // pixel.
+        // covered pixel in the foreground color. Coverage is
+        // thresholded at 50% for crisp glyph edges. Rows are packed
+        // into plane bytes up front and written plane-outer (one
+        // SEQ switch per glyph, not one per glyph row).
+        if (width <= 0 || height <= 0) {
+            return;
+        }
         final int index = indexOf(color);
         final int dstShift = dstX & 7;
         final int pWidth = (dstShift + width + 7) >> 3;
+        final int dstFirstByte = dstX >> 3;
+        final byte[] cover = ensureCoverBuf(pWidth * height);
+        final byte[] rowUsed = ensureSeg2(height);
         final byte[] buf = new byte[width];
-        final byte[] cover = new byte[pWidth];
-        final byte[] dstBuf = ensureSeg(pWidth);
-        beginWrite();
         for (int row = 0; row < height; row++) {
             raster.getDataElements(srcX, srcY + row, width, 1, buf);
+            final int rowBase = row * pWidth;
             boolean any = false;
             for (int i = 0; i < pWidth; i++) {
-                cover[i] = 0;
+                cover[rowBase + i] = 0;
             }
             for (int col = 0; col < width; col++) {
-                if ((buf[col] & 0xFF) > 0) {
-                    cover[(dstShift + col) >> 3] |= (byte) getBit(dstX + col);
+                if ((buf[col] & 0xFF) >= 128) {
+                    cover[rowBase + ((dstShift + col) >> 3)] |= (byte) getBit(dstX + col);
                     any = true;
                 }
             }
-            if (!any) {
-                continue;
-            }
-            final int dstOfs = getOffset(dstX, dstY + row);
-            for (int plane = 0; plane < 4; plane++) {
-                vgaIO.setSEQ(2, 1 << plane);
-                readPlane(plane, dstOfs, dstBuf, 0, pWidth);
-                if (((index >> plane) & 1) != 0) {
+            rowUsed[row] = (byte) (any ? 1 : 0);
+        }
+        beginWrite();
+        final byte[] dstBuf = ensureRowBuf(pWidth);
+        for (int plane = 0; plane < 4; plane++) {
+            vgaIO.setSEQ(2, 1 << plane);
+            final boolean bit = ((index >> plane) & 1) != 0;
+            for (int row = 0; row < height; row++) {
+                if (rowUsed[row] == 0) {
+                    continue;
+                }
+                final int ofs = getOffset(dstX, dstY + row);
+                final int cOfs = row * pWidth;
+                readPlane(plane, ofs, dstBuf, 0, pWidth);
+                if (bit) {
                     for (int i = 0; i < pWidth; i++) {
-                        dstBuf[i] |= cover[i];
+                        dstBuf[i] |= cover[cOfs + i];
                     }
                 } else {
                     for (int i = 0; i < pWidth; i++) {
-                        dstBuf[i] &= (byte) ~cover[i];
+                        dstBuf[i] &= (byte) ~cover[cOfs + i];
                     }
                 }
-                writePlane(plane, dstOfs, dstBuf, 0, pWidth);
+                writePlane(plane, ofs, dstBuf, 0, pWidth);
             }
         }
         endWrite();
@@ -387,43 +438,42 @@ public class VGABitmapGraphics extends AbstractBitmapGraphics implements VgaCons
         final int pWidth = (dstShift + r.width + 7) >> 3;
         final int dstFirstByte = r.x >> 3;
         final boolean fullBytes = (dstShift == 0) && ((r.width & 7) == 0);
-        final byte[] plane0 = new byte[pWidth];
-        final byte[] plane1 = new byte[pWidth];
-        final byte[] plane2 = new byte[pWidth];
-        final byte[] plane3 = new byte[pWidth];
-        final byte[][] planes = {plane0, plane1, plane2, plane3};
-        final byte[] dstBuf = ensureSeg(pWidth);
-        beginWrite();
+        final int planeLen = pWidth * r.height;
+        final byte[] planes = ensurePlanesBuf(4 * planeLen);
+        for (int i = 0; i < 4 * planeLen; i++) {
+            planes[i] = 0;
+        }
         for (int row = 0; row < r.height; row++) {
+            final int srcRow = row * r.width;
+            final int rowBase = row * pWidth;
             for (int col = 0; col < r.width; col++) {
-                final int idx = indexOf(pixels[row * r.width + col]);
-                final int bit = getBit(r.x + col);
-                final int i = (dstShift + col) >> 3;
-                if ((idx & 0x01) != 0) plane0[i] |= bit;
-                if ((idx & 0x02) != 0) plane1[i] |= bit;
-                if ((idx & 0x04) != 0) plane2[i] |= bit;
-                if ((idx & 0x08) != 0) plane3[i] |= bit;
+                final int idx = indexOf(pixels[srcRow + col]);
+                final int bit = 0x80 >> ((r.x + col) & 7);
+                final int i = rowBase + ((dstShift + col) >> 3);
+                if ((idx & 0x01) != 0) planes[i] |= (byte) bit;
+                if ((idx & 0x02) != 0) planes[planeLen + i] |= (byte) bit;
+                if ((idx & 0x04) != 0) planes[2 * planeLen + i] |= (byte) bit;
+                if ((idx & 0x08) != 0) planes[3 * planeLen + i] |= (byte) bit;
             }
-            final int dstOfs = getOffset(r.x, r.y + row);
-            for (int plane = 0; plane < 4; plane++) {
-                vgaIO.setSEQ(2, 1 << plane);
-                final byte[] pb = planes[plane];
+        }
+        beginWrite();
+        final byte[] dstBuf = ensureRowBuf(pWidth);
+        for (int plane = 0; plane < 4; plane++) {
+            vgaIO.setSEQ(2, 1 << plane);
+            final int pOfs = plane * planeLen;
+            for (int row = 0; row < r.height; row++) {
+                final int ofs = getOffset(r.x, r.y + row);
+                final int sOfs = pOfs + row * pWidth;
                 if (fullBytes) {
-                    writePlane(plane, dstOfs, pb, 0, pWidth);
+                    writePlane(plane, ofs, planes, sOfs, pWidth);
                 } else {
-                    readPlane(plane, dstOfs, dstBuf, 0, pWidth);
+                    readPlane(plane, ofs, dstBuf, 0, pWidth);
                     for (int i = 0; i < pWidth; i++) {
                         final int m = coverMask(dstFirstByte + i, r.x, r.x + r.width);
-                        dstBuf[i] = (byte) ((dstBuf[i] & ~m) | (pb[i] & m));
+                        dstBuf[i] = (byte) ((dstBuf[i] & ~m) | (planes[sOfs + i] & m));
                     }
-                    writePlane(plane, dstOfs, dstBuf, 0, pWidth);
+                    writePlane(plane, ofs, dstBuf, 0, pWidth);
                 }
-            }
-            for (int i = 0; i < pWidth; i++) {
-                plane0[i] = 0;
-                plane1[i] = 0;
-                plane2[i] = 0;
-                plane3[i] = 0;
             }
         }
         endWrite();
@@ -468,12 +518,16 @@ public class VGABitmapGraphics extends AbstractBitmapGraphics implements VgaCons
      */
     private int indexOf(int color) {
         if ((color & 0xFF000000) != 0) {
-            if (!argbCacheValid || color != lastArgb) {
-                lastArgb = color;
-                lastIndex = AwtUtils.getClosestColorIndex(VGADriver.COLOR_MODEL, color);
-                argbCacheValid = true;
+            for (int i = 0; i < idxCacheArgb.length; i++) {
+                if (idxCacheArgb[i] == color) {
+                    return idxCachePal[i];
+                }
             }
-            return lastIndex;
+            final int idx = AwtUtils.getClosestColorIndex(VGADriver.COLOR_MODEL, color);
+            idxCacheArgb[idxCacheNext] = color;
+            idxCachePal[idxCacheNext] = idx;
+            idxCacheNext = (idxCacheNext + 1) & 7;
+            return idx;
         }
         return color & 0x0F;
     }
@@ -503,6 +557,34 @@ public class VGABitmapGraphics extends AbstractBitmapGraphics implements VgaCons
             segBuffer2 = new byte[n];
         }
         return segBuffer2;
+    }
+
+    private byte[] ensurePlanesBuf(int n) {
+        if (planesBuf == null || planesBuf.length < n) {
+            planesBuf = new byte[n];
+        }
+        return planesBuf;
+    }
+
+    private byte[] ensureCoverBuf(int n) {
+        if (coverBuf == null || coverBuf.length < n) {
+            coverBuf = new byte[n];
+        }
+        return coverBuf;
+    }
+
+    private byte[] ensureRowBuf(int n) {
+        if (rowBuf == null || rowBuf.length < n) {
+            rowBuf = new byte[n];
+        }
+        return rowBuf;
+    }
+
+    private byte[] ensureSnapBuf(int n) {
+        if (snapBuf == null || snapBuf.length < n) {
+            snapBuf = new byte[n];
+        }
+        return snapBuf;
     }
 
     /**
