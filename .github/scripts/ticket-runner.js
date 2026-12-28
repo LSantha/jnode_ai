@@ -507,6 +507,14 @@ module.exports = async ({ github, context, core }) => {
 
   async function handleIssuesLabeled() {
     var label = ((context.payload && context.payload.label) || {}).name || "";
+    // A ticket going into the queue is itself a wakeup: drainQueue is also
+    // called after opencode completions, but a ticket queued just after the
+    // last completion (or while the active-count read was failing closed)
+    // would otherwise wait for a completion that never comes.
+    if (label === QUEUED_LABEL) {
+      await drainQueue();
+      return;
+    }
     if (ACTIONABLE_KINDS.indexOf(label) < 0) return;
     var issue = context.payload.issue;
     if (!issue) return;
@@ -575,7 +583,7 @@ module.exports = async ({ github, context, core }) => {
         var res = await github.rest.actions.listWorkflowRuns({
           owner: owner, repo: repo, workflow_id: workflows[i], per_page: 100
         });
-        var runs = (res && res.data) ? res.data : [];
+        var runs = (res && res.data && res.data.workflow_runs) || [];
         for (var j = 0; j < runs.length; j++) {
           if (runs[j].status !== "queued" && runs[j].status !== "in_progress") continue;
           if (refsNumber(runs[j].display_title || "", issueNumber)) return true;
@@ -605,7 +613,7 @@ module.exports = async ({ github, context, core }) => {
       var res = await github.rest.actions.listWorkflowRuns({
         owner: owner, repo: repo, workflow_id: "opencode.yml", per_page: 100
       });
-      var runs = (res && res.data) ? res.data : [];
+      var runs = (res && res.data && res.data.workflow_runs) || [];
       var n = 0;
       for (var i = 0; i < runs.length; i++) {
         if (runs[i].status === "queued" || runs[i].status === "in_progress") n++;
