@@ -50,6 +50,8 @@ public class IDEBus extends Bus implements IDEConstants, IRQHandler,
      */
     private static final Logger log = Logger.getLogger(IDEBus.class);
 
+    private static final long WAIT_QUANTUM_MS = 1000;
+
     private final IRQResource irqRes;
 
     /**
@@ -135,9 +137,9 @@ public class IDEBus extends Bus implements IDEConstants, IRQHandler,
      * The wait is event driven: the queue processor thread executes the
      * command and calls notifyFinished() itself, so the completion notify
      * does not depend on an IRQ delivery or a scheduler reschedule. The
-     * waitUntilFinished() wait releases the monitor and the CPU while
-     * blocked, and the timeout still bounds the wait if a device or
-     * emulator misbehaves.
+     * waitUntilFinished() wait runs in bounded quanta up to the deadline
+     * with the finished flag rechecked between quanta, so a lost
+     * completion wakeup cannot hang the caller past the timeout.
      *
      * @param command
      * @param timeout Maximum time to wait
@@ -150,7 +152,25 @@ public class IDEBus extends Bus implements IDEConstants, IRQHandler,
         if (command.isFinished()) {
             return;
         }
-        command.waitUntilFinished(timeout);
+        if (timeout <= 0) {
+            command.waitUntilFinished(timeout);
+            return;
+        }
+        final long deadline = System.currentTimeMillis() + timeout;
+        while (!command.isFinished()) {
+            final long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) {
+                throw new TimeoutException("timeout");
+            }
+            try {
+                command.waitUntilFinished(Math.min(remaining, WAIT_QUANTUM_MS));
+            } catch (TimeoutException ex) {
+                if (!command.isFinished()
+                    && System.currentTimeMillis() >= deadline) {
+                    throw ex;
+                }
+            }
+        }
     }
 
     /**

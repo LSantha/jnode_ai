@@ -60,11 +60,14 @@ public abstract class Command {
         throws InterruptedException, TimeoutException {
         final long start = System.currentTimeMillis();
         while (!finished) {
-            wait(timeout);
-            if ((timeout > 0) && (!finished)) {
-                if (System.currentTimeMillis() >= start + timeout) {
+            if (timeout > 0) {
+                final long remaining = start + timeout - System.currentTimeMillis();
+                if (remaining <= 0) {
                     throw new TimeoutException("timeout");
                 }
+                wait(remaining);
+            } else {
+                wait(timeout);
             }
         }
     }

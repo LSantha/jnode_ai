@@ -33,6 +33,8 @@ import org.jnode.driver.block.FSBlockDeviceAPI;
  */
 public class ISO9660Volume implements ISO9660Constants {
 
+    private static final int MAX_VOLUME_DESCRIPTORS = 256;
+
     private final BlockDeviceAPI api;
 
     private final int blockSize;
@@ -61,8 +63,15 @@ public class ISO9660Volume implements ISO9660Constants {
         SupplementaryVolumeDescriptor sVD = null;
         boolean done = false;
         for (int currentLBN = 16; !done; currentLBN++) {
+            if (currentLBN >= 16 + MAX_VOLUME_DESCRIPTORS) {
+                throw new IOException("Volume descriptor terminator not found within "
+                    + MAX_VOLUME_DESCRIPTORS + " descriptors");
+            }
             // read the LB
             this.readFromLBN(currentLBN, 0, buffer, 0, blockSize);
+            if (!isVolumeDescriptor(buffer)) {
+                throw new IOException("Invalid volume descriptor at sector " + currentLBN);
+            }
             final int type = VolumeDescriptor.getType(buffer);
             switch (type) {
                 case VolumeDescriptorType.TERMINATOR:
@@ -96,6 +105,18 @@ public class ISO9660Volume implements ISO9660Constants {
         }
         this.primaryVolumeDescriptor = pVD;
         this.supplementaryVolumeDescriptor = sVD;
+    }
+
+    private static boolean isVolumeDescriptor(byte[] buffer) {
+        return (buffer.length >= 6)
+            && (buffer[1] == 'C') && (buffer[2] == 'D') && (buffer[3] == '0')
+            && (buffer[4] == '0') && (buffer[5] == '1')
+            || (buffer.length >= 6)
+            && (buffer[1] == 'B') && (buffer[2] == 'E') && (buffer[3] == 'A')
+            && (buffer[4] == '0') && (buffer[5] == '1')
+            || (buffer.length >= 6)
+            && (buffer[1] == 'N') && (buffer[2] == 'S') && (buffer[3] == 'R')
+            && (buffer[4] == '0') && (buffer[5] == '2');
     }
 
     /**
