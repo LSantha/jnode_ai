@@ -31,17 +31,23 @@ import java.lang.reflect.Method;
 /**
  * SunGraphics2D stack for BufferedImage graphics, gated by
  * the {@code jnode.graphics.sun2d} system property
- * (unset/{@code buffered}/{@code true}/{@code on} = enabled, the
- * default; {@code off}/{@code false}/{@code 0} = disabled, legacy
- * stack). The property is read on every creation, so it
- * can be set at runtime ({@code System.setProperty}) before
- * creating images.
+ * (unset/{@code off}/{@code false}/{@code 0} = disabled, the
+ * default; {@code buffered}/{@code true}/{@code on} = try the
+ * classlib SunGraphics2D over BufImgSurfaceData with the
+ * Marlin rendering engine). The property is read on every
+ * creation, so it can be set at runtime
+ * ({@code System.setProperty}) before creating images.
  *
- * <p>Default-on was tried on 2026-12-20 and reverted the same
- * day (per-operation image snapshotting, peculiar Sun2D text);
- * it is enabled by default again now that the Marlin engine is
- * imported and validated in-guest. Set the property to
- * {@code off} to fall back to the legacy stack for a boot.
+ * <p>Default-on was tried on 2026-12-20 and again after the
+ * Marlin import; both times it was reverted: with the compat
+ * fixes in place it no longer crashed, but the desktop
+ * regressed - the Swing console's drawChars paints duplicate
+ * side-by-side under Sun2D (tile-blit translation handling in
+ * the Sun2D path), Nimbus' thin translucent borders wash out
+ * under Marlin AA, and text rendering differs from the legacy
+ * TTF renderer. Re-enable by default only after the Sun2D
+ * tile-blit translation and text rendering differences are
+ * understood.
  *
  * <p>Screen/peer graphics are unchanged in both modes (there
  * is no screen SurfaceData for SunGraphics2D yet). The
@@ -77,11 +83,10 @@ public final class Sun2dGraphics {
         if (failed) {
             return false;
         }
-        // Default-on (see class javadoc): only an explicit
-        // off/false/0 disables the Sun stack.
+        // Opt-in (see class javadoc): unset/empty disables.
         final String v = SystemProperties.getProperty("jnode.graphics.sun2d");
-        return v == null || "".equals(v) || (!"off".equalsIgnoreCase(v)
-            && !"false".equalsIgnoreCase(v) && !"0".equals(v));
+        return v != null && !"".equals(v) && !"off".equalsIgnoreCase(v)
+            && !"false".equalsIgnoreCase(v) && !"0".equals(v);
     }
 
     /**
