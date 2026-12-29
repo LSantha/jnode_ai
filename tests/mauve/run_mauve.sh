@@ -106,24 +106,33 @@ bash "$MAKE_FAT" "$CLASSES_FILE" "$FAT_IMG" JNODE_MAUVE 2>&1 | tail -3
 echo "Booting $HYPERVISOR..."
 if [[ "$HYPERVISOR" == "vbox" ]]; then
     VDI="$BUILD_DIR/fat_ci.vdi"
-    qemu-img convert -f raw -O vdi "$FAT_IMG" "$VDI" 2>/dev/null || true
+    # A recreated VDI carries a fresh UUID, but VirtualBox's media registry
+    # may still hold this path under the old one; the later storageattach or
+    # startvm then fails with "UUID ... does not match the value stored in
+    # the media registry". Measured 2026-12-27: two shard re-runs burned
+    # their whole 30-minute timeout and reported verdict=MISSING because
+    # every VBoxManage error in this block was silenced. Drop the stale
+    # registration and let the must-succeed steps fail loudly -- a VM that
+    # never starts must not look like a guest without results.
+    VBoxManage closemedium disk "$VDI" 2>/dev/null || true
+    qemu-img convert -f raw -O vdi "$FAT_IMG" "$VDI"
 
     VBoxManage unregistervm "$VM_NAME" --delete 2>/dev/null || true
-    VBoxManage createvm --name "$VM_NAME" --ostype "Other" --register 2>/dev/null
+    VBoxManage createvm --name "$VM_NAME" --ostype "Other" --register
     VBoxManage modifyvm "$VM_NAME" \
         --memory 2048 --acpi on --ioapic on \
         --boot1 dvd --boot2 disk --boot3 none --boot4 none \
         --uart1 0x3F8 4 --uartmode1 file "$BOOT_LOG" \
         --uart2 0x2F8 3 --uartmode2 file "$CONSOLE_LOG"
-    VBoxManage storagectl "$VM_NAME" --name "IDE" --add ide --controller PIIX4 2>/dev/null
+    VBoxManage storagectl "$VM_NAME" --name "IDE" --add ide --controller PIIX4
     VBoxManage storageattach "$VM_NAME" --storagectl "IDE" --port 0 --device 1 \
-        --type dvddrive --medium "$ISO_CI" 2>/dev/null
+        --type dvddrive --medium "$ISO_CI"
     VBoxManage storageattach "$VM_NAME" --storagectl "IDE" --port 0 --device 0 \
-        --type hdd --medium "$VDI" 2>/dev/null
+        --type hdd --medium "$VDI"
 
     : > "$BOOT_LOG"
     : > "$CONSOLE_LOG"
-    VBoxManage startvm "$VM_NAME" --type headless 2>/dev/null
+    VBoxManage startvm "$VM_NAME" --type headless
 
     echo "Waiting for VM to power off (timeout: ${TIMEOUT}s)..."
     WAITED=0
