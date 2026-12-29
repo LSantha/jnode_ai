@@ -164,8 +164,8 @@ public final class Word implements UnboxedObject {
     public boolean LT(Word w2) {
         if (this.v >= 0 && w2.v >= 0) return (this.v < w2.v);
         if (this.v < 0 && w2.v < 0) return (this.v < w2.v);
-        if (this.v < 0) return true;
-        return false;
+        if (this.v < 0) return false;
+        return true;
     }
 
     @Uninterruptible

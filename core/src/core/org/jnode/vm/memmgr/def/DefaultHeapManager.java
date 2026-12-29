@@ -110,11 +110,28 @@ public final class DefaultHeapManager extends VmHeapManager {
     private final VmNormalClass<VmDefaultHeap> defaultHeapClass;
 
     /**
+     * The Monitor class. Monitor objects are allocated only on
+     * {@link #monitorHeap} (see there).
+     */
+    private final VmNormalClass<Monitor> monitorClass;
+
+    /**
+     * Heap reserved for Monitor objects. An inflated lock word stores the
+     * monitor address ORed with LOCK_EXPANDED (0x80000000, the sign bit),
+     * so a monitor object must live below 2G or installInflatedLock
+     * rejects its address and getMonitor would mask the sign bit off.
+     * This heap is allocated third, while the heap region is still low,
+     * and general allocations skip it. Monitors allocated while GC is
+     * active go to the GC heap, which is likewise low.
+     */
+    private VmDefaultHeap monitorHeap;
+
+    /**
      * The number of allocated bytes since the last GC trigger
      */
-    private int allocatedSinceGcTrigger;
+    private long allocatedSinceGcTrigger;
 
-    private int triggerSize = Integer.MAX_VALUE;
+    private long triggerSize = Long.MAX_VALUE;
 
     private boolean gcActive;
 
@@ -135,6 +152,8 @@ public final class DefaultHeapManager extends VmHeapManager {
         this.heapList = firstNormalHeap;
         this.defaultHeapClass = (VmNormalClass<VmDefaultHeap>) loader.loadClass(
             VmDefaultHeap.class.getName(), true);
+        this.monitorClass = (VmNormalClass<Monitor>) loader.loadClass(
+            Monitor.class.getName(), true);
     }
 
     /**
@@ -248,6 +267,10 @@ public final class DefaultHeapManager extends VmHeapManager {
         gcHeap = allocHeap(Extent.fromIntZeroExtend(DEFAULT_HEAP_SIZE), false);
         gcHeap.append(firstNormalHeap);
 
+        // Reserve the next block (still well below 2G) for Monitor objects
+        this.monitorHeap = allocHeap(Extent.fromIntZeroExtend(DEFAULT_HEAP_SIZE),
+            true);
+
         // Initialize the total heap list.
         heapList = gcHeap;
     }
@@ -261,9 +284,8 @@ public final class DefaultHeapManager extends VmHeapManager {
         this.finalizerThread = new FinalizerThread(this);
         gcThread.start();
         finalizerThread.start();
-        // Calculate the trigger size
-        triggerSize = (int) Math.min(Integer.MAX_VALUE, getFreeMemory()
-            * GC_TRIGGER_PERCENTAGE);
+        // Calculate the trigger size (long, see resetCurrentHeap)
+        triggerSize = (long) (getFreeMemory() * GC_TRIGGER_PERCENTAGE);
     }
 
     /**
@@ -304,6 +326,27 @@ public final class DefaultHeapManager extends VmHeapManager {
                     // allocation failure contract even while GC is active.
                     throwOutOfMemory();
                 }
+            } else if (vmClass == monitorClass && monitorHeap != null) {
+                result = monitorHeap.alloc(vmClass, alignedSize);
+                if (result == null) {
+                    if (oomCount == 0) {
+                        oomCount++;
+                        if ((heapFlags & TRACE_OOM) != 0) {
+                            debug("<oom/>");
+                        }
+                        gcThread.trigger(true);
+                        result = monitorHeap.alloc(vmClass, alignedSize);
+                    }
+                    if (result == null) {
+                        if ((heapFlags & TRACE_OOM) != 0) {
+                            debug("Out of memory in allocObject(");
+                            debug(size);
+                            debug(")");
+                        }
+                        throwOutOfMemory();
+                    }
+                }
+                lowOnMemory = false;
             } else {
                 while (result == null) {
                     // The current heap is full
@@ -348,6 +391,11 @@ public final class DefaultHeapManager extends VmHeapManager {
                             // allocations.
                             currentHeap = heap;
                         }
+                    }
+
+                    if (heap == monitorHeap) {
+                        heap = (VmDefaultHeap) heap.getNext();
+                        continue;
                     }
 
                     result = heap.alloc(vmClass, alignedSize);
@@ -435,9 +483,13 @@ public final class DefaultHeapManager extends VmHeapManager {
      */
     final void resetCurrentHeap() {
         this.currentHeap = this.firstNormalHeap;
-        // Recalculate the trigger size
-        triggerSize = (int) Math.min(Integer.MAX_VALUE, getFreeMemory()
-            * GC_TRIGGER_PERCENTAGE);
+        // Recalculate the trigger size. This must stay a long: with a heap
+        // above ~2.8G the 75% trigger exceeds Integer.MAX_VALUE, and an
+        // int trigger capped there (plus an int allocation counter
+        // wrapping past it) disables proactive GC entirely, so garbage
+        // accumulates until every heap block is allocated and the boot
+        // livelocks in OOM-triggered GC/finalizer cycles.
+        triggerSize = (long) (getFreeMemory() * GC_TRIGGER_PERCENTAGE);
     }
 
     /**
