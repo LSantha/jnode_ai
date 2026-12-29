@@ -50,6 +50,11 @@ public class BOOTPHeader {
      */
     public static final int BOOTREPLY = 2;
 
+    /**
+     * Subnet mask option in the vendor-specific area (RFC 1048)
+     */
+    public static final int SUBNET_MASK_OPTION = 1;
+
     private final int opcode;
     private final int hwType;
     private final int hopCount;
@@ -63,6 +68,7 @@ public class BOOTPHeader {
     private final Inet4Address gatewayIPAddress;
     private String serverHostName;
     private String bootFileName;
+    private final IPv4Address subnetMask;
 
     private static String asciiBytesToString(byte[] asciiBytes) {
         try {
@@ -78,6 +84,44 @@ public class BOOTPHeader {
         } catch (UnsupportedEncodingException ex) {
             throw new RuntimeException(ex);
         }
+    }
+
+    private static IPv4Address parseSubnetMask(SocketBuffer skbuf) {
+        final int size = skbuf.getSize();
+        int i = SIZE;
+        if (size < i + 4) {
+            return null;
+        }
+        if (skbuf.get(i) != 99 || skbuf.get(i + 1) != 130 || skbuf.get(i + 2) != 83
+                || skbuf.get(i + 3) != 99) {
+            return null;
+        }
+        i += 4;
+        while (i < size) {
+            final int code = skbuf.get(i);
+            if (code == 255) {
+                break;
+            }
+            if (code == 0) {
+                i++;
+                continue;
+            }
+            if (i + 1 >= size) {
+                break;
+            }
+            final int length = skbuf.get(i + 1);
+            if (i + 2 + length > size) {
+                break;
+            }
+            if (code == SUBNET_MASK_OPTION && length >= 4) {
+                final byte[] mask = new byte[4];
+                skbuf.get(mask, 0, i + 2, 4);
+                final IPv4Address result = new IPv4Address(mask, 0);
+                return result.isAny() ? null : result;
+            }
+            i += length + 2;
+        }
+        return null;
     }
 
     /**
@@ -106,6 +150,7 @@ public class BOOTPHeader {
         serverHostName = asciiBytesToString(tmp).trim();
         skbuf.get(tmp, 0, 96, 128);
         bootFileName = asciiBytesToString(tmp).trim();
+        subnetMask = parseSubnetMask(skbuf);
     }
 
     /**
@@ -139,6 +184,7 @@ public class BOOTPHeader {
         this.serverIPAddress = null;
         this.gatewayIPAddress = null;
         this.clientHwAddress = clientHwAddress;
+        this.subnetMask = null;
     }
 
     /**
@@ -166,6 +212,7 @@ public class BOOTPHeader {
         this.serverIPAddress = serverIPAddress;
         this.gatewayIPAddress = null;
         this.clientHwAddress = clientHwAddress;
+        this.subnetMask = null;
     }
 
     /**
@@ -301,5 +348,13 @@ public class BOOTPHeader {
      */
     public Inet4Address getYourIPAddress() {
         return yourIPAddress;
+    }
+
+    /**
+     * Gets the subnet mask from option 1 of the vendor-specific area, or
+     * null if the option is absent or malformed.
+     */
+    public IPv4Address getSubnetMask() {
+        return subnetMask;
     }
 }
