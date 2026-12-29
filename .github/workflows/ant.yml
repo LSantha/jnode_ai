@@ -273,13 +273,14 @@ jobs:
           # L2/L2 needs more heap than L1A: the compiler allocates IR/SSA for
           # the whole classlib during boot, and at 1024MB the guest thrashes
           # in <oom/><mark/><sweep/> loops instead of finishing (CI run
-          # 49100565064). 2048MB was the size the L2/L2 boot was originally
-          # verified with, but the classlib has grown since: at 2048MB the
-          # boot oom-livelocks in <oom/><mark/><sweep/> loops both during the
-          # L2 compile phase and at shutdown (CI run 51998527301; reproduced
-          # locally on 2026.12.27 with TCG and the exact CI flags, where
-          # 2048MB was still livelocked after 40min while 3072MB completed).
-          # 3072MB is the verified size now.
+          # 49100565064). 3072MB is required, but note the 32-bit kernel
+          # capped mem_size at 0x7fffffff (mm32.asm), so RAM above 2048MB
+          # previously bought no heap at all and the boot stayed borderline
+          # at ~1.9GB (oom-livelock in run 52461938363, and on master in run
+          # 52400513262). The cap is now 0xBFC00000 (AVAILABLE_END, just
+          # below the 4MB ACPI virtual window at 0xBFC00000..0xBFFFFFFF
+          # that AcpiDriver unmaps/remaps), so -m 3072 gives the L2 boot
+          # ~2.8GB of heap.
           # accel=kvm:tcg uses KVM when the runner offers it (the L2/L2 boot
           # takes ~2min there) and falls back to TCG otherwise, where the same
           # boot takes >10min (CI run 49103829361 timed out at 600s).

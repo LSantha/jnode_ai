@@ -26,6 +26,7 @@ import org.jnode.net.arp.ARPNetworkLayerTest;
 import org.jnode.net.ethernet.EthernetAddressTest;
 import org.jnode.net.ipv4.IPv4AddressTest;
 import org.jnode.net.ipv4.IPv4RoutingTableTest;
+import org.jnode.net.ipv4.bootp.BOOTPSubnetMaskTest;
 import org.jnode.net.ipv4.config.impl.IfconfigTest;
 import org.jnode.net.ipv4.config.impl.RouteTest;
 import org.jnode.net.ipv4.icmp.ICMPProtocolTest;
@@ -46,6 +47,7 @@ import org.junit.runners.Suite;
     ARPNetworkLayerTest.class, //
     IPv4AddressTest.class, //
     IPv4RoutingTableTest.class, //
+    BOOTPSubnetMaskTest.class, //
     ResolverImplTest.class, //
     ARPHeaderTest.class, //
     EthernetAddressTest.class, //

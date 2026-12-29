@@ -82,6 +82,10 @@ public class BOOTPClient extends AbstractBOOTPClient {
         this.device = null;
     }
 
+    static IPv4Address resolveSubnetMask(IPv4Address address, IPv4Address optionMask) {
+        return (optionMask != null) ? optionMask : address.getDefaultSubnetmask();
+    }
+
     /**
      * Performs the actual configuration of a network device based on the
      * settings in a BOOTP header.
@@ -95,16 +99,21 @@ public class BOOTPClient extends AbstractBOOTPClient {
         } catch (NameNotFoundException ex) {
             throw new NetworkException(ex);
         }
-        cfg.configureDeviceStatic(device, new IPv4Address(hdr.getYourIPAddress()), null, false);
+        final IPv4Address yourAddress = new IPv4Address(hdr.getYourIPAddress());
+        final IPv4Address optionMask = hdr.getSubnetMask();
+        cfg.configureDeviceStatic(device, yourAddress, resolveSubnetMask(yourAddress, optionMask),
+                false);
 
         final IPv4Address serverAddr = new IPv4Address(hdr.getServerIPAddress());
-        final IPv4Address networkAddress = serverAddr.and(serverAddr.getDefaultSubnetmask());
+        final IPv4Address netmask = resolveSubnetMask(yourAddress, optionMask);
+        final IPv4Address networkAddress = yourAddress.and(netmask);
 
         if (hdr.getGatewayIPAddress().isAnyLocalAddress()) {
-            cfg.addRoute(serverAddr, null, device, false);
-            cfg.addRoute(networkAddress, null, device, false);
+            cfg.addRoute(serverAddr, IPv4Address.fromPrefixLength(32), null, device, false);
+            cfg.addRoute(networkAddress, netmask, null, device, false);
         } else {
-            cfg.addRoute(networkAddress, new IPv4Address(hdr.getGatewayIPAddress()), device, false);
+            cfg.addRoute(networkAddress, netmask, new IPv4Address(hdr.getGatewayIPAddress()),
+                    device, false);
         }
     }
 }
