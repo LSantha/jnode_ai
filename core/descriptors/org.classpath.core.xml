@@ -56,6 +56,10 @@
       <export name="jdk.internal.org.objectweb.asm.tree.*"/>
       <export name="jdk.internal.org.objectweb.asm.tree.analysis.*"/>
       <export name="jdk.internal.org.objectweb.asm.util.*"/>
+      <export name="jdk.internal.org.xml.sax.*"/>
+      <export name="jdk.internal.org.xml.sax.helpers.*"/>
+      <export name="jdk.internal.util.xml.*"/>
+      <export name="jdk.internal.util.xml.impl.*"/>
       <export name="sun.misc.*"/>
       <export name="sun.reflect.*"/>
       <export name="sun.reflect.annotation.*"/>
