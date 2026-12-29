@@ -30,33 +30,25 @@ import java.lang.reflect.Method;
 /**
  * SunGraphics2D stack for BufferedImage graphics, gated by
  * the {@code jnode.graphics.sun2d} system property
- * (unset/{@code off}/{@code false}/{@code 0} = disabled, the
- * default; {@code buffered}/{@code true}/{@code on} = try the
- * classlib SunGraphics2D over BufImgSurfaceData with Pisces
- * rendering). The property is read on every creation, so it
+ * (unset/{@code buffered}/{@code true}/{@code on} = enabled, the
+ * default; {@code off}/{@code false}/{@code 0} = disabled, legacy
+ * stack). The property is read on every creation, so it
  * can be set at runtime ({@code System.setProperty}) before
  * creating images.
  *
  * <p>Default-on was tried on 2026-12-20 and reverted the same
- * day: with the compat fixes in place it no longer crashed,
- * but the desktop regressed badly - VESA repaint became
- * barely usable (SafeSunGraphics2D snapshots the whole image
- * around every painting operation while the Sun delegate is
- * live) and Sun2D text rendering looked visibly peculiar
- * compared to the legacy TTF renderer. Re-enable by default
- * only after the snapshot cost is addressed and the text
- * rendering differences are understood.
+ * day (per-operation image snapshotting, peculiar Sun2D text);
+ * it is enabled by default again now that the Marlin engine is
+ * imported and validated in-guest. Set the property to
+ * {@code off} to fall back to the legacy stack for a boot.
  *
  * <p>Screen/peer graphics are unchanged in both modes (there
- * is no screen SurfaceData for SunGraphics2D yet). Any
- * failure while creating a SunGraphics2D (missing engine,
+ * is no screen SurfaceData for SunGraphics2D yet). The
+ * SunGraphics2D delegate is returned directly (no snapshot
+ * wrapper): failures while creating it (missing engine,
  * loop construction errors - all seen during bring-up)
- * disables the Sun stack globally for the boot and falls
- * back to the legacy stack for that image; painting-time
- * failures are contained by SafeSunGraphics2D failover
- * (first failure disables the Sun stack for the boot, image
- * restored from snapshot, operation retried on the legacy
- * stack).
+ * disable the Sun stack globally for the boot and fall
+ * back to the legacy stack for that image.
  *
  * <p>Construction is reflection-only on purpose: direct
  * references to sun.java2d classes made the VM JIT fail
@@ -84,10 +76,11 @@ public final class Sun2dGraphics {
         if (failed) {
             return false;
         }
-        // Opt-in (see class javadoc): unset/empty disables.
+        // Default-on (see class javadoc): only an explicit
+        // off/false/0 disables the Sun stack.
         final String v = SystemProperties.getProperty("jnode.graphics.sun2d");
-        return v != null && !"".equals(v) && !"off".equalsIgnoreCase(v)
-            && !"false".equalsIgnoreCase(v) && !"0".equals(v);
+        return v == null || "".equals(v) || (!"off".equalsIgnoreCase(v)
+            && !"false".equalsIgnoreCase(v) && !"0".equals(v));
     }
 
     /**
@@ -113,12 +106,8 @@ public final class Sun2dGraphics {
                 defaultFont = new Font("Dialog", Font.PLAIN, 12);
             }
             final Object sd = bufCreateData.invoke(null, image);
-            final Graphics2D sun2d = (Graphics2D) sgCtor.newInstance(sd,
+            return (Graphics2D) sgCtor.newInstance(sd,
                 Color.BLACK, Color.WHITE, defaultFont);
-            // Wrap so painting-time failures (classlib tile
-            // cast, font strike gaps) fail over to the default
-            // stack instead of escaping to the caller.
-            return new SafeSunGraphics2D(sun2d, image);
         } catch (Throwable t) {
             noteFailure(t);
             return null;
@@ -126,10 +115,9 @@ public final class Sun2dGraphics {
     }
 
     /**
-     * Record the first Sun2D failure (creation or painting):
-     * disables the Sun stack globally for the rest of the
-     * boot and logs the cause once. Called by
-     * SafeSunGraphics2D on painting-time failover.
+     * Record the first Sun2D creation failure: disables the
+     * Sun stack globally for the rest of the boot and logs
+     * the cause once.
      */
     static void noteFailure(Throwable t) {
         if (failed) {
