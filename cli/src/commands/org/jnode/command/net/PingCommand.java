@@ -319,7 +319,7 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
                 return String.format("%d packets transmitted, 0 packets received%n" +
                         "round-trip min/avg/max = unavailable", packets);
             }
-            float avg = sum / received;
+            float avg = sum / (float) received;
             return String.format(fmt_get_stats, packets, received, min, avg, max);
         }
     }
