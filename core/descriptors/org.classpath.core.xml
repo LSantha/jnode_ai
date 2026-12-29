@@ -60,6 +60,9 @@
       <export name="jdk.internal.org.xml.sax.helpers.*"/>
       <export name="jdk.internal.util.xml.*"/>
       <export name="jdk.internal.util.xml.impl.*"/>
+      <export name="jdk.internal.math.*"/>
+      <export name="jdk.internal.misc.*"/>
+      <export name="jdk.internal.ref.*"/>
       <export name="sun.misc.*"/>
       <export name="sun.reflect.*"/>
       <export name="sun.reflect.annotation.*"/>
