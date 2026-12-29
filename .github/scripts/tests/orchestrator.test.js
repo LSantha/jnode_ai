@@ -294,6 +294,23 @@ test('orchestrator.js test suite', async (t) => {
       u.body.includes('"phase": "REVIEW"')), "the task falls back to REVIEW");
   });
 
+  await t.test('Review approve with live-validation label routes to HUMAN_REVIEW (no unvalidated merge)', async () => {
+    const { core, github, context, calls, updateIssueDetails, setMasterBody, setTaskData } = createMocks('workflow_run');
+
+    setMasterBody(`<!-- ORCHESTRATOR_STATE:\n{ "status": "IN_PROGRESS", "current_task": { "issue": 2, "pr": 99, "phase": "REVIEW", "turn": 0, "max_turns": 3, "retries": 0 }, "queue": [3], "completed": [], "failed": [], "order": [2, 3] }\n-->`);
+    setTaskData({ labels: [{name: 'live-validation'}], state: 'open' });
+    github.rest.issues.listComments = async () => ({ data: [{ body: 'Verdict: approve' }] });
+    github.rest.pulls.get = async () => ({ data: { head: { ref: 'opencode/issue2-fix', sha: 'abc' }, base: { ref: 'master' }, merged: true } });
+    github.rest.pulls.listFiles = async () => ({ data: [{ filename: 'fs/a.java', additions: 5 }] });
+    github.rest.checks = { listForRef: async () => ({ data: { check_runs: javaCiChecks('success') } }) };
+
+    await runOrchestrator({ github, context, core });
+
+    assert.deepStrictEqual(calls.mergePR, [], 'a live-validation ticket must not be auto-merged by the batch orchestrator');
+    assert.ok(updateIssueDetails.some(u => u.issue_number === 1 && u.body.includes('"phase": "HUMAN_REVIEW"')),
+      'the task routes to HUMAN_REVIEW');
+  });
+
   await t.test('Review approve with auto-merge and green CI merges and advances', async () => {
     const { core, github, context, calls, updateIssueDetails, setMasterBody, setTaskData } = createMocks('workflow_run');
 

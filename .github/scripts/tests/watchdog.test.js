@@ -194,6 +194,13 @@ test("nudges a DEV ticket idle beyond the timeout", async () => {
   assert.equal(m.created[0].issue_number, 1);
 });
 
+test("nudges a VALIDATION ticket idle beyond the timeout", async () => {
+  const m = mock({ issues: [issue(1, ticketBody(state({ phase: "VALIDATION", pr: 99 })))] });
+  await watchdog(Object.assign(m, { env: ENV }));
+  assert.equal(m.created.length, 1);
+  assert.match(m.created[0].body, /^\/run\b/);
+});
+
 test("leaves HUMAN_REVIEW alone", async () => {
   const m = mock({
     issues: [issue(1, ticketBody(state({ phase: "HUMAN_REVIEW", pr: 99 })))]

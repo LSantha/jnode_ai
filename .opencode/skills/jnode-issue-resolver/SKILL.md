@@ -97,6 +97,7 @@ parse(comment.body):
   switch(verb):
     "fix"         -> code-fix
     "review"      -> code-review
+    "validate"    -> live-validation  (validation-only: check out the PR head, build the 32-bit image, boot QEMU, report Validation: pass|fail|inconclusive; do not modify, commit or push code)
     "investigate" -> investigation
     "explain"     -> investigation
     "wiki"        -> wiki-doc     (load update-wiki)

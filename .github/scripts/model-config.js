@@ -124,7 +124,8 @@ function modelFor(role) {
   return { role: role, model: model, variant: variantFor(model) };
 }
 
-// Review is the only verb that changes the model today. Match it the way the
+// Review and validate are the verbs that change the model (coding is the
+// fallback). Match them the way the
 // workflow's own trigger gate matches a verb: anchored at the start of the
 // body. A "/oc fix" prompt that quotes "/oc review" must still run the coding
 // model - a contains() match would flip the model on any body that merely

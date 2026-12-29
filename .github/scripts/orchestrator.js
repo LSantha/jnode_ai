@@ -586,7 +586,19 @@ module.exports = async ({ github, context, core }) => {
               } else {
                 const verdict = await getAgentReviewVerdict(task.pr);
                 if (verdict === 'approve') {
-                  const eligible = await h.isAutoMergeEligible(task.issue, task.pr);
+                  // The batch orchestrator does not run the live-validation
+                  // stage (that lives in the ticket-runner): a ticket carrying
+                  // the live-validation label is routed to HUMAN_REVIEW rather
+                  // than auto-merged unvalidated.
+                  let liveLabels = [];
+                  try {
+                    const liveInfo = await github.rest.issues.get({
+                      owner: context.repo.owner, repo: context.repo.repo, issue_number: task.issue
+                    });
+                    liveLabels = (liveInfo.data.labels || []).map(l => (typeof l === 'string') ? l : l.name);
+                  } catch (e) { /* treat unreadable labels as not live-validation */ }
+                  const eligible = !liveLabels.includes('live-validation') &&
+                    await h.isAutoMergeEligible(task.issue, task.pr);
                   if (!eligible) {
                     task.phase = 'HUMAN_REVIEW';
                     task.retries = 0;

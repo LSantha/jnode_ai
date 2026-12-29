@@ -125,6 +125,17 @@ test("getAgentValidationVerdict latest comment wins", async () => {
   assert.strictEqual(await h.getAgentValidationVerdict(99), "pass");
 });
 
+test("getAgentValidationVerdict ignores a verdict older than the request cutoff", async () => {
+  const { h } = helpersFor({
+    comments: [
+      { body: "Validation: fail", created_at: "2026-12-29T10:00:00Z" },
+      { body: "Validation: pass", created_at: "2026-12-29T12:00:00Z" }
+    ]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99, "2026-12-29T11:00:00Z"), "pass");
+  assert.strictEqual(await h.getAgentValidationVerdict(99, "2026-12-29T13:00:00Z"), null);
+});
+
 test("getLiveValidationPrompt requires a machine-readable verdict line", () => {
   const h = createHelpers({ github: createGithub().github, context: { repo: { owner: "LSantha", repo: "jnode_ai" } }, core: createCore() });
   const prompt = h.getLiveValidationPrompt(77);

@@ -118,8 +118,12 @@ module.exports = function createHelpers({ github, context, core }) {
   /**
    * Scan comments on a PR for the latest live validation verdict.
    * Returns 'pass', 'fail', 'inconclusive' or null.
+   *
+   * `since` (ISO timestamp, optional): only comments created at or after it
+   * are considered - pass the validation request time so a verdict from an
+   * earlier round is never reused for a newer commit.
    */
-  async function getAgentValidationVerdict(prNumber) {
+  async function getAgentValidationVerdict(prNumber, since) {
     var passRe = /(?:\*{0,2}Validation\*{0,2}:?\*{0,2}\s*:?\s*)pass\b/i;
     var failRe = /(?:\*{0,2}Validation\*{0,2}:?\*{0,2}\s*:?\s*)fail\b/i;
     var inconclusiveRe = /(?:\*{0,2}Validation\*{0,2}:?\*{0,2}\s*:?\s*)inconclusive\b/i;
@@ -148,7 +152,11 @@ module.exports = function createHelpers({ github, context, core }) {
       });
       var cdata = (comments && comments.data) ? comments.data : comments;
       for (var i = 0; i < cdata.length; i++) {
-        commentBodies.push(cdata[i].body || "");
+        var item = cdata[i] || {};
+        // Comments without a created_at (test fixtures) are kept; a real
+        // comment older than the request belongs to an earlier round.
+        if (since && item.created_at && item.created_at < since) continue;
+        commentBodies.push(item.body || "");
       }
     } catch (err) {
       warn("getAgentValidationVerdict: issue-comment read failed for PR #" + prNumber + ": " + err.message);
