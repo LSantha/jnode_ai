@@ -27,7 +27,9 @@ import org.jnode.plugin.model.PluginDescriptorModelTest;
 import org.jnode.plugin.model.PluginJarTest;
 import org.jnode.test.core.HeapHammerTest;
 import org.jnode.test.threads.ThreadingTestJUnit4;
+import org.jnode.test.util.BCDUtilsTest;
 import org.jnode.test.util.BooleanUtilsTest;
+import org.jnode.test.util.ByteBufferUtilsTest;
 import org.jnode.test.util.EndianUtilsTest;
 import org.jnode.test.util.NumberUtilsTest;
 import org.jnode.test.util.ObjectArrayIteratorTest;
@@ -55,7 +57,9 @@ import org.junit.runners.Suite.SuiteClasses;
  */
 @RunWith(Suite.class)
 @SuiteClasses({
+    BCDUtilsTest.class,
     BooleanUtilsTest.class,
+    ByteBufferUtilsTest.class,
     EndianUtilsTest.class,
     NumberUtilsTest.class,
     ObjectUtilsTest.class,
