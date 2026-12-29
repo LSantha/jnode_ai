@@ -18,11 +18,20 @@ ROOT = subprocess.check_output(["git", "rev-parse", "--show-toplevel"],
                                text=True).strip()
 os.chdir(ROOT)
 OUT = "tests/l2oracle/ANCHORS.md"
+# The index covers every ANCHOR-L2-XXX tag in the L2 sources, wherever the
+# L2 work lands: the compiler roots below plus the VM/classloader, assembler,
+# openjdk natives, driver, build-template and bootimage-builder trees that
+# later sessions anchored (VmSystem, NativeClass/NativeReflection, Device,
+# AbstractBootImageBuilder, X86*Assembler, ...). Before 2026-12-29 only the
+# compiler dirs were scanned and anchors outside them were unregistered.
 SCAN = [
-    "core/src/core/org/jnode/vm/x86/compiler/l2",
-    "core/src/core/org/jnode/vm/compiler/ir",
+    "core/src/core/org/jnode/vm",
+    "core/src/core/org/jnode/assembler",
     "core/src/test/org/jnode/vm/compiler/ir",
-    "core/src/core/org/jnode/vm/x86/compiler",
+    "core/src/openjdk/vm",
+    "core/src/driver/org/jnode/driver",
+    "core/src/template",
+    "builder/src/builder/org/jnode/build",
 ]
 TAG = re.compile(r"ANCHOR-L2-([0-9A-Fa-f]{3}[a-z]?)")
 TESTDECL = re.compile(r"void (test\w+)\s*\(")
