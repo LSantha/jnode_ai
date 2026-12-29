@@ -736,3 +736,18 @@ collides with the stale VirtualBox media registry entry and startvm fails
 with stderr swallowed -- the run then burns its full timeout and reports
 verdict=MISSING. Closing the medium before reruns fixes it; a hardening
 patch (closemedium + unsilenced storageattach/startvm) is proposed.
+
+2026-12-29 BASELINE REVIEW COMMITTED; OFFICIAL PR GATE PASS ON CURRENT HEAD
+=============================================================================
+The library-alignment baseline update was reviewed and applied to
+legacy-expected.tsv (DecimalFormat.format 119/1@0, AcuniaArrayListTest
+156/5@0, SimpleDateFormat.regress 10/5@0, SimpleDateFormat.parse 24/0,
+Calendar.set ok 39/0; evidence header in the file). List contracts are
+unchanged: pr=593, legacy-exceptions=29, full=685; all 15 autonomous unit
+tests pass and gen_lists --check is clean. The official 12-shard PR gate
+was then re-run end to end on a fresh attested pure-L2/L2 image built from
+current HEAD: shards=12 requested=593 results=593 failed=0 -- every shard
+PASS, including the three previously-red ones (006/007/008), with earlymount
+healthy and every guest halting in 25-85s. Outputs:
+/tmp/opencode/l2-1229-official-pr-shards (per-shard results, verdicts,
+manifests, summary.json).
