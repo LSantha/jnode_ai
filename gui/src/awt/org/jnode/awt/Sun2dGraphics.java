@@ -21,6 +21,7 @@ import gnu.classpath.SystemProperties;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -106,8 +107,13 @@ public final class Sun2dGraphics {
                 defaultFont = new Font("Dialog", Font.PLAIN, 12);
             }
             final Object sd = bufCreateData.invoke(null, image);
-            return (Graphics2D) sgCtor.newInstance(sd,
+            final Graphics2D sun2d = (Graphics2D) sgCtor.newInstance(sd,
                 Color.BLACK, Color.WHITE, defaultFont);
+            // The default Sun2D text AA mode on JNode produces binary
+            // glyph masks; request grayscale coverage instead.
+            sun2d.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
+                RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            return sun2d;
         } catch (Throwable t) {
             noteFailure(t);
             return null;

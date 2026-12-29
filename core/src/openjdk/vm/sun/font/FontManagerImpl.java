@@ -225,6 +225,23 @@ final class FontManagerImpl {
                 byFile.get("DejaVuSansMono-Bold.ttf"),
                 "/jnode/fonts/DejaVuSansMono.ttf",
                 "/jnode/fonts/DejaVuSansMono-Bold.ttf", fm);
+            // Aliases for the family names applications actually ask
+            // for: the console requests "Liberation Sans Mono" by name.
+            // Without a registered family the Sun2D FontManager falls
+            // back to the proportional dialog font (the legacy JNode
+            // renderer matched on the "mono" substring instead).
+            wireLogical("Liberation Sans Mono", byFile.get("DejaVuSansMono.ttf"),
+                byFile.get("DejaVuSansMono-Bold.ttf"),
+                "/jnode/fonts/DejaVuSansMono.ttf",
+                "/jnode/fonts/DejaVuSansMono-Bold.ttf", fm);
+            wireLogical("Courier New", byFile.get("DejaVuSansMono.ttf"),
+                byFile.get("DejaVuSansMono-Bold.ttf"),
+                "/jnode/fonts/DejaVuSansMono.ttf",
+                "/jnode/fonts/DejaVuSansMono-Bold.ttf", fm);
+            wireLogical("Courier", byFile.get("DejaVuSansMono.ttf"),
+                byFile.get("DejaVuSansMono-Bold.ttf"),
+                "/jnode/fonts/DejaVuSansMono.ttf",
+                "/jnode/fonts/DejaVuSansMono-Bold.ttf", fm);
         }
         shippedFontsRegistered = anyRegistered;
     }
