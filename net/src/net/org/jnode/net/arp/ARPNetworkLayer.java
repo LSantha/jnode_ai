@@ -334,6 +334,8 @@ public class ARPNetworkLayer implements NetworkLayer {
         skbuf.setProtocolID(EthernetConstants.ETH_P_ARP);
         hdr.prefixTo(skbuf);
 
+        stat.arpreq.inc();
+        stat.opackets.inc();
         api.transmit(skbuf, trgHwAddr);
     }
 

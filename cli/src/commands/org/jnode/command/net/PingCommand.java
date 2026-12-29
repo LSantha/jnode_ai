@@ -111,14 +111,13 @@ public class PingCommand extends AbstractCommand implements ICMPListener {
                 SocketBuffer packet = new SocketBuffer();
                 packet.insert(this.size);
                 ICMPEchoHeader transportHeader = new ICMPEchoHeader(id_count, seq_count);
-                transportHeader.prefixTo(packet);
 
                 Request r =
                         new Request(this.stat, this.timeout, System.currentTimeMillis(), id_count,
                                 seq_count);
                 registerRequest(r);
 
-                netLayer.transmit(netHeader, packet);
+                icmpProtocol.send(netHeader, transportHeader, packet);
                 r.arm();
 
                 while (this.wait) {
