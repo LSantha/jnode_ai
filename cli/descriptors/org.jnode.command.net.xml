@@ -124,24 +124,37 @@
         </sequence>
       </syntax>
       <syntax alias="rpcinfo">
-        <argument argLabel="host" description="Probe a remote host's portmapper service"/>
+        <sequence description="Probe a remote host's portmapper service; give up after --timeout seconds (default 30)">
+          <optional eager="true">
+            <option argLabel="timeout" longName="timeout"/>
+          </optional>
+          <argument argLabel="host" description="Probe a remote host's portmapper service"/>
+        </sequence>
       </syntax>
       <syntax alias="tcpinout">
-        <argument argLabel="localPort" description="Run tcpinout in server mode"/>
-        <sequence description="Run tcpinout in client mode">
+        <argument argLabel="localPort" description="Run tcpinout in server mode (interactive; interrupt the command to leave it)"/>
+        <sequence description="Run tcpinout in client mode (interactive; interrupt the command to leave it)">
           <argument argLabel="host"/>
           <argument argLabel="port"/>
         </sequence>
       </syntax>
       <syntax alias="tftp">
-        <optional description="Run an interactive TFTP client">
-          <argument argLabel="host"/>
-        </optional>
-        <sequence description="Do a non-interactive TFTP 'get' or 'put'">
+        <sequence description="Run an interactive TFTP client">
+          <optional eager="true">
+            <option argLabel="timeout" longName="timeout"/>
+          </optional>
+          <optional>
+            <argument argLabel="host"/>
+          </optional>
+        </sequence>
+        <sequence description="Do a non-interactive TFTP 'get' or 'put'; abort the transfer after --timeout seconds (default 30)">
           <alternatives>
             <option argLabel="get" longName="get"/>
             <option argLabel="put" longName="put"/>
           </alternatives>
+          <optional eager="true">
+            <option argLabel="timeout" longName="timeout"/>
+          </optional>
           <argument argLabel="host"/>
           <argument argLabel="filename"/>
         </sequence>
