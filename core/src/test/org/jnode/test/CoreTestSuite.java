@@ -28,7 +28,11 @@ import org.jnode.plugin.model.PluginJarTest;
 import org.jnode.test.core.HeapHammerTest;
 import org.jnode.test.threads.ThreadingTestJUnit4;
 import org.jnode.test.util.BCDUtilsTest;
+import org.jnode.test.util.BooleanUtilsTest;
 import org.jnode.test.util.NumberUtilsTest;
+import org.jnode.test.util.ObjectArrayIteratorTest;
+import org.jnode.test.util.ObjectUtilsTest;
+import org.jnode.test.util.TimeUtilsTest;
 import org.jnode.test.util.VersionTest;
 import org.jnode.vm.classmgr.VmTypeStateTest;
 import org.jnode.vm.memmgr.VmHeapManagerOomeTest;
@@ -52,9 +56,13 @@ import org.junit.runners.Suite.SuiteClasses;
 @RunWith(Suite.class)
 @SuiteClasses({
     BCDUtilsTest.class,
+    BooleanUtilsTest.class,
     NumberUtilsTest.class,
+    ObjectUtilsTest.class,
+    ObjectArrayIteratorTest.class,
     ResourceTest.class,
     SignatureTest.class,
+    TimeUtilsTest.class,
     VersionTest.class,
     TryFinallyTest.class,
     VarArgsTest.class,
