@@ -83,6 +83,58 @@ function commit(message) {
   return { commit: { message } };
 }
 
+test("getAgentValidationVerdict reads the newest live validation verdict", async () => {
+  const { h } = helpersFor({
+    comments: [
+      { body: "## Live Validation\n\nRan the QEMU boot.\n\nValidation: pass\nAssisted-by: x" }
+    ]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99), "pass");
+
+  const { h: h2 } = helpersFor({
+    comments: [
+      { body: "## Live Validation\n\nBoot failed.\n\nValidation: fail" }
+    ]
+  });
+  assert.strictEqual(await h2.getAgentValidationVerdict(99), "fail");
+
+  const { h: h3 } = helpersFor({
+    comments: [
+      { body: "## Live Validation\n\nNo KVM, boot timed out.\n\nValidation: inconclusive" }
+    ]
+  });
+  assert.strictEqual(await h3.getAgentValidationVerdict(99), "inconclusive");
+});
+
+test("getAgentValidationVerdict ignores the trigger prompt quoting the verdict lines", async () => {
+  const { h } = helpersFor({
+    comments: [
+      { body: "/oc validate\n\nfinish with exactly one of these lines:\nValidation: pass\nValidation: fail\nValidation: inconclusive" }
+    ]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99), null);
+});
+
+test("getAgentValidationVerdict latest comment wins", async () => {
+  const { h } = helpersFor({
+    comments: [
+      { body: "Validation: fail" },
+      { body: "Validation: pass" }
+    ]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99), "pass");
+});
+
+test("getLiveValidationPrompt requires a machine-readable verdict line", () => {
+  const h = createHelpers({ github: createGithub().github, context: { repo: { owner: "LSantha", repo: "jnode_ai" } }, core: createCore() });
+  const prompt = h.getLiveValidationPrompt(77);
+  assert.ok(prompt.startsWith("/oc validate"));
+  assert.ok(prompt.includes("Validation: pass"));
+  assert.ok(prompt.includes("Validation: fail"));
+  assert.ok(prompt.includes("Validation: inconclusive"));
+  assert.ok(prompt.includes("#77"));
+});
+
 test("collectReviewerModels gathers distinct models from review and comment bodies", async () => {
   const { h } = helpersFor({
     reviews: [{ body: "Looks good.\n\nAssisted-by: reviewer-a" }],

@@ -46,6 +46,8 @@ function initState(maxTurns) {
     retries: 0,
     review_in_progress: false,
     review_pending_ci: false,
+    validation_in_progress: false,
+    validation_passed: false,
     started: new Date().toISOString(),
     history: []
   };
@@ -72,7 +74,8 @@ function replaceOrAppendState(body, state) {
 function renderStatusSection(state, issueNumber) {
   var phaseEmoji = {
     DEV: "🔨", REVIEW: "🔍", FEEDBACK: "🔧",
-    HUMAN_REVIEW: "👤", MERGE: "🚀", DONE: "✅", FAILED: "❌", CANCELLED: "🚫"
+    VALIDATION: "🧪", HUMAN_REVIEW: "👤", MERGE: "🚀",
+    DONE: "✅", FAILED: "❌", CANCELLED: "🚫"
   };
   var emoji = phaseEmoji[state.phase] || "⏳";
   var lines = [
@@ -1165,6 +1168,9 @@ module.exports = async ({ github, context, core }) => {
       case "FEEDBACK":
         await handleFeedbackCompletion(issueNumber, state, phaseFailed);
         break;
+      case "VALIDATION":
+        await handleValidationCompletion(issueNumber, state, phaseFailed);
+        break;
       default:
         core.info("Ticket runner: nothing to advance for phase " + state.phase);
         break;
@@ -1220,6 +1226,77 @@ module.exports = async ({ github, context, core }) => {
     state.review_in_progress = true;
     state.review_pending_ci = false;
     state.history.push({ event: "review_requested", pr: prNumber, timestamp: new Date().toISOString() });
+  }
+
+  /**
+   * Post the live validation prompt and mark the ticket as under validation.
+   * The validation agent is a separate opencode run (its own model role) that
+   * checks out the PR head, builds the 32-bit image and boots it under QEMU.
+   */
+  async function requestValidation(state, prNumber) {
+    await h.triggerTask(prNumber, h.getLiveValidationPrompt(prNumber));
+    state.validation_in_progress = true;
+    state.history.push({ event: "validation_requested", pr: prNumber, timestamp: new Date().toISOString() });
+  }
+
+  /**
+   * Completion of the validation agent run (state.phase === "VALIDATION").
+   * pass  -> validation_passed = true and back into the review-approved merge
+   *          decision (the gates then run; validation_passed bypasses kind
+   *          eligibility but NOT the CI / diff-size / forbidden-path walls).
+   * fail  -> FEEDBACK (/oc fix), charged against the same turn budget.
+   * inconclusive / no verdict -> HUMAN_REVIEW (never auto-merge on unknown).
+   */
+  async function handleValidationCompletion(issueNumber, state, phaseFailed) {
+    state.validation_in_progress = false;
+    if (phaseFailed) {
+      await retryOrFail(issueNumber, state);
+      return;
+    }
+
+    var verdict = await h.getAgentValidationVerdict(state.pr);
+    if (verdict === "pass") {
+      state.validation_passed = true;
+      state.history.push({ event: "validation_passed", pr: state.pr, timestamp: new Date().toISOString() });
+      core.info("Ticket runner: #" + issueNumber + " live validation passed; re-entering the merge decision");
+      await handleReviewCompletion(issueNumber, state, false);
+      return;
+    }
+
+    if (verdict === "fail") {
+      state.turn += 1;
+      state.history.push({ event: "validation_failed", turn: state.turn, timestamp: new Date().toISOString() });
+      if (state.turn > state.max_turns) {
+        core.error("Ticket runner: #" + issueNumber + " exceeded max turns. FAILED.");
+        state.phase = "FAILED";
+        state.history.push({ event: "max_turns_exceeded", timestamp: new Date().toISOString() });
+        await updateIssueState(issueNumber, state);
+        await applyLabel(issueNumber, "agent/failed");
+        await github.rest.issues.createComment({
+          owner, repo, issue_number: issueNumber,
+          body: "❌ Ticket runner: exceeded max turns (" + state.max_turns + "). Marking as failed."
+        });
+      } else {
+        state.phase = "FEEDBACK";
+        state.retries = 0;
+        await updateIssueState(issueNumber, state);
+        await h.triggerTask(state.pr, "/oc fix Address the live validation failure reported on the PR.");
+        core.info("Ticket runner: #" + issueNumber + " -> FEEDBACK (live validation failed)");
+      }
+      return;
+    }
+
+    // Inconclusive or no verdict: never auto-merge on an unknown result.
+    state.phase = "HUMAN_REVIEW";
+    state.retries = 0;
+    state.history.push({ event: "validation_inconclusive", verdict: verdict, timestamp: new Date().toISOString() });
+    await updateIssueState(issueNumber, state);
+    await github.rest.issues.createComment({
+      owner, repo, issue_number: state.pr,
+      body: "Live validation was " + (verdict || "not reported") +
+        " - a human needs to decide. Awaiting human approval via native GitHub PR Review UI, or `/oc approve` on the PR."
+    });
+    core.info("Ticket runner: #" + issueNumber + " -> HUMAN_REVIEW (live validation " + (verdict || "no verdict") + ")");
   }
 
   async function handleDevCompletion(issueNumber, state, phaseFailed, cancelled) {
@@ -1331,8 +1408,25 @@ module.exports = async ({ github, context, core }) => {
 
     var verdict = await h.getAgentReviewVerdict(state.pr);
     if (verdict === "approve") {
+      // Live-validation mode: triage marks tickets whose runtime behaviour
+      // needs a real QEMU boot proof with the bare `live-validation` label.
+      // The review must pass first; then a separate validation agent runs
+      // before the auto-merge gates. A passed validation also makes the
+      // ticket auto-merge eligible regardless of its kind.
+      if (!state.validation_passed) {
+        var liveIssueData = await github.rest.issues.get({ owner: owner, repo: repo, issue_number: issueNumber });
+        if (h.extractLabels(liveIssueData.data).includes("live-validation")) {
+          state.phase = "VALIDATION";
+          state.retries = 0;
+          state.history.push({ event: "review_approved", next: "VALIDATION", timestamp: new Date().toISOString() });
+          await requestValidation(state, state.pr);
+          await updateIssueState(issueNumber, state);
+          core.info("Ticket runner: #" + issueNumber + " -> VALIDATION (live-validation label)");
+          return;
+        }
+      }
       var eligible = await h.isAutoMergeEligible(issueNumber, state.pr);
-      if (!eligible) {
+      if (!eligible && !state.validation_passed) {
         state.phase = "HUMAN_REVIEW";
         state.retries = 0;
         state.history.push({ event: "review_approved", next: "HUMAN_REVIEW", timestamp: new Date().toISOString() });
@@ -1550,6 +1644,7 @@ module.exports = async ({ github, context, core }) => {
     // so an ungated review prompt cannot be produced from here. Adding one
     // would silently re-open the race this branch used to keep alive.
     if (state.phase === "FEEDBACK") return "/oc fix Address review feedback.";
+    if (state.phase === "VALIDATION") return h.getLiveValidationPrompt(state.pr || null);
     return "/oc Please proceed with this task.";
   }
 
