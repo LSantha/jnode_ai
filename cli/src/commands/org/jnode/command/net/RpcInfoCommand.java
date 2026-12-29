@@ -28,9 +28,11 @@ import org.acplt.oncrpc.OncRpcException;
 import org.acplt.oncrpc.OncRpcPortmapClient;
 import org.acplt.oncrpc.OncRpcProtocols;
 import org.acplt.oncrpc.OncRpcServerIdent;
+import org.acplt.oncrpc.OncRpcTimeoutException;
 import org.jnode.shell.AbstractCommand;
 import org.jnode.shell.syntax.Argument;
 import org.jnode.shell.syntax.HostNameArgument;
+import org.jnode.shell.syntax.IntegerArgument;
 
 /**
  * rpcinfo command makes an RPC call to an RPC server and reports what it finds.
@@ -40,6 +42,8 @@ import org.jnode.shell.syntax.HostNameArgument;
 public class RpcInfoCommand extends AbstractCommand {
 
     private static final String help_host = "the host to be probed";
+    private static final String help_timeout = "give up after this many seconds waiting for the "
+            + "portmapper (default 30)";
     private static final String help_super = "Probe the portmapper on host, and print a list of all registered RPS " +
                                              "programs.";
     private static final String fmt_list_serv = "%1$10s %2$10s %3$10s %4$10s %5$10s";
@@ -58,14 +62,27 @@ public class RpcInfoCommand extends AbstractCommand {
     private static final String err_call = "Cannot make the rpc call to host %s%n";
     private static final String err_host = "Unknown hostname %s%n";
     private static final String err_connect = "Cannot connect to host %s%n";
+    private static final String err_timeout = "Rpc call to host %s timed out after %ds%n";
     private static final String fmt_unknown = "unknown service (%d)";
 
+    static final int DEFAULT_TIMEOUT_SECONDS = 30;
+
     private final HostNameArgument argHost;
+    private final IntegerArgument argTimeout;
 
     public RpcInfoCommand() {
         super(help_super);
         argHost = new HostNameArgument("host", Argument.MANDATORY, help_host);
-        registerArguments(argHost);
+        argTimeout = new IntegerArgument("timeout", Argument.OPTIONAL, 1, 3600, help_timeout);
+        registerArguments(argHost, argTimeout);
+    }
+
+    int getTimeoutSeconds() {
+        return argTimeout.isSet() ? argTimeout.getValue().intValue() : DEFAULT_TIMEOUT_SECONDS;
+    }
+
+    static boolean reachedDeadline(long elapsedMillis, int timeoutSeconds) {
+        return elapsedMillis >= timeoutSeconds * 1000L - 100L;
     }
 
     public static void main(String[] args) throws Exception {
@@ -77,11 +94,29 @@ public class RpcInfoCommand extends AbstractCommand {
         String hostname = argHost.getValue();
         PrintWriter out = getOutput().getPrintWriter();
         PrintWriter err = getError().getPrintWriter();
+        final int timeoutSeconds = getTimeoutSeconds();
         try {
             InetAddress host = InetAddress.getByName(hostname);
             client = new OncRpcPortmapClient(host, OncRpcProtocols.ONCRPC_UDP);
+            client.getOncRpcClient().setTimeout(timeoutSeconds * 1000);
 
-            OncRpcServerIdent[] servers = client.listServers();
+            final long start = System.currentTimeMillis();
+            OncRpcServerIdent[] servers;
+            try {
+                servers = client.listServers();
+            } catch (OncRpcTimeoutException e) {
+                err.format(err_timeout, hostname, timeoutSeconds);
+                exit(1);
+                return;
+            } catch (OncRpcException e) {
+                if (reachedDeadline(System.currentTimeMillis() - start, timeoutSeconds)) {
+                    err.format(err_timeout, hostname, timeoutSeconds);
+                } else {
+                    err.format(err_call, hostname);
+                }
+                exit(1);
+                return;
+            }
 
             out.printf(fmt_list_serv, str_program, str_version, str_protocol, str_port, str_name);
             out.println();
