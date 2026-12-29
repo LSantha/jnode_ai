@@ -105,8 +105,8 @@ public class BOOTPClient extends AbstractBOOTPClient {
                 false);
 
         final IPv4Address serverAddr = new IPv4Address(hdr.getServerIPAddress());
-        final IPv4Address netmask = resolveSubnetMask(serverAddr, optionMask);
-        final IPv4Address networkAddress = serverAddr.and(netmask);
+        final IPv4Address netmask = resolveSubnetMask(yourAddress, optionMask);
+        final IPv4Address networkAddress = yourAddress.and(netmask);
 
         if (hdr.getGatewayIPAddress().isAnyLocalAddress()) {
             cfg.addRoute(serverAddr, IPv4Address.fromPrefixLength(32), null, device, false);

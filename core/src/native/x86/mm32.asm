@@ -30,9 +30,10 @@ free_mem_start	dd 0	; Start address of free memory heap
 
 Lsetup_mm:
 ;-- heap limitation code starts here
-;Limit heap to the top of usable RAM below the reserved region at the
-;top of a 3072MB address space (e820: available ends at 0xBFFDFFFF,
-;0xBFFE0000-0xBFFFFFFF is reserved). The old 2G cap left a 3072MB guest
+;Limit heap to AVAILABLE_END (0xBFC00000): VmX86Architecture32 reserves
+;the 4MB ACPI virtual window at DEVICE_START-0x400000 (0xBFC00000..0xBFFFFFFF)
+;and AcpiDriver unmaps/remaps it, so the heap must end at or below it even
+;though e820 RAM continues higher. The old 2G cap left a 3072MB guest
 ;with only ~1.9GB of heap (free_mem_start to 0x7FFF0000), which the
 ;32-bit L2/L2 boot exhausts in <oom/><mark/><sweep/> livelocks (CI run
 ;52461938363). Compiled Address/Word comparisons are unsigned (JB /
@@ -42,9 +43,9 @@ Lsetup_mm:
 ;stores the monitor address ORed with the sign-bit LOCK_EXPANDED flag:
 ;Monitor objects are therefore allocated only from a reserved low heap
 ;(DefaultHeapManager.monitorHeap), never above 2G.
-	cmp ebx,0xBFFD0000
+	cmp ebx,0xBFC00000
 	jna Lmem_size_ok
-	mov ebx,0xBFFD0000
+	mov ebx,0xBFC00000
 Lmem_size_ok:
 ;-- heap limitation code ends here
 	mov [mem_size],ebx

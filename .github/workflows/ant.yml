@@ -277,9 +277,10 @@ jobs:
           # capped mem_size at 0x7fffffff (mm32.asm), so RAM above 2048MB
           # previously bought no heap at all and the boot stayed borderline
           # at ~1.9GB (oom-livelock in run 52461938363, and on master in run
-          # 52400513262). The cap is now 0xBFFD0000, just below the reserved
-          # region at the top of the 3072MB address space, so -m 3072 gives
-          # the L2 boot ~2.8GB of heap.
+          # 52400513262). The cap is now 0xBFC00000 (AVAILABLE_END, just
+          # below the 4MB ACPI virtual window at 0xBFC00000..0xBFFFFFFF
+          # that AcpiDriver unmaps/remaps), so -m 3072 gives the L2 boot
+          # ~2.8GB of heap.
           # accel=kvm:tcg uses KVM when the runner offers it (the L2/L2 boot
           # takes ~2min there) and falls back to TCG otherwise, where the same
           # boot takes >10min (CI run 49103829361 timed out at 600s).

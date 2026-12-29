@@ -46,6 +46,7 @@ import org.jnode.vm.x86.CompilerUnionPolicyTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 import org.junit.runners.Suite.SuiteClasses;
+import org.vmmagic.unboxed.UnboxedComparisonTest;
 
 /**
  * Test suite calling all tests run for the core project.
@@ -88,6 +89,7 @@ import org.junit.runners.Suite.SuiteClasses;
     PluginJarTest.class,
     HeapHammerTest.class,
     VmHeapManagerOomeTest.class,
+    UnboxedComparisonTest.class,
 }
 )
 public class CoreTestSuite {
