@@ -1,12 +1,12 @@
 ---
-name: jnode-net-config
-description: Configure JNode networking with DHCP or static settings for VirtualBox (NAT/bridged) or QEMU (user-net, rtl8139) (uses jnode-serial skill)
+name: jnode-networking
+description: Configure JNode networking (DHCP or static) for VirtualBox (NAT/bridged) or QEMU (user-net, rtl8139) and reference the JNode network commands (ping, ifconfig, route, resolver, arp, netstat, dhcp, bootp, wget, tftp, rpcinfo, tcpinout) (uses jnode-serial skill)
 license: MIT
 ---
 
 ## What I do
 
-This skill configures JNode networking for VirtualBox network adapters and QEMU user-mode networking. The easiest path is DHCP (one command); static configuration is kept for deterministic addresses and for networks without a DHCP server.
+This skill configures JNode networking for VirtualBox network adapters and QEMU user-mode networking, and serves as the reference for JNode's networking commands (see "JNode networking commands" below). The easiest path is DHCP (one command); static configuration is kept for deterministic addresses and for networks without a DHCP server.
 
 **DHCP (preferred)** — wherever a DHCP server is reachable:
 - One command: `dhcp eth-pci(0,3,0)`.
@@ -64,6 +64,9 @@ Use this skill when:
 - JNode is running in QEMU with an rtl8139 NIC (user-net).
 - You need to configure networking from scratch.
 - You want to verify network connectivity.
+- You need the usage/flags of a JNode network command (`ping`, `route`,
+  `resolver`, `arp`, `netstat`, `wget`, `tftp`, `rpcinfo`, `tcpinout`,
+  `bootp`, `dhcp`, `ifconfig`) — see the command reference below.
 
 Mode preference:
 - Prefer **DHCP** first (`dhcp eth-pci(0,3,0)`): it configures everything in one
@@ -149,7 +152,7 @@ Constraints:
 
 ## How to use
 
-Run: `skill({ name: "jnode-net-config" })`
+Run: `skill({ name: "jnode-networking" })`
 
 Choose one of the command sets below. All of them run from the repo root.
 
@@ -522,10 +525,105 @@ python3 $SERIAL --instance qnet "cat --urls http://example.com/"
 - Capture traffic with `-object filter-dump,id=d0,netdev=net0,file=/tmp/opencode/qnet.pcap` in `JNODE_QEMU_ARGS`; inspect with `tcpdump -nn -r <file>`.
 - External ICMP does not traverse slirp; use the gateway ping plus an external HTTP fetch as the end-to-end check.
 
+## JNode networking commands
+
+All commands are shell aliases in `cli/descriptors/org.jnode.command.net.xml`
+(sources in `cli/src/commands/org/jnode/command/net/`). Run them over the
+serial console, e.g.:
+
+```bash
+python3 .opencode/skills/jnode-serial/scripts/serial_cmd.py --instance qnet "ping 10.0.2.2"
+```
+
+The device name is `eth-pci(0,3,0)` unless `ifconfig` shows another (always
+take it from `ifconfig` output).
+
+### Configuration
+
+| Command | What it does |
+|---|---|
+| `dhcp <device>` | Configure IP, default route, DNS and loopback via DHCP (see "DHCP mode"). On QEMU/VBox NAT and most bridged LANs this is all you need. Retry once if `ifconfig` still shows `null`. |
+| `bootp <device>` | Configure via BOOTP. Honours the subnet-mask option (RFC 1048 option 1) in the reply and installs the network/host routes with that mask, falling back to the classful default only when the option is absent (fixed in #1032). |
+| `ifconfig` | Print MAC, MTU and IPv4 addresses for all network devices. |
+| `ifconfig <device>` | Print the IPv4 address(es) of one device. |
+| `ifconfig <device> <ip> [<netmask>]` | Static IPv4 address (waits up to 5 s for the address to be confirmed, fixed in PR #1018). |
+| `route` | Print the IPv4 routing table. |
+| `route -a <target> <device> [<gateway>]` | Add a route. `<target>` accepts a network address optionally with a prefix length or mask (`10.0.0.0/8`). Examples: `route -a 0.0.0.0 eth-pci(0,3,0) 10.0.2.2` (default route); `route -a 10.0.0.0/8 eth-pci(0,3,0)` (directly connected network, no gateway). The gateway argument is optional and may also come before the device. |
+| `route -d <target> <device> [<gateway>]` | Delete a route (same arguments as `-a`). |
+| `resolver` | List DNS servers. |
+| `resolver --add <ip>` / `resolver --del <ip>` | Add/remove a DNS server. |
+
+### Diagnostics
+
+| Command | What it does |
+|---|---|
+| `ping <host>` | Send 4 ICMP echo requests (5 s per attempt) and print replies plus `min/avg/max` statistics. The statistics count each request exactly once as received or lost (fixed by PR #1018) and the average is computed in floating point (#1036). Works to the slirp/VBox gateway and across a bridged LAN; **external ICMP does not traverse slirp** (see "QEMU user-net details"). |
+| `arp` | Print the ARP cache. |
+| `arp -c` | Clear the ARP cache. |
+| `netstat` | Per-network/transport-layer statistics. Outbound ICMP and ARP counters now increment (`icmp.opackets`, `arp.arpreq`/`arp.opackets`; fixed in #1033). |
+
+### Data transfer and tools
+
+| Command | What it does |
+|---|---|
+| `cat --urls <url>...` | Print the contents of one or more HTTP URLs (the usual external-connectivity check). |
+| `wget [--debug] <url>...` | Save one or more HTTP URLs to files in the current directory. A directory URL defaults to `index.html`; a write failure names the target (fixed in #1034). **Run it from a writable directory** (e.g. `cd /jnode/tmp`) - the virtual root `/` refuses file creation. |
+| `tftp [--timeout <sec>] [<host>]` | Interactive TFTP client (default timeout 30 s). |
+| `tftp --get [--timeout <sec>] <host> <file>` | Non-interactive TFTP get. |
+| `tftp --put [--timeout <sec>] <host> <file>` | Non-interactive TFTP put. `--timeout` bounds the transfer and reports `timed out after Ns` (added in #1035). |
+| `rpcinfo [--timeout <sec>] <host>` | Probe a host's portmapper (default timeout 30 s, added in #1035). |
+| `tcpinout <host> <port>` | Interactive TCP client (netcat-style: stdin -> socket, socket -> stdout). It blocks on stdin by design - leave it with an interrupt (`serial_cmd.py --interrupt`). Exits on its own when the remote side closes. |
+| `tcpinout <localPort>` | Interactive TCP server mode: accept one connection on `<localPort>`. Same interrupt rule. |
+| `wlanctl --setessid <device> <value>` | Set the ESSID of a wireless device (needs a supported wireless NIC; no hardware in the standard VMs). |
+
+### Known limitations
+
+- **No HTTPS/TLS**: `cat --urls https://...` and `wget https://...` fail
+  (connection reset) - use `http://` URLs.
+- **QEMU slirp**: external ICMP is not carried, DNS only works via the slirp
+  DNS forwarder (`10.0.2.3`), and first DNS queries can time out under TCG
+  (retry the HTTP fetch).
+- **tcpinout** is interactive by design; scripted use needs an interrupt.
+- **wlanctl** requires wireless hardware that none of the test VMs provides.
+
+## GitHub Actions (CI runner) notes
+
+The whole skill was validated on a GitHub Actions runner in the #1016
+investigation (run 5271, commit `feaf9b9`; QEMU 10.2.1, `QEMU_ACCEL=tcg`,
+`-m 1024`, `-netdev user,id=net0 -device rtl8139,netdev=net0`, instance
+`qnet`, pre-built ISO `all/build/cdroms/jnode-x86-lite.iso`). Special cases
+for agents running networking tests there:
+
+- **No VirtualBox and no LAN on the runner.** Only the QEMU user-net flow is
+  testable: `QEMU_ACCEL=tcg JNODE_QEMU_ARGS='-netdev user,id=net0 -device
+  rtl8139,netdev=net0' bash .opencode/skills/jnode-qemu/scripts/start_qemu.sh
+  --instance qnet --wait-ready 300 simple all/build/cdroms/jnode-x86-lite.iso 0`
+  then `serial_cmd.py --instance qnet ...`. The VirtualBox NAT/bridged flows
+  cannot be exercised there.
+- **Use TCG and allow for slow boot.** `--wait-ready 300` (boot takes minutes
+  under emulation); a `serial_cmd.py --wait <N>` call legitimately blocks
+  until the shell answers. The cached/prebuilt ISO was used in CI; no rebuild
+  was needed.
+- **Outbound HTTP must be allowed by the runner.** The end-to-end external
+  check is `cat --urls http://example.com/` through slirp NAT; if the runner
+  policy blocks outbound HTTP the fetch fails while the gateway ping still
+  passes.
+- **External ICMP does not traverse slirp on GH either** (`ping 8.8.8.8` 0/4,
+  `ping example.com` resolves but 0/4); DNS resolves and the HTTP fetch
+  succeeds.
+- **The "first DNS query may time out under TCG" caveat was NOT reproduced on
+  the GH runner** - every fetch succeeded on the first attempt. If it does
+  fail, retry the HTTP fetch.
+- **Console-blocking commands:** `tcpinout` waits on stdin by design - recover
+  the shell with `serial_cmd.py --interrupt`; `tftp`/`rpcinfo` now bound
+  their run with `--timeout` (default 30 s).
+- **Not exercised on the runner:** `tftp` interactive mode, `tcpinout` server
+  mode, and any VirtualBox flow.
+
 ## Key files in jnode-serial skill
 
 - `scripts/serial_cmd.py` - agent-mode serial client (mux-backed; `--wait`, batches; `--instance` for non-default VMs).
-- `jnode-net-config` has no scripts; it reuses `jnode-serial`.
+- `jnode-networking` has no scripts; it reuses `jnode-serial`.
 
 ## Troubleshooting
 
@@ -606,4 +704,6 @@ python3 $SERIAL --instance qnet "cat --urls http://example.com/"
 - Keep NAT setup available for isolated VirtualBox NAT testing.
 - Use the QEMU user-net mode for headless QEMU runs; the device name there is also `eth-pci(0,3,0)`.
 - MTU is normally `1500` on `eth-pci`.
-- The `null` in `ifconfig` output for `loopback` is normal when no loopback IP is set.
+- The `null` in `ifconfig` output for `loopback` is normal when no loopback IP is set (run `dhcp`/`bootp` or `ifconfig loopback 127.0.0.1` to set it).
+- The whole skill was validated end-to-end on a GitHub Actions runner under TCG (`#1016`): DHCP one-shot config, gateway ping, slirp HTTP fetch, external-ICMP-blocked-but-DNS-works, static flow, `route`/`resolver` mutate+revert.
+- Follow-up fixes merged after that investigation: bootp subnet mask (#1032), netstat ICMP/ARP counters (#1033), wget `index.html` + write error (#1034), tftp/rpcinfo `--timeout` (#1035), ping floating-point average (#1036), plus the ping/tcpinout/ifconfig fixes of PR #1018.

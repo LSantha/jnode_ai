@@ -2054,7 +2054,7 @@ Classlib downloads to `../../all/lib/classlib.jar` on first build. Java 1.6–1.
 3. Check serial log for `ERROR in compilation of` (`X86Level2Compiler` rethrow path), `INT 0x31` overflow loops, `INT 0x30` yield storms.
 4. Keep a `LIVE_PROBES.md`-style scratch list per phase (probe source + expected output + actual). Promote passing probes into `L2OptCorpus`/JDWP-adjacent regression where feasible.
 
-Skills available in this workspace (`../../.opencode/skills`): `jnode-qemu` (per-instance QEMU boot), `jnode-serial` (mux agent console, QEMU + VirtualBox), `jnode-vbox` (VirtualBox boot), `jnode-net-config`, `jnode-jdwp` (remote debug via `jdb`: classes/methods/fields/threads/where/classpath), `jnode-kdb-serial` (kernel debugger over UART1), `filesystem-debug`, `test-x64` (64-bit only), `update-wiki`.
+Skills available in this workspace (`../../.opencode/skills`): `jnode-qemu` (per-instance QEMU boot), `jnode-serial` (mux agent console, QEMU + VirtualBox), `jnode-vbox` (VirtualBox boot), `jnode-networking`, `jnode-jdwp` (remote debug via `jdb`: classes/methods/fields/threads/where/classpath), `jnode-kdb-serial` (kernel debugger over UART1), `filesystem-debug`, `test-x64` (64-bit only), `update-wiki`.
 
 ### 24.4 Benchmarks: what “clearly superior” must show
 
@@ -2087,7 +2087,7 @@ Workloads in order: `PrimitiveTest`-shaped integer loops (CG-3 exit) → `ternia
 
 - `../../AGENTS.md` (repo root) — build/test/boot commands, Java 1.6–1.8, yasm/nasm, `../../tests/jdwp/AGENTS.md` pointer.
 - `../../core/src/core/org/jnode/vm/x86/compiler/package.html` — compiler package overview (read before touching selection logic).
-- `../../.opencode/skills` — `jnode-qemu` (per-instance QEMU boot), `jnode-serial` (mux agent console), `jnode-vbox`, `jnode-jdwp`, `jnode-kdb-serial`, `jnode-net-config`, `filesystem-debug`, `test-x64`, `jnode-issue-resolver`, `update-wiki`.
+- `../../.opencode/skills` — `jnode-qemu` (per-instance QEMU boot), `jnode-serial` (mux agent console), `jnode-vbox`, `jnode-jdwp`, `jnode-kdb-serial`, `jnode-networking`, `filesystem-debug`, `test-x64`, `jnode-issue-resolver`, `update-wiki`.
 - Wiki repo (`git@github.com:LSantha/jnode_ai.wiki.git`, gitignored `../../.wiki`; clone if missing; push manually from inside `../../.wiki`) + `../../WIKI_SCHEMA.md` — publish the L2 scoreboard + spoke pages as CG-6/7 progress (skill: `update-wiki`).
 - In-code TODOs worth re-reading before each phase: `IRControlFlowGraph` header (`simplify to use existing CFG from l1`), `IRTest:246` (arg locations, unimplemented CodeGen ops, unpruned phis), `FPCompilerSSE` wiring TODOs (`l1a/X86BytecodeVisitor:293`, `l1b:298-299`), `X86StackFrame.writeStackAlignmentTest` (disabled `false && is64`).
 
