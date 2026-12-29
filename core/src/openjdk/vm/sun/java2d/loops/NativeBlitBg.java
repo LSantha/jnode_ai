@@ -22,7 +22,6 @@ package sun.java2d.loops;
 
 import sun.java2d.SurfaceData;
 import sun.java2d.pipe.Region;
-import java.awt.Color;
 import java.awt.Composite;
 
 /**
@@ -34,7 +33,7 @@ class NativeBlitBg {
      */
     private static void BlitBg(BlitBg instance, SurfaceData src, SurfaceData dst,
 			      Composite comp, Region clip,
-			      Color bgColor,
+			      int bgColor,
 			      int srcx, int srcy,
 			      int dstx, int dsty,
 			      int width, int height){
