@@ -591,13 +591,18 @@ module.exports = async ({ github, context, core }) => {
                   // the live-validation label is routed to HUMAN_REVIEW rather
                   // than auto-merged unvalidated.
                   let liveLabels = [];
+                  let liveUnreadable = false;
                   try {
                     const liveInfo = await github.rest.issues.get({
                       owner: context.repo.owner, repo: context.repo.repo, issue_number: task.issue
                     });
                     liveLabels = (liveInfo.data.labels || []).map(l => (typeof l === 'string') ? l : l.name);
-                  } catch (e) { /* treat unreadable labels as not live-validation */ }
-                  const eligible = !liveLabels.includes('live-validation') &&
+                  } catch (e) {
+                    // Fail CLOSED: an unreadable label set must not let a
+                    // live-validation ticket through unvalidated.
+                    liveUnreadable = true;
+                  }
+                  const eligible = !liveUnreadable && !liveLabels.includes('live-validation') &&
                     await h.isAutoMergeEligible(task.issue, task.pr);
                   if (!eligible) {
                     task.phase = 'HUMAN_REVIEW';

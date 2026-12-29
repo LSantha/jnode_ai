@@ -136,6 +136,18 @@ test("getAgentValidationVerdict ignores a verdict older than the request cutoff"
   assert.strictEqual(await h.getAgentValidationVerdict(99, "2026-12-29T13:00:00Z"), null);
 });
 
+test("getAgentValidationVerdict ignores prose and takes the last verdict line", async () => {
+  const { h } = helpersFor({
+    comments: [{ body: "The validation pass looks fine to me." }]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99), null);
+
+  const { h: h2 } = helpersFor({
+    comments: [{ body: "First attempt.\n\nValidation: fail\n\nRetried.\n\nValidation: pass" }]
+  });
+  assert.strictEqual(await h2.getAgentValidationVerdict(99), "pass");
+});
+
 test("getLiveValidationPrompt requires a machine-readable verdict line", () => {
   const h = createHelpers({ github: createGithub().github, context: { repo: { owner: "LSantha", repo: "jnode_ai" } }, core: createCore() });
   const prompt = h.getLiveValidationPrompt(77);

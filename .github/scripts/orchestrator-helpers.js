@@ -49,7 +49,7 @@ module.exports = function createHelpers({ github, context, core }) {
   async function triggerTask(issueNumber, message) {
     if (message === undefined) message = "/oc Please proceed with this task.";
     core.info("Triggering task #" + issueNumber + " via comment...");
-    await github.rest.issues.createComment({
+    return github.rest.issues.createComment({
       owner, repo, issue_number: issueNumber, body: message
     });
   }
@@ -124,9 +124,10 @@ module.exports = function createHelpers({ github, context, core }) {
    * earlier round is never reused for a newer commit.
    */
   async function getAgentValidationVerdict(prNumber, since) {
-    var passRe = /(?:\*{0,2}Validation\*{0,2}:?\*{0,2}\s*:?\s*)pass\b/i;
-    var failRe = /(?:\*{0,2}Validation\*{0,2}:?\*{0,2}\s*:?\s*)fail\b/i;
-    var inconclusiveRe = /(?:\*{0,2}Validation\*{0,2}:?\*{0,2}\s*:?\s*)inconclusive\b/i;
+    // Whole-line match only: prose that happens to contain "validation pass"
+    // must not be read as a verdict. The last matching line in the comment
+    // wins (the report contract asks for the verdict as the final line).
+    var lineRe = /^[ \t]*Validation[ \t]*:[ \t]*(pass|fail|inconclusive)[ \t]*$/gim;
 
     function warn(msg) {
       if (core && core.warning) core.warning(msg);
@@ -138,9 +139,13 @@ module.exports = function createHelpers({ github, context, core }) {
         // The validation prompt itself quotes all three verdicts; never read
         // a trigger comment as a verdict.
         if (isTriggerComment(body)) continue;
-        if (inconclusiveRe.test(body)) return "inconclusive";
-        if (failRe.test(body)) return "fail";
-        if (passRe.test(body)) return "pass";
+        lineRe.lastIndex = 0;
+        var m;
+        var last = null;
+        while ((m = lineRe.exec(body)) !== null) {
+          last = m[1].toLowerCase();
+        }
+        if (last) return last;
       }
       return null;
     }
