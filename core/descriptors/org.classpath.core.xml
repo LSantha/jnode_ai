@@ -107,6 +107,7 @@
       <export name="sun.nio.cs.*"/>
 
       <export name="sun.text.*"/>
+      <export name="sun.text.bidi.*"/>
       <export name="sun.text.normalizer.*"/>
       <export name="sun.text.resources.*"/>
 
