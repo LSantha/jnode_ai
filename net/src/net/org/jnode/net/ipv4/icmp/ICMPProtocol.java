@@ -176,7 +176,7 @@ public class ICMPProtocol implements IPv4Protocol, IPv4Constants, ICMPConstants,
      *
      * @param skbuf
      */
-    protected void send(IPv4Header ipHdr, ICMPHeader icmpHdr, SocketBuffer skbuf)
+    public void send(IPv4Header ipHdr, ICMPHeader icmpHdr, SocketBuffer skbuf)
         throws SocketException {
         stat.opackets.inc();
         skbuf.setTransportLayerHeader(icmpHdr);
