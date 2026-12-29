@@ -46,6 +46,7 @@ help         Output these messages
             <test name="org.jnode.driver.bus.ide.DefaultIDEIOWaitUntilStatusTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.driver.bus.ide.command.IDEPacketCommandTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.driver.bus.ide.command.IDERWSectorsCommandTest" todir="${basedir}/build/reports/junit"/>
+            <test name="org.jnode.driver.bus.scsi.cdb.mmc.MMCUtilsTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.driver.block.ide.disk.IDEDiskDriverMultiSectorWriteTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.driver.block.ide.disk.IDEDiskDriverMidTransferErrorTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.driver.block.ide.disk.IDEDiskDriverFuaTest" todir="${basedir}/build/reports/junit"/>
@@ -59,6 +60,7 @@ help         Output these messages
             <test name="org.jnode.test.fs.earlymount.EarlyMountClaimsTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.test.fs.earlymount.EarlyMountPluginTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.fs.iso9660.EntryRecordTest" todir="${basedir}/build/reports/junit"/>
+            <test name="org.jnode.fs.iso9660.ISO9660VolumeBoundTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.test.partitions.ibm.IBMPartitionTableEntryTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.test.fs.ramfs.RAMFileReadTest" todir="${basedir}/build/reports/junit"/>
             <test name="org.jnode.test.fs.ramfs.RAMFileWriteTest" todir="${basedir}/build/reports/junit"/>

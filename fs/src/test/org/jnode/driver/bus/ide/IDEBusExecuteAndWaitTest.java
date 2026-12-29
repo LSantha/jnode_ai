@@ -138,6 +138,34 @@ public class IDEBusExecuteAndWaitTest implements IDEConstants {
         }
     }
 
+    @Test
+    public void testLostWakeupStillObservesCompletion() throws Exception {
+        final IDEBus ideBus = createBus();
+        final LostWakeupCommand cmd = new LostWakeupCommand();
+        ideBus.executeAndWait(cmd, 5000);
+        assertTrue(cmd.isFinished());
+        assertTrue("lost wakeup must be recovered by rechecking completion",
+            cmd.waitUntilFinishedCalls >= 1);
+    }
+
+    @Test
+    public void testLongTimeoutExpiresAtDeadline() throws Exception {
+        final IDEBus ideBus = createBus();
+        final RecordingCommand cmd = new RecordingCommand(false);
+        final long start = System.currentTimeMillis();
+        try {
+            ideBus.executeAndWait(cmd, 2100);
+            fail("expected TimeoutException for a command that never finishes");
+        } catch (TimeoutException expected) {
+            assertEquals("timeout", expected.getMessage());
+        }
+        final long elapsed = System.currentTimeMillis() - start;
+        assertTrue("wait ran in quanta, calls=" + cmd.waitUntilFinishedCalls,
+            cmd.waitUntilFinishedCalls >= 2);
+        assertTrue("deadline honoured, elapsed=" + elapsed,
+            elapsed >= 2000 && elapsed < 6000);
+    }
+
     private IDEBus createBus() throws Exception {
         bus = new FakeIDEDeviceFactory(io).createIDEBus(parent, true);
         return bus;
@@ -214,6 +242,41 @@ public class IDEBusExecuteAndWaitTest implements IDEConstants {
             throws InterruptedException, TimeoutException {
             this.waitUntilFinishedCalls++;
             this.lastWaitTimeout = timeout;
+            super.waitUntilFinished(timeout);
+        }
+    }
+
+    private static final class LostWakeupCommand extends IDECommand {
+        private int waitUntilFinishedCalls;
+
+        private LostWakeupCommand() {
+            super(true, true);
+        }
+
+        protected void setup(IDEBus ide, IDEIO io) throws TimeoutException {
+            final Thread completer = new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        Thread.sleep(50);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                    notifyFinished();
+                }
+            }, "lost-wakeup-completer");
+            completer.start();
+        }
+
+        protected void handleIRQ(IDEBus ide, IDEIO io) throws TimeoutException {
+        }
+
+        public void waitUntilFinished(long timeout)
+            throws InterruptedException, TimeoutException {
+            waitUntilFinishedCalls++;
+            if (waitUntilFinishedCalls == 1) {
+                Thread.sleep(200);
+                throw new TimeoutException("timeout");
+            }
             super.waitUntilFinished(timeout);
         }
     }

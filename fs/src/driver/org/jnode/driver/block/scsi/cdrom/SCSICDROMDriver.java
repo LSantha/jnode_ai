@@ -115,7 +115,13 @@ public class SCSICDROMDriver extends Driver implements FSBlockDeviceAPI,
         final int nrBlocks = length / blockLength;
         final SCSIDevice dev = (SCSIDevice) getDevice();
         try {
-            MMCUtils.readData(dev, lba, nrBlocks, dest, destOffset);
+            final int transferred = MMCUtils.readData(dev, lba, nrBlocks, dest,
+                destOffset);
+            final int expected = nrBlocks * blockLength;
+            if (transferred != expected) {
+                throw new IOException("Short read on cdrom device: " + transferred
+                    + " of " + expected + " bytes at lba " + lba);
+            }
         } catch (SCSIException ex) {
             final IOException ioe = new IOException();
             ioe.initCause(ex);

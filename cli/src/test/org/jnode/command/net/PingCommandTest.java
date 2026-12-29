@@ -136,6 +136,17 @@ public class PingCommandTest {
         assertEquals(1, cmd.stat.getLost());
     }
 
+    @Test
+    public void statisticsAverageIsNotTruncatedToInteger() {
+        PingCommand cmd = new PingCommand();
+        cmd.stat.recordPacket(10);
+        cmd.stat.recordPacket(177);
+        cmd.stat.recordPacket(177);
+        cmd.stat.recordPacket(345);
+
+        assertTrue(cmd.stat.getStatistics().contains("round-trip min/avg/max = 10/177.250/345ms"));
+    }
+
     /**
      * Builds an ICMP echo reply packet for the given identifier/sequence.
      */

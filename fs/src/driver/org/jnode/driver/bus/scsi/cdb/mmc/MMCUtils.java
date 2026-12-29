@@ -43,7 +43,12 @@ public class MMCUtils {
         throws SCSIException, TimeoutException, InterruptedException {
         final byte[] data = new byte[CapacityData.DEFAULT_LENGTH];
         final CDB cdb = new CDBReadCapacity();
-        dev.executeCommand(cdb, data, 0, SCSIConstants.GROUP1_TIMEOUT);
+        final int transferred = dev.executeCommand(cdb, data, 0,
+            SCSIConstants.GROUP1_TIMEOUT);
+        if (transferred < CapacityData.DEFAULT_LENGTH) {
+            throw new SCSIException("Short READ CAPACITY transfer: " + transferred
+                + " of " + CapacityData.DEFAULT_LENGTH + " bytes");
+        }
         return new CapacityData(data);
     }
 
@@ -59,11 +64,11 @@ public class MMCUtils {
      * @throws TimeoutException
      * @throws InterruptedException
      */
-    public static void readData(SCSIDevice dev, int lba, int nrBlocks,
+    public static int readData(SCSIDevice dev, int lba, int nrBlocks,
                                 byte[] data, int dataOffset) throws SCSIException,
         TimeoutException, InterruptedException {
         final CDB cdb = new CDBRead10(lba, nrBlocks);
-        dev.executeCommand(cdb, data, dataOffset, SCSIConstants.GROUP1_TIMEOUT);
+        return dev.executeCommand(cdb, data, dataOffset, SCSIConstants.GROUP1_TIMEOUT);
     }
 
     /**
