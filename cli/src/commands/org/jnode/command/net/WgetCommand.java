@@ -20,6 +20,7 @@
  
 package org.jnode.command.net;
 
+import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -39,9 +40,10 @@ public class WgetCommand extends AbstractCommand {
     private static final String help_debug = "if set, output debug information";
     private static final String help_url = "the source URL(s)";
     private static final String help_super = "Fetch the contents of one or more URLs.";
+    private static final String DEFAULT_FILE_NAME = "index.html";
     private static final String fmt_get_file = "Getting file %s from url %s%n";
     private static final String err_get_file = "Cannot get %s: %s%n";
-    private static final String err_no_file = "Could not figure out a local file name for URL %s%n";
+    private static final String err_write_file = "%s%n";
     
     private final FlagArgument argDebug;
     private final URLArgument argUrl;
@@ -74,6 +76,12 @@ public class WgetCommand extends AbstractCommand {
                 try {
                     out.format(fmt_get_file, filename, url.toString());
                     get(url, filename);
+                } catch (WriteFailure ex) {
+                    if (debug) {
+                        ex.printStackTrace(err);
+                    }
+                    err.format(err_write_file, ex.getMessage());
+                    errorCount++;
                 } catch (IOException ex) {
                     if (debug) {
                         ex.printStackTrace(err);
@@ -95,13 +103,36 @@ public class WgetCommand extends AbstractCommand {
      * @throws Exception
      */
     protected String getLocalFileName(URL url) {
-        String address = url.toString();
-        int lastSlashIndex = address.lastIndexOf('/');
-        if (lastSlashIndex >= 0 && lastSlashIndex < address.length() - 1) {
-            return address.substring(lastSlashIndex + 1);
-        } else {
-            err.format(err_no_file, url.toString());
-            return null;
+        return localFileNameForPath(url == null ? null : url.getPath());
+    }
+
+    static String localFileNameForPath(String path) {
+        if (path == null || path.length() == 0 || path.endsWith("/")) {
+            return DEFAULT_FILE_NAME;
+        }
+        int lastSlashIndex = path.lastIndexOf('/');
+        String filename = lastSlashIndex >= 0 ? path.substring(lastSlashIndex + 1) : path;
+        if (filename.length() == 0 || ".".equals(filename) || "..".equals(filename)) {
+            return DEFAULT_FILE_NAME;
+        }
+        return filename;
+    }
+
+    static String writeFailureMessage(String localFileName, IOException ex) {
+        String target = new File(localFileName).getAbsolutePath();
+        String detail = ex == null ? null : ex.getLocalizedMessage();
+        if (detail == null || detail.length() == 0) {
+            detail = "target directory is not writable";
+        }
+        return "Cannot write " + target + ": " + detail
+            + " (check that the target directory is writable, e.g. by running 'cd /jnode' first)";
+    }
+
+    static class WriteFailure extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        WriteFailure(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 
@@ -119,7 +150,11 @@ public class WgetCommand extends AbstractCommand {
         FileOutputStream os = null;
         try {
             is = openUrlStream(url);
-            os = new FileOutputStream(localFileName);
+            try {
+                os = new FileOutputStream(localFileName);
+            } catch (IOException ex) {
+                throw new WriteFailure(writeFailureMessage(localFileName, ex), ex);
+            }
             byte[] buffer = new byte[BUFFER_SIZE];
             int numRead;
             long numWritten = 0;
@@ -138,7 +173,7 @@ public class WgetCommand extends AbstractCommand {
         }
     }
 
-    private InputStream openUrlStream(URL url) throws IOException {
+    protected InputStream openUrlStream(URL url) throws IOException {
         return HttpUrlStream.openInputStream(url, URL_TIMEOUT);
     }
 }

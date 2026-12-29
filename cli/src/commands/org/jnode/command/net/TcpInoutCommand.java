@@ -53,7 +53,11 @@ public class TcpInoutCommand extends AbstractCommand {
     private static final String help_host = "the hostname of the server to contact";
     private static final String help_port = "the port the server is listening to";
     private static final String help_lport = "the local port we should listen to";
-    private static final String help_super = "Set up an interactive TCP connection to a remote machine";
+    private static final String help_super = "Set up an interactive TCP connection to a remote machine, "
+            + "in client mode (host port) or server mode (localPort). This command is interactive: it copies "
+            + "between standard input/output and the connection until the connection or input ends. "
+            + "To leave it when input is not interactive (for example on a serial console), interrupt the "
+            + "command (Ctrl-C; via serial_cmd.py --interrupt).";
     
     private final HostNameArgument argHost;
     private final PortNumberArgument argPort;

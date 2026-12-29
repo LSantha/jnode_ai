@@ -24,6 +24,7 @@ import java.io.BufferedReader;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.PrintWriter;
 import java.io.Reader;
 import java.net.InetAddress;
@@ -48,15 +49,76 @@ public class TFTPClient extends org.apache.commons.net.tftp.TFTPClient {
     public static final String HELP_CMD = "help";
     public static final String QUIT_CMD = "quit";
 
+    private static final long CLOSE_GRACE_MILLIS = 5000L;
+    private static final long SOCKET_TIMEOUT_SLACK_MILLIS = 15000L;
+
     private BufferedReader br;
     private PrintWriter out;
     private InetAddress serverAddress;
     private int mode = BINARY_MODE;
     private boolean quit;
-    
+    private int timeoutBudgetSeconds;
+    private volatile boolean timeoutExpired;
+
+    private interface Transfer {
+        int transfer() throws IOException;
+    }
+
 
     public TFTPClient(PrintWriter out) {
         this.out = out;
+    }
+
+    public void setTimeoutBudgetSeconds(int seconds) {
+        timeoutBudgetSeconds = seconds;
+        if (seconds > 0) {
+            setDefaultTimeout(seconds * 1000 + (int) SOCKET_TIMEOUT_SLACK_MILLIS);
+        }
+    }
+
+    public int getTimeoutBudgetSeconds() {
+        return timeoutBudgetSeconds;
+    }
+
+    private int runTransfer(Transfer transfer) throws IOException {
+        if (timeoutBudgetSeconds <= 0) {
+            return transfer.transfer();
+        }
+        final int[] result = new int[1];
+        final IOException[] failure = new IOException[1];
+        Thread worker = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    result[0] = transfer.transfer();
+                } catch (IOException e) {
+                    failure[0] = e;
+                } catch (RuntimeException e) {
+                    failure[0] = new IOException(e.getClass().getSimpleName() + ": " + e.getMessage());
+                }
+            }
+        });
+        worker.setDaemon(true);
+        timeoutExpired = false;
+        worker.start();
+        try {
+            worker.join(timeoutBudgetSeconds * 1000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (worker.isAlive()) {
+            timeoutExpired = true;
+            close();
+            try {
+                worker.join(CLOSE_GRACE_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            throw new IOException("Connection timed out.");
+        }
+        if (failure[0] != null) {
+            throw failure[0];
+        }
+        return result[0];
     }
 
     public void run(Reader in) throws IOException {
@@ -105,14 +167,17 @@ public class TFTPClient extends org.apache.commons.net.tftp.TFTPClient {
             } else if (args.length < 2) {
                 out.println("Please specify a file name.");
             } else {
-                String filename = args[1];
+                final String filename = args[1];
                 try {
-                    FileOutputStream fileOut = new FileOutputStream(filename);
+                    final FileOutputStream fileOut = new FileOutputStream(filename);
                     try {
                         open();
                         try {
-                            int bytesTransferred =
-                                    receiveFile(filename, mode, fileOut, serverAddress);
+                            int bytesTransferred = runTransfer(new Transfer() {
+                                public int transfer() throws IOException {
+                                    return receiveFile(filename, mode, fileOut, serverAddress);
+                                }
+                            });
                             out.println(bytesTransferred + " bytes transferred.");
                         } finally {
                             close();
@@ -131,13 +196,18 @@ public class TFTPClient extends org.apache.commons.net.tftp.TFTPClient {
             } else if (args.length < 2) {
                 out.println("Please specify a file name.");
             } else {
-                String filename = args[1];
+                final String filename = args[1];
                 try {
-                    FileInputStream fileIn = new FileInputStream(filename);
+                    final FileInputStream fileIn = new FileInputStream(filename);
                     try {
                         open();
                         try {
-                            sendFile(filename, mode, fileIn, serverAddress);
+                            runTransfer(new Transfer() {
+                                public int transfer() throws IOException {
+                                    sendFile(filename, mode, fileIn, serverAddress);
+                                    return 0;
+                                }
+                            });
                         } finally {
                             close();
                         }
@@ -188,7 +258,8 @@ public class TFTPClient extends org.apache.commons.net.tftp.TFTPClient {
             } else if (mode == BINARY_MODE) {
                 out.print("mode: BINARY");
             }
-            out.print("   timeout: " + getDefaultTimeout());
+            out.print("   timeout: " + (timeoutBudgetSeconds > 0
+                    ? timeoutBudgetSeconds * 1000 : getDefaultTimeout()));
             out.println("   retries: " + getMaxTimeouts());
             success = true;
         } else if (cmd.equals(HELP_CMD)) { // help
@@ -213,8 +284,17 @@ public class TFTPClient extends org.apache.commons.net.tftp.TFTPClient {
     }
 
     private void diagnose(IOException ex, String message) {
+        if ((timeoutExpired || isTimeout(ex)) && timeoutBudgetSeconds > 0) {
+            out.println(message + ": timed out after " + timeoutBudgetSeconds + "s");
+            return;
+        }
         String exMessage = ex.getClass().getSimpleName() + " - " + ex.getLocalizedMessage();
         out.println(message + ": " + exMessage);
+    }
+
+    private static boolean isTimeout(IOException ex) {
+        return ex instanceof InterruptedIOException
+                || "Connection timed out.".equals(ex.getLocalizedMessage());
     }
 
 }

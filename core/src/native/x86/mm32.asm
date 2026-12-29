@@ -30,11 +30,22 @@ free_mem_start	dd 0	; Start address of free memory heap
 
 Lsetup_mm:
 ;-- heap limitation code starts here
-;Limit heap to the memory region under 2G that JNode can handle
-;TODO remove this limitation when large heaps (> 2G) are supported
-	cmp ebx,0x7fffffff
+;Limit heap to AVAILABLE_END (0xBFC00000): VmX86Architecture32 reserves
+;the 4MB ACPI virtual window at DEVICE_START-0x400000 (0xBFC00000..0xBFFFFFFF)
+;and AcpiDriver unmaps/remaps it, so the heap must end at or below it even
+;though e820 RAM continues higher. The old 2G cap left a 3072MB guest
+;with only ~1.9GB of heap (free_mem_start to 0x7FFF0000), which the
+;32-bit L2/L2 boot exhausts in <oom/><mark/><sweep/> livelocks (CI run
+;52461938363). Compiled Address/Word comparisons are unsigned (JB /
+;IF_ICMPULT in both compilers), and each VmDefaultHeap is 16MB, so
+;heap objects above 2G are handled by offset, not by signed address.
+;The one address-sensitive encoding is the inflated lock word, which
+;stores the monitor address ORed with the sign-bit LOCK_EXPANDED flag:
+;Monitor objects are therefore allocated only from a reserved low heap
+;(DefaultHeapManager.monitorHeap), never above 2G.
+	cmp ebx,0xBFC00000
 	jna Lmem_size_ok
-	mov ebx,0x7fffffff
+	mov ebx,0xBFC00000
 Lmem_size_ok:
 ;-- heap limitation code ends here
 	mov [mem_size],ebx

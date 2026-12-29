@@ -161,8 +161,8 @@ public final class Address implements UnboxedObject {
     public boolean LT(Address addr2) {
         if (this.v >= 0 && addr2.v >= 0) return (this.v < addr2.v);
         if (this.v < 0 && addr2.v < 0) return (this.v < addr2.v);
-        if (this.v < 0) return true;
-        return false;
+        if (this.v < 0) return false;
+        return true;
     }
 
     @Uninterruptible

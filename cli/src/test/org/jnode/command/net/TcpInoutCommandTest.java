@@ -52,6 +52,13 @@ public class TcpInoutCommandTest {
     private static final String DATA = "hello-loopback\n";
     private static final String ALIAS = "tcpinout";
 
+    @Test
+    public void helpDocumentsInteractiveNatureAndInterruptEscape() {
+        String help = new TcpInoutCommand().getArgumentBundle().getDescription();
+        assertTrue(help.contains("interactive"));
+        assertTrue(help.contains("interrupt"));
+    }
+
     @Test(timeout = 20000)
     public void executeCopiesBothWaysAndReturns() throws Exception {
         ServerSocket ss = new ServerSocket(0);

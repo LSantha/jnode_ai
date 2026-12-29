@@ -1,6 +1,6 @@
 # Autonomous L2/L2 shadow validation — current status
 
-**Updated:** 2026-12-17
+**Updated:** 2026-12-29
 
 ## Implemented and verified
 
@@ -34,6 +34,21 @@
   `GregorianCalendar.first` is fully green. The structural guard fails with a
   pre-fix class overlay (5 branches expected, 4 remain) and passes fixed.
 
+## Fixes exposed by the classlib-2026.12.26_01 revalidation (2026-12-27)
+
+- **ANCHOR-L2-260:** the JDK-8 no-arg `Reflection.getCallerClass()` read the
+  invoke-elided class context, so `Method.invoke`'s member access check saw
+  the outer reflective caller instead of the immediate one; `Class.init`
+  aborted at check 13 with `IllegalAccessException` on both compilers.
+  Fixed with a raw (non-elided) context walk plus an inliner depth-reader
+  guard; the testlet returns exactly to its 14/1@13 baseline.
+- **ANCHOR-L2-261:** `Class.getInterfaces` returned the HashSet-ordered
+  transitive `allInterfaceTable` (layout-dependent order), and the driver
+  framework registered ancestor APIs by silently relying on that closure.
+  Now declared interfaces in class-file order, with `Device.registerAPI`
+  computing its own recursive ancestor closure; the IDE/earlymount boot
+  chain is fully restored and `ClassTest` is deterministic at 56/13.
+
 ## Current green evidence
 
 - `regress.sh host --label 259final`: build, anchors, T0/T3/T1, all JUnit
@@ -46,7 +61,13 @@
 - Two independent pure-L2/L2 TCG boot+GC runs: four GC rounds each, zero
   exceptions.
 - **Official autonomous PR gate: PASS — 12 shards, 593 requested, 593 results,
-  zero failed shards**, including every reviewed legacy exception.
+  zero failed shards**, including every reviewed legacy exception. Revalidated
+  2026-12-29 on classlib-2026.12.26_01 (image from current HEAD, after the
+  ANCHOR-L2-260/261 VM fixes and the reviewed library-alignment baseline
+  update: DecimalFormat.format 119/1, AcuniaArrayListTest 156/5,
+  SimpleDateFormat.regress ['0'], SimpleDateFormat.parse 24/0 and Calendar.set
+  ok 39/0 -- the host JDK 1.8.0_271 fails the same regressed checks, so the
+  first three are documented host-alignment divergences, not bugs).
 - Default Mauve smoke after the infrastructure changes: six testcases, zero
   failures/errors.
 - CompilerEval: only the new regression fixture changes (one correctly

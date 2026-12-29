@@ -1,5 +1,11 @@
 # Autonomous mauve outcome baseline.
 # Source: pure L2/L2 autonomous legacy run 3 after ANCHOR-L2-258 fixes; identical three runs
+# Reviewed update 2026-12-27, after the guest revalidation on classlib-2026.12.26_01
+# (12-shard PR gate; L1A/L2 differentials byte-identical for every changed testlet):
+# DecimalFormat.format, AcuniaArrayListTest and SimpleDateFormat.regress now fail the
+# same checks as host JDK 1.8.0_271 -- the new classlib aligns JNode with the JDK where
+# the old one diverged; SimpleDateFormat.parse and Calendar.set became fully green,
+# matching the host. Host references: SingleTestHarness on JDK 1.8.0_271.
 # name	tag	pass	fail	checkpoints (comma-separated; '-' means not populated)
 gnu.testlet.java.io.DataInputStream.ReadReference	ok	0	2	0
 gnu.testlet.java.io.DataOutputStream.WriteRead	ok	0	2	0
@@ -19,12 +25,12 @@ gnu.testlet.java.lang.String.decode	ok	25	1	24
 gnu.testlet.java.lang.Thread.contextClassLoader	ok	6	1	0
 gnu.testlet.java.lang.reflect.Proxy.ToString	ok	0	1	0
 gnu.testlet.java.math.BigDecimal.DiagBigDecimal	ok	0	0	-
-gnu.testlet.java.text.DecimalFormat.format	ok	120	0	-
+gnu.testlet.java.text.DecimalFormat.format	ok	119	1	0
 gnu.testlet.java.text.SimpleDateFormat.applyPattern	ok	2	1	1
-gnu.testlet.java.text.SimpleDateFormat.parse	ok	22	2	0
-gnu.testlet.java.text.SimpleDateFormat.regress	ok	10	5	0,1
-gnu.testlet.java.util.ArrayList.AcuniaArrayListTest	ok	158	1	0
-gnu.testlet.java.util.Calendar.set	runEX	38	0	-
+gnu.testlet.java.text.SimpleDateFormat.parse	ok	24	0	-
+gnu.testlet.java.text.SimpleDateFormat.regress	ok	10	5	0
+gnu.testlet.java.util.ArrayList.AcuniaArrayListTest	ok	156	5	0
+gnu.testlet.java.util.Calendar.set	ok	39	0	-
 gnu.testlet.java.util.LinkedHashMap.LinkedHashMapTest	ok	374	0	-
 gnu.testlet.java.util.LinkedList.AcuniaLinkedListTest	ok	215	1	0
 gnu.testlet.java.util.Timer.taskException	ok	3	0	-

@@ -30,6 +30,7 @@ import org.jnode.test.threads.ThreadingTestJUnit4;
 import org.jnode.test.util.BCDUtilsTest;
 import org.jnode.test.util.BooleanUtilsTest;
 import org.jnode.test.util.ByteBufferUtilsTest;
+import org.jnode.test.util.EndianUtilsTest;
 import org.jnode.test.util.NumberUtilsTest;
 import org.jnode.test.util.ObjectArrayIteratorTest;
 import org.jnode.test.util.ObjectUtilsTest;
@@ -48,6 +49,7 @@ import org.jnode.vm.x86.CompilerUnionPolicyTest;
 import org.junit.runner.RunWith;
 import org.junit.runners.Suite;
 import org.junit.runners.Suite.SuiteClasses;
+import org.vmmagic.unboxed.UnboxedComparisonTest;
 
 /**
  * Test suite calling all tests run for the core project.
@@ -59,6 +61,7 @@ import org.junit.runners.Suite.SuiteClasses;
     BCDUtilsTest.class,
     BooleanUtilsTest.class,
     ByteBufferUtilsTest.class,
+    EndianUtilsTest.class,
     NumberUtilsTest.class,
     ObjectUtilsTest.class,
     ObjectArrayIteratorTest.class,
@@ -92,6 +95,7 @@ import org.junit.runners.Suite.SuiteClasses;
     PluginJarTest.class,
     HeapHammerTest.class,
     VmHeapManagerOomeTest.class,
+    UnboxedComparisonTest.class,
 }
 )
 public class CoreTestSuite {

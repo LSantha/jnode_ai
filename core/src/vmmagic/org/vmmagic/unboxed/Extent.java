@@ -116,8 +116,8 @@ public final class Extent implements UnboxedObject {
     public boolean LT(Extent extent2) {
         if (this.v >= 0 && extent2.v >= 0) return (this.v < extent2.v);
         if (this.v < 0 && extent2.v < 0) return (this.v < extent2.v);
-        if (this.v < 0) return true;
-        return false;
+        if (this.v < 0) return false;
+        return true;
     }
 
     public boolean LE(Extent extent2) {
