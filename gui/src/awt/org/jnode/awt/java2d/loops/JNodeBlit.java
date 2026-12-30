@@ -48,7 +48,8 @@ public class JNodeBlit extends Blit {
     static {
         final java.util.List<GraphicsPrimitive> prims =
             new java.util.ArrayList<GraphicsPrimitive>();
-        final SurfaceType[] srcTypes = {SurfaceType.IntArgb, SurfaceType.IntArgbPre};
+        final SurfaceType[] srcTypes = {
+            SurfaceType.IntArgb, SurfaceType.IntArgbPre, SurfaceType.IntRgb};
         final CompositeType[] compTypes = {
             CompositeType.SrcNoEa, CompositeType.SrcOverNoEa, CompositeType.SrcOver,
             CompositeType.Xor, CompositeType.AlphaXor};
@@ -253,6 +254,20 @@ public class JNodeBlit extends Blit {
                 } else {
                     final int dpix = ddata[doff];
                     final int dA = (dAMask != 0) ? ((dpix & dAMask) >>> dAShift) : 255;
+                    // Fast integer SrcOver for the common opaque-dest,
+                    // straight-alpha source, unit composite alpha case.
+                    if ((compAlpha == 1.0f) && !srcPremult && (dA == 255)) {
+                        final int inv = 255 - sA;
+                        final int dRf = (dpix & dRMask) >> dRShift;
+                        final int dGf = (dpix & dGMask) >> dGShift;
+                        final int dBf = (dpix & dBMask) >> dBShift;
+                        ddata[doff] = pack(dAMask, dRMask, dGMask, dBMask,
+                            dAShift, dRShift, dGShift, dBShift, 255,
+                            (sR * 255 + dRf * inv + 127) / 255,
+                            (sG * 255 + dGf * inv + 127) / 255,
+                            (sB * 255 + dBf * inv + 127) / 255);
+                        continue;
+                    }
                     int dR = (dpix & dRMask) >> dRShift;
                     int dG = (dpix & dGMask) >> dGShift;
                     int dB = (dpix & dBMask) >> dBShift;

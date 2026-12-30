@@ -48,7 +48,7 @@ public class JNodeScaledBlit extends ScaledBlit {
     static {
         final java.util.List<GraphicsPrimitive> prims =
             new java.util.ArrayList<GraphicsPrimitive>();
-        final SurfaceType[] srcTypes = {SurfaceType.IntArgb, SurfaceType.IntArgbPre};
+        final SurfaceType[] srcTypes = {SurfaceType.IntArgb, SurfaceType.IntArgbPre, SurfaceType.IntRgb};
         final CompositeType[] compTypes = {
             CompositeType.SrcNoEa, CompositeType.SrcOverNoEa, CompositeType.SrcOver};
         final SurfaceType[] dstTypes = {
@@ -200,10 +200,12 @@ public class JNodeScaledBlit extends ScaledBlit {
             int ox0, int oy0, int ox1, int oy1) {
         final WritableRaster sras = sbi.getRaster();
         final WritableRaster dras = dbi.getRaster();
-        if (!isStandardArgb(sras, sbi.getColorModel())
-                || !isStandardArgb(dras, dbi.getColorModel())) {
+        if (!isStandardInt(sras, sbi.getColorModel())
+                || !isStandardInt(dras, dbi.getColorModel())) {
             return false;
         }
+        final int sAlphaMask = ((DirectColorModel) sbi.getColorModel()).getAlphaMask();
+        final int dAlphaMask = ((DirectColorModel) dbi.getColorModel()).getAlphaMask();
         final int[] src = ((DataBufferInt) sras.getDataBuffer()).getData();
         final int[] dst = ((DataBufferInt) dras.getDataBuffer()).getData();
         final int sStride = ((SinglePixelPackedSampleModel) sras.getSampleModel())
@@ -244,7 +246,7 @@ public class JNodeScaledBlit extends ScaledBlit {
                 if ((wy0 != 0) && (wx0 != 0)) {
                     final int sp = src[sRow0 + cx0];
                     final int wt = wx0 * wy0;
-                    pa += (((sp >>> 24) & 0xff) * wt + 128) >> 8;
+                    pa += (((sAlphaMask == 0 ? 255 : (sp >>> 24) & 0xff) * wt) + 128) >> 8;
                     pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
                     pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
                     pb += ((sp & 0xff) * wt + 128) >> 8;
@@ -252,7 +254,7 @@ public class JNodeScaledBlit extends ScaledBlit {
                 if ((wy0 != 0) && (wx1 != 0)) {
                     final int sp = src[sRow0 + cx1];
                     final int wt = wx1 * wy0;
-                    pa += (((sp >>> 24) & 0xff) * wt + 128) >> 8;
+                    pa += (((sAlphaMask == 0 ? 255 : (sp >>> 24) & 0xff) * wt) + 128) >> 8;
                     pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
                     pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
                     pb += ((sp & 0xff) * wt + 128) >> 8;
@@ -260,7 +262,7 @@ public class JNodeScaledBlit extends ScaledBlit {
                 if ((wy1 != 0) && (wx0 != 0)) {
                     final int sp = src[sRow1 + cx0];
                     final int wt = wx0 * wy1;
-                    pa += (((sp >>> 24) & 0xff) * wt + 128) >> 8;
+                    pa += (((sAlphaMask == 0 ? 255 : (sp >>> 24) & 0xff) * wt) + 128) >> 8;
                     pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
                     pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
                     pb += ((sp & 0xff) * wt + 128) >> 8;
@@ -268,7 +270,7 @@ public class JNodeScaledBlit extends ScaledBlit {
                 if ((wy1 != 0) && (wx1 != 0)) {
                     final int sp = src[sRow1 + cx1];
                     final int wt = wx1 * wy1;
-                    pa += (((sp >>> 24) & 0xff) * wt + 128) >> 8;
+                    pa += (((sAlphaMask == 0 ? 255 : (sp >>> 24) & 0xff) * wt) + 128) >> 8;
                     pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
                     pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
                     pb += ((sp & 0xff) * wt + 128) >> 8;
@@ -285,7 +287,8 @@ public class JNodeScaledBlit extends ScaledBlit {
                 final int ea = (pa * compA255 + 127) / 255;
                 final int off = dRow + x;
                 if (ea >= 255) {
-                    dst[off] = 0xff000000 | (clamp255(pr) << 16)
+                    dst[off] = ((dAlphaMask != 0) ? 0xff000000 : 0)
+                        | (clamp255(pr) << 16)
                         | (clamp255(pg) << 8) | clamp255(pb);
                     continue;
                 }
@@ -294,7 +297,7 @@ public class JNodeScaledBlit extends ScaledBlit {
                 }
                 final float eaF = pa * compAlpha;
                 final int dpix = dst[off];
-                final int dA = (dpix >>> 24) & 0xff;
+                final int dA = (dAlphaMask == 0) ? 255 : ((dpix >>> 24) & 0xff);
                 final float inv = 1.0f - eaF / 255.0f;
                 final int outA;
                 final int outR;
@@ -312,13 +315,14 @@ public class JNodeScaledBlit extends ScaledBlit {
                     outG = clamp255(pg * compAlpha + ((dpix >> 8) & 0xff) * dAF * inv);
                     outB = clamp255(pb * compAlpha + ((dpix & 0xff) * dAF * inv));
                 }
-                dst[off] = (outA << 24) | (outR << 16) | (outG << 8) | outB;
+                dst[off] = ((dAlphaMask != 0) ? (outA << 24) : 0)
+                    | (outR << 16) | (outG << 8) | outB;
             }
         }
         return true;
     }
 
-    private static boolean isStandardArgb(WritableRaster ras, ColorModel cm) {
+    private static boolean isStandardInt(WritableRaster ras, ColorModel cm) {
         if (!(ras.getDataBuffer() instanceof DataBufferInt)
                 || !(ras.getSampleModel() instanceof SinglePixelPackedSampleModel)
                 || !(cm instanceof DirectColorModel)
@@ -326,8 +330,9 @@ public class JNodeScaledBlit extends ScaledBlit {
             return false;
         }
         final DirectColorModel dcm = (DirectColorModel) cm;
+        final int aMask = dcm.getAlphaMask();
         return !dcm.isAlphaPremultiplied()
-            && (dcm.getAlphaMask() == 0xff000000)
+            && ((aMask == 0xff000000) || (aMask == 0))
             && (dcm.getRedMask() == 0x00ff0000)
             && (dcm.getGreenMask() == 0x0000ff00)
             && (dcm.getBlueMask() == 0x000000ff);
