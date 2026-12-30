@@ -282,15 +282,6 @@ public class WindowBar extends JPanel {
             });
         }
 
-        @Override
-        protected void paintComponent(java.awt.Graphics g) {
-            super.paintComponent(g);
-            // Crisp 1px outline: the Nimbus button painter's gradient
-            // border washes out under Sun2D/Marlin rendering.
-            g.setColor(new java.awt.Color(0x545454));
-            g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
-        }
-
         public final JInternalFrame getFrame() {
             return frame;
         }
