@@ -490,18 +490,19 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
         try {
             // Create all the threads for the pipeline, wiring up their input
             // and output streams.
+            CommandIO[][] stageStreams = new CommandIO[nosStages][];
             int stageNo = 0;
-            PipedOutputStream pipeOut = null;
+            PipedOutputStream prevPipeOut = null;
             CommandIO prevPipeStream = null;
             for (CommandDescriptor desc : descs) {
                 desc.openedStreams = new ArrayList<CommandIO>(2);
                 CommandIO pipeInStream = null;
                 CommandIO initialIn;
                 if (stageNo > 0) {
-                    if (pipeOut != null) {
+                    if (prevPipeOut != null) {
                         PipedInputStream pipeIn = new PipedInputStream();
                         try {
-                            pipeIn.connect(pipeOut);
+                            pipeIn.connect(prevPipeOut);
                         } catch (IOException ex) {
                             throw new ShellInvocationException(
                                     "Problem connecting pipe", ex);
@@ -531,25 +532,25 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                 CommandIO in = initialStreams[Command.STD_IN];
                 CommandIO out = initialStreams[Command.STD_OUT];
                 CommandIO err = initialStreams[Command.STD_ERR];
-                if (stageNo > 0 && pipeOut != null && in != pipeInStream) {
-                    CommandDescriptor prev = descs.get(stageNo - 1);
-                    CommandIO[] prevIOs = prev.commandLine.getStreams();
-                    try {
-                        pipeOut.close();
-                    } catch (IOException ex) {
-                        // squash
-                    }
+                if (stageNo > 0 && prevPipeOut != null && in != pipeInStream) {
+                    CommandIO[] prevIOs = stageStreams[stageNo - 1];
                     for (int i = 0; i < prevIOs.length; i++) {
                         if (prevIOs[i] == prevPipeStream) {
                             prevIOs[i] = CommandLine.DEVNULL;
                         }
                     }
+                    try {
+                        prevPipeOut.close();
+                    } catch (IOException ex) {
+                        // squash
+                    }
                 }
-                pipeOut = null;
+                stageStreams[stageNo] = initialStreams;
+                prevPipeOut = null;
                 prevPipeStream = null;
                 if (stageNo < nosStages - 1) {
                     if (out == pipeStream || err == pipeStream) {
-                        pipeOut = stagePipeOut;
+                        prevPipeOut = stagePipeOut;
                         prevPipeStream = pipeStream;
                     } else {
                         try {
@@ -560,14 +561,17 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                         desc.openedStreams.remove(pipeStream);
                     }
                 }
-                desc.commandLine.setStreams(new CommandIO[] {in, out, err, CommandLine.DEFAULT_STDERR});
+                stageNo++;
+            }
+            for (int i = 0; i < nosStages; i++) {
+                CommandDescriptor desc = descs.get(i);
+                desc.commandLine.setStreams(stageStreams[i]);
                 try {
                     desc.thread = shell.invokeAsynchronous(desc.commandLine);
                 } catch (UnsupportedOperationException ex) {
                     throw new ShellInvocationException(
                             "The current invoker does not support pipelines", ex);
                 }
-                stageNo++;
             }
 
             currentDescriptors = descs;

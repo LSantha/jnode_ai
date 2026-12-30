@@ -534,6 +534,65 @@ public class FdRedirectTest {
     }
 
     @Test
+    public void testFdDupMalformedTargetIsSyntaxError() throws Exception {
+        assertSyntaxError("echo hi 2>&1x");
+        assertSyntaxError("echo hi >&2x");
+        assertSyntaxError("echo hi 2>&-x");
+    }
+
+    @Test
+    public void testPipelineStdinRedirectFromFileReplacesUpstreamPipe() throws Exception {
+        setUp();
+        try {
+            File inFile = new File(workDir, "in.txt");
+            writeFile(inFile, "hello-input");
+            PipelineCapturingShell shell = new PipelineCapturingShell();
+            new TestableRedirecting().runLine(shell,
+                    "echo hi | cat 0<" + inFile.getAbsolutePath());
+            Assert.assertEquals(2, shell.capturedList.size());
+            CommandIO[] first = shell.capturedList.get(0).getStreams();
+            Assert.assertSame(CommandLine.DEVNULL, first[Command.STD_OUT]);
+            Assert.assertSame(CommandLine.DEFAULT_STDERR, first[Command.STD_ERR]);
+            Assert.assertEquals("hello-input", shell.stdinTexts.get(1));
+        } finally {
+            tearDown();
+        }
+    }
+
+    @Test
+    public void testPipelineStdinRedirectReplacesUpstreamDupedPipe() throws Exception {
+        setUp();
+        try {
+            File inFile = new File(workDir, "in.txt");
+            writeFile(inFile, "hello-input");
+            PipelineCapturingShell shell = new PipelineCapturingShell();
+            new TestableRedirecting().runLine(shell,
+                    "echo hi 2>&1 | cat 0<" + inFile.getAbsolutePath());
+            Assert.assertEquals(2, shell.capturedList.size());
+            CommandIO[] first = shell.capturedList.get(0).getStreams();
+            Assert.assertSame(CommandLine.DEVNULL, first[Command.STD_OUT]);
+            Assert.assertSame(CommandLine.DEVNULL, first[Command.STD_ERR]);
+            Assert.assertEquals("hello-input", shell.stdinTexts.get(1));
+        } finally {
+            tearDown();
+        }
+    }
+
+    @Test
+    public void testPipelineFdDupWithoutSpacesGoesToPipe() throws Exception {
+        PipelineCapturingShell shell = new PipelineCapturingShell();
+        new TestableRedirecting().runLine(shell, "echo hi 2>&1|cat");
+        Assert.assertEquals(2, shell.capturedList.size());
+        CommandIO[] first = shell.capturedList.get(0).getStreams();
+        Assert.assertNotSame(CommandLine.DEFAULT_STDOUT, first[Command.STD_OUT]);
+        Assert.assertSame(first[Command.STD_OUT], first[Command.STD_ERR]);
+        String piped = shell.stdinTexts.get(1);
+        Assert.assertNotNull(piped);
+        Assert.assertTrue(piped.contains("OUT\n"));
+        Assert.assertTrue(piped.contains("ERR\n"));
+    }
+
+    @Test
     public void testPipelineStdoutRedirectThenStderrDupStaysInFile() throws Exception {
         setUp();
         try {

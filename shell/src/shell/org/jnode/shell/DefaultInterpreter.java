@@ -559,6 +559,16 @@ public class DefaultInterpreter implements CommandInterpreter {
             return c >= '0' && c <= '9';
         }
 
+        private static boolean isFdDupDelimiter(String s, int pos) {
+            if (pos >= s.length()) {
+                return true;
+            }
+            char c = s.charAt(pos);
+            return c == SPACE_CHAR || c == SEMI_CHAR || c == PIPE_CHAR
+                    || c == AMP_CHAR || c == SEND_OUTPUT_TO_CHAR
+                    || c == GET_INPUT_FROM_CHAR;
+        }
+
         private static int fdRedirectEnd(String s, int pos) {
             int len = s.length();
             int i = pos;
@@ -580,7 +590,7 @@ public class DefaultInterpreter implements CommandInterpreter {
                 }
                 if (j < len && s.charAt(j) == AMP_CHAR && j + 1 < len) {
                     char target = s.charAt(j + 1);
-                    if (target == '-') {
+                    if (target == '-' && isFdDupDelimiter(s, j + 2)) {
                         return j + 2;
                     }
                     if (isDigit(target)) {
@@ -588,7 +598,9 @@ public class DefaultInterpreter implements CommandInterpreter {
                         while (k < len && isDigit(s.charAt(k))) {
                             k++;
                         }
-                        return k;
+                        if (isFdDupDelimiter(s, k)) {
+                            return k;
+                        }
                     }
                 }
                 return j;
@@ -598,7 +610,7 @@ public class DefaultInterpreter implements CommandInterpreter {
                             || s.charAt(i) == GET_INPUT_FROM_CHAR)
                     && s.charAt(i + 1) == AMP_CHAR) {
                 char target = s.charAt(i + 2);
-                if (target == '-') {
+                if (target == '-' && isFdDupDelimiter(s, i + 3)) {
                     return i + 3;
                 }
                 if (isDigit(target)) {
@@ -606,7 +618,9 @@ public class DefaultInterpreter implements CommandInterpreter {
                     while (k < len && isDigit(s.charAt(k))) {
                         k++;
                     }
-                    return k;
+                    if (isFdDupDelimiter(s, k)) {
+                        return k;
+                    }
                 }
             }
             return -1;
