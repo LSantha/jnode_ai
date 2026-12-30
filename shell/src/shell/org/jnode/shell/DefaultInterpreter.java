@@ -150,7 +150,7 @@ public class DefaultInterpreter implements CommandInterpreter {
         if (sequence.isEmpty()) {
             return new CommandLine("", null);
         }
-        // A trailing '&&' / '||' / ';' means the next command is empty:
+        // A trailing '&&' / '||' / ';' / '&' means the next command is empty:
         // complete in an empty context, mirroring RedirectingInterpreter's
         // trailingSequenceOp handling.  (Help still uses the last command
         // via doParseCommandLine.)
@@ -159,12 +159,13 @@ public class DefaultInterpreter implements CommandInterpreter {
         while (tokenizer.hasNext()) {
             CommandLine.Token t = tokenizer.next();
             // Skip the empty token that a trailing '#...' comment produces.
-            if (t.text.length() > 0) {
+            if (!isCommentToken(t)) {
                 last = t;
             }
         }
         if (last != null && last.tokenType == SPECIAL &&
-                (AND_IF.equals(last.text) || OR_IF.equals(last.text) || SEMI.equals(last.text))) {
+                (AND_IF.equals(last.text) || OR_IF.equals(last.text) || SEMI.equals(last.text) ||
+                 AMP.equals(last.text))) {
             return new CommandLine("", null);
         }
         CommandLine res = sequence.get(sequence.size() - 1).commandLine;
@@ -204,7 +205,11 @@ public class DefaultInterpreter implements CommandInterpreter {
             // command, TimeCommand, script-abort and test-harness exception
             // expectations).  Only multi-command sequences convert failures
             // to rc == 1 for '&&' / '||' / ';' semantics.
-            return shell.invoke(sequence.get(0).commandLine, null, null);
+            SequenceEntry entry = sequence.get(0);
+            if (entry.background) {
+                return runBackground(shell, entry.commandLine);
+            }
+            return shell.invoke(entry.commandLine, null, null);
         }
         int rc = 0;
         for (int i = 0; i < sequence.size(); i++) {
@@ -219,7 +224,11 @@ public class DefaultInterpreter implements CommandInterpreter {
                 // ';' always executes
             }
             try {
-                rc = shell.invoke(entry.commandLine, null, null);
+                if (entry.background) {
+                    rc = runBackground(shell, entry.commandLine);
+                } else {
+                    rc = shell.invoke(entry.commandLine, null, null);
+                }
             } catch (ShellControlException ex) {
                 throw ex;
             } catch (ShellException ex) {
@@ -230,6 +239,45 @@ public class DefaultInterpreter implements CommandInterpreter {
             }
         }
         return rc;
+    }
+
+    protected int runBackground(CommandShell shell, final CommandLine commandLine)
+        throws ShellException {
+        try {
+            CommandThread thread = shell.invokeAsynchronous(commandLine);
+            thread.start(null);
+            return 0;
+        } catch (UnsupportedOperationException | ShellFailureException ex) {
+            // fall through
+        }
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    shell.invoke(commandLine, null, null);
+                } catch (Throwable ex) {
+                    shell.diagnose(ex, commandLine);
+                }
+            }
+        }, "background:" + commandLine.getCommandName());
+        thread.start();
+        return 0;
+    }
+
+    protected static boolean isCommentToken(CommandLine.Token token) {
+        return token.text.length() == 0 && token.tokenType == LITERAL;
+    }
+
+    protected static boolean hasRemainingToken(Tokenizer tokenizer) {
+        int saved = tokenizer.tell();
+        boolean found = false;
+        while (tokenizer.hasNext()) {
+            if (!isCommentToken(tokenizer.next())) {
+                found = true;
+                break;
+            }
+        }
+        tokenizer.seek(saved);
+        return found;
     }
 
     private CommandLine doParseCommandLine(String line) throws ShellException {
@@ -247,7 +295,9 @@ public class DefaultInterpreter implements CommandInterpreter {
      * '&&' executes the next command only if the previous return code is zero,
      * '||' executes the next command only if the previous return code is non-zero,
      * and ';' always executes the next command.  Operators are left-associative.
-     * Unless we are completing, the argument tokens of each command have
+     * A trailing standalone '&' ({@link #AMP}) marks the last command in the
+     * sequence as a background command; a standalone '&' anywhere else is a
+     * syntax error.  Unless we are completing, the argument tokens of each command have
      * their pathname patterns expanded (see {@link #expandPathPatterns}).
      *
      * @param tokenizer the token source
@@ -263,6 +313,7 @@ public class DefaultInterpreter implements CommandInterpreter {
         CommandLine.Token commandToken = null;
         String pendingOp = null;
         boolean expectCommand = true;
+        boolean background = false;
         while (tokenizer.hasNext()) {
             CommandLine.Token token = tokenizer.next();
             if (token.tokenType == SPECIAL) {
@@ -296,8 +347,21 @@ public class DefaultInterpreter implements CommandInterpreter {
                     }
                     continue;
                 } else if (AMP.equals(token.text)) {
-                    throw new ShellSyntaxException(
-                            "unsupported '&': use '&&' for conditional execution");
+                    if (expectCommand) {
+                        if (!completing) {
+                            throw new ShellSyntaxException("Misplaced '" + token.text +
+                                    "': expected a command name");
+                        } else {
+                            continue;
+                        }
+                    }
+                    if (hasRemainingToken(tokenizer)) {
+                        throw new ShellSyntaxException(
+                                "unsupported '&' in middle of a command: " +
+                                "'&' is only supported at the end of a command line");
+                    }
+                    background = true;
+                    break;
                 } else {
                     throw new ShellSyntaxException("unrecognized symbol: '" + token.text + "'");
                 }
@@ -316,7 +380,7 @@ public class DefaultInterpreter implements CommandInterpreter {
             CommandLine cmdLine = new CommandLine(commandToken,
                     completing ? argTokens : expandPathPatterns(argTokens), null);
             cmdLine.setArgumentAnticipated(tokenizer.whitespaceAfterLast());
-            res.add(new SequenceEntry(cmdLine, pendingOp));
+            res.add(new SequenceEntry(cmdLine, pendingOp, background));
         }
         return res;
     }
@@ -382,10 +446,16 @@ public class DefaultInterpreter implements CommandInterpreter {
     protected static class SequenceEntry {
         public final CommandLine commandLine;
         public final String operatorBefore;
+        public final boolean background;
 
         public SequenceEntry(CommandLine commandLine, String operatorBefore) {
+            this(commandLine, operatorBefore, false);
+        }
+
+        public SequenceEntry(CommandLine commandLine, String operatorBefore, boolean background) {
             this.commandLine = commandLine;
             this.operatorBefore = operatorBefore;
+            this.background = background;
         }
     }
 
@@ -795,7 +865,7 @@ public class DefaultInterpreter implements CommandInterpreter {
                                 // '&&' is always an operator.  A single '&' is kept
                                 // as a literal character when embedded in a word for
                                 // backward compatibility (e.g. URLs containing '&');
-                                // background execution with '&' is not supported.
+                                // a standalone trailing '&' is background execution.
                                 finished = true;
                                 if (token.length() == 0) {
                                     token.append(currentChar);
@@ -807,8 +877,8 @@ public class DefaultInterpreter implements CommandInterpreter {
                             } else if (token.length() == 0) {
                                 // A standalone '&' (not part of '&&' and not embedded
                                 // in a word) is emitted as SPECIAL so the parser can
-                                // diagnose it as unsupported.  Embedded '&' (e.g. in
-                                // URLs) and escaped / quoted '&' stay literal.
+                                // handle it as a background operator.  Embedded '&'
+                                // (e.g. in URLs) and escaped / quoted '&' stay literal.
                                 finished = true;
                                 token.append(currentChar);
                                 type = SPECIAL;
