@@ -198,6 +198,7 @@ public class MvCommand extends AbstractCommand {
         }
         File[] children = source.listFiles();
         if (children == null) {
+            deleteTree(destination);
             return false;
         }
         for (int i = 0; i < children.length; i++) {
@@ -205,6 +206,7 @@ public class MvCommand extends AbstractCommand {
             boolean copied = children[i].isDirectory() ? copyTree(children[i], childDest)
                     : copyFile(children[i], childDest);
             if (!copied) {
+                deleteTree(destination);
                 return false;
             }
         }
@@ -224,6 +226,8 @@ public class MvCommand extends AbstractCommand {
                 out.write(buffer, 0, read);
             }
             ok = true;
+        } catch (IOException ex) {
+            ok = false;
         } finally {
             if (in != null) {
                 try {

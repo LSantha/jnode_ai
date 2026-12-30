@@ -230,6 +230,21 @@ public class MvCommandTest {
     }
 
     @Test
+    public void copyFallbackFalseReturnLeavesSourceAndRemovesPartialDestination()
+            throws Exception {
+        File realSource = dir("a");
+        file(new File(realSource, "child"), "data");
+        File nested = dir(new File(realSource, "sub"));
+        file(new File(nested, "leaf"), "deep");
+        File source = new BrokenChildDirectoryFile(realSource);
+        File dest = new File(base, "b");
+        assertEquals(1, MvCommand.moveAll(new File[] {source}, dest, err));
+        assertEquals("data", read(new File(realSource, "child")));
+        assertEquals("deep", read(new File(new File(realSource, "sub"), "leaf")));
+        assertFalse(dest.exists());
+    }
+
+    @Test
     public void executeTrailingSlashOnMissingTargetFails() throws Exception {
         File source = file("a", "one");
         File dest = new File(base, "nonexistentDir");
@@ -362,6 +377,48 @@ public class MvCommandTest {
             System.arraycopy(real, 0, listed, 0, real.length);
             listed[real.length] = new File(getPath(), "child-that-does-not-exist");
             return listed;
+        }
+    }
+
+    private static final class BrokenChildDirectoryFile extends File {
+
+        private static final long serialVersionUID = 1L;
+
+        BrokenChildDirectoryFile(File file) {
+            super(file.getPath());
+        }
+
+        @Override
+        public boolean renameTo(File dest) {
+            return false;
+        }
+
+        @Override
+        public File[] listFiles() {
+            File[] real = super.listFiles();
+            if (real == null) {
+                return real;
+            }
+            File[] listed = new File[real.length];
+            for (int i = 0; i < real.length; i++) {
+                listed[i] = real[i].isDirectory()
+                        ? new BrokenDirectoryFile(real[i]) : real[i];
+            }
+            return listed;
+        }
+    }
+
+    private static final class BrokenDirectoryFile extends File {
+
+        private static final long serialVersionUID = 1L;
+
+        BrokenDirectoryFile(File file) {
+            super(file.getPath());
+        }
+
+        @Override
+        public File[] listFiles() {
+            return null;
         }
     }
 
