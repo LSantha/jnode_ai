@@ -31,6 +31,7 @@ import org.junit.runners.Suite;
     DefaultInterpreterSequenceTest.class,
     DefaultInterpreterGlobTest.class,
     RedirectFailureCauseTest.class,
+    FdRedirectTest.class,
     MuSyntaxTest.class, MuParserTest.class, MuParserTest2.class, MuPresetTest.class,
     SharedStackTest.class, ArgumentMultiplicityTest.class,
     CommandLineTest.class, RepeatSyntaxTest.class, SequenceSyntaxTest.class,
