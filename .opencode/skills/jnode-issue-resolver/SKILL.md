@@ -235,7 +235,7 @@ A reviewer makes no commit, so this comment is the only place its model can be r
 
 ### 5.2b `live-validation` (PR live validation)
 
-Triggered by `/oc validate`, which the ticket runner posts after a review approve when the ticket carries the `live-validation` label. This is **validation only**:
+Triggered by `/oc validate`, which the ticket runner posts after a review approve when the ticket carries the `live-validation` label. The full protocol lives in the `jnode-live-validation` skill; in short it is **validation only**:
 
 - Check out the PR head, build the 32-bit image (`sh build.sh cd-x86-lite`), boot it under QEMU (see `jnode-qemu`) and exercise the behaviour the linked issue describes. Do **not** modify source, commit, push, merge, or open issues or PRs. Skip the normal acknowledgement and `agent/in-progress` bootstrap (§0 steps 6-7) - the ticket runner tracks the phase itself.
 - Post exactly one comment on the PR headed `## Live Validation`, recording what you ran and what you saw. Finish with one of these lines, verbatim and on its own line:
