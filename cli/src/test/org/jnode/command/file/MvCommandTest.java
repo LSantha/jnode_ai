@@ -78,10 +78,9 @@ public class MvCommandTest {
     public void moveFileIntoDirectoryWithTrailingSlash() throws Exception {
         File source = file("a", "hello");
         File dir = dir("d");
-        File dest = new File(dir.getPath() + File.separator);
-        assertEquals(0, MvCommand.moveAll(new File[] {source}, dest, err));
+        assertEquals(0, MvCommand.moveAll(new File[] {source}, dir, true, err));
         assertFalse(source.exists());
-        assertTrue(new File(dir, "a").isFile());
+        assertEquals("hello", read(new File(dir, "a")));
     }
 
     @Test
@@ -164,10 +163,59 @@ public class MvCommandTest {
     @Test
     public void trailingSlashOnFileTargetFails() throws Exception {
         File source = file("a", "one");
-        File destFile = file("b", "two");
-        File dest = new File(destFile.getPath() + File.separator);
+        File dest = file("b", "two");
+        assertEquals(1, MvCommand.moveAll(new File[] {source}, dest, true, err));
+        err.flush();
+        assertTrue(errBuffer.toString().indexOf("is not a directory") >= 0);
+        assertEquals("one", read(source));
+        assertEquals("two", read(dest));
+    }
+
+    @Test
+    public void trailingSlashOnMissingTargetFails() throws Exception {
+        File source = file("a", "one");
+        File dest = new File(base, "nonexistentDir");
+        assertEquals(1, MvCommand.moveAll(new File[] {source}, dest, true, err));
+        err.flush();
+        assertTrue(errBuffer.toString().indexOf("is not a directory") >= 0);
+        assertEquals("one", read(source));
+        assertFalse(dest.exists());
+    }
+
+    @Test
+    public void copyFallbackMovesFileWhenRenameFails() throws Exception {
+        File realSource = file("a", "hello");
+        File source = new NoRenameFile(realSource);
+        File dest = new File(base, "b");
+        assertEquals(0, MvCommand.moveAll(new File[] {source}, dest, err));
+        assertFalse(realSource.exists());
+        assertEquals("hello", read(dest));
+    }
+
+    @Test
+    public void copyFallbackMovesDirectoryWhenRenameFails() throws Exception {
+        File realSource = dir("a");
+        file(new File(realSource, "child"), "data");
+        File nested = dir(new File(realSource, "sub"));
+        file(new File(nested, "leaf"), "deep");
+        File source = new NoRenameFile(realSource);
+        File dest = new File(base, "b");
+        assertEquals(0, MvCommand.moveAll(new File[] {source}, dest, err));
+        assertFalse(realSource.exists());
+        assertEquals("data", read(new File(dest, "child")));
+        assertEquals("deep", read(new File(new File(dest, "sub"), "leaf")));
+    }
+
+    @Test
+    public void copyFallbackFailureLeavesSourceAndRemovesPartialDestination()
+            throws Exception {
+        File realSource = dir("a");
+        file(new File(realSource, "child"), "data");
+        File source = new BrokenTreeFile(realSource);
+        File dest = new File(base, "b");
         assertEquals(1, MvCommand.moveAll(new File[] {source}, dest, err));
-        assertTrue(source.exists());
+        assertEquals("data", read(new File(realSource, "child")));
+        assertFalse(dest.exists());
     }
 
     @Test
@@ -210,6 +258,46 @@ public class MvCommandTest {
             return buffer.toString();
         } finally {
             in.close();
+        }
+    }
+
+    private static final class NoRenameFile extends File {
+
+        private static final long serialVersionUID = 1L;
+
+        NoRenameFile(File file) {
+            super(file.getPath());
+        }
+
+        @Override
+        public boolean renameTo(File dest) {
+            return false;
+        }
+    }
+
+    private static final class BrokenTreeFile extends File {
+
+        private static final long serialVersionUID = 1L;
+
+        BrokenTreeFile(File file) {
+            super(file.getPath());
+        }
+
+        @Override
+        public boolean renameTo(File dest) {
+            return false;
+        }
+
+        @Override
+        public File[] listFiles() {
+            File[] real = super.listFiles();
+            if (real == null) {
+                return real;
+            }
+            File[] listed = new File[real.length + 1];
+            System.arraycopy(real, 0, listed, 0, real.length);
+            listed[real.length] = new File(getPath(), "child-that-does-not-exist");
+            return listed;
         }
     }
 

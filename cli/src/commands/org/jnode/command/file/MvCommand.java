@@ -29,6 +29,7 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 
 import org.jnode.shell.AbstractCommand;
+import org.jnode.shell.CommandLine;
 import org.jnode.shell.syntax.Argument;
 import org.jnode.shell.syntax.FileArgument;
 
@@ -68,20 +69,39 @@ public class MvCommand extends AbstractCommand {
 
     public void execute() throws Exception {
         PrintWriter err = getError().getPrintWriter();
-        int rc = moveAll(argSource.getValues(), argTarget.getValue(), err);
+        File target = argTarget.getValue();
+        int rc = moveAll(argSource.getValues(), target, targetHadTrailingSeparator(target), err);
         err.flush();
         if (rc != 0) {
             exit(rc);
         }
     }
 
+    private boolean targetHadTrailingSeparator(File target) {
+        try {
+            String[] arguments = getCommandLine().getArguments();
+            if (arguments.length > 0) {
+                return hasTrailingSeparator(arguments[arguments.length - 1]);
+            }
+        } catch (IllegalStateException ex) {
+            // fall back to the normalized File path
+        }
+        return target != null && hasTrailingSeparator(target.getPath());
+    }
+
     static int moveAll(File[] sources, File target, PrintWriter err) {
+        return moveAll(sources, target,
+                target != null && hasTrailingSeparator(target.getPath()), err);
+    }
+
+    static int moveAll(File[] sources, File target, boolean targetTrailingSeparator,
+            PrintWriter err) {
         if (sources == null || sources.length == 0) {
             err.println(ERR_NO_SOURCE);
             return 1;
         }
         boolean targetIsDir = target.isDirectory();
-        if (endsWithSeparator(target) && !targetIsDir) {
+        if (targetTrailingSeparator && !targetIsDir) {
             err.format(FMT_TARGET_NOT_DIR, target);
             return 1;
         }
@@ -149,9 +169,8 @@ public class MvCommand extends AbstractCommand {
         return copyAndDelete(source, destination, err);
     }
 
-    private static boolean endsWithSeparator(File file) {
-        String path = file.getPath();
-        return path.length() > 0
+    static boolean hasTrailingSeparator(String path) {
+        return path != null && path.length() > 0
                 && (path.charAt(path.length() - 1) == File.separatorChar || path.charAt(path.length() - 1) == '/');
     }
 
@@ -163,6 +182,7 @@ public class MvCommand extends AbstractCommand {
             copied = false;
         }
         if (!copied) {
+            deleteTree(destination);
             err.format(FMT_CANNOT_MOVE, source, destination);
             return false;
         }

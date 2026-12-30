@@ -91,6 +91,10 @@ public class RawKeyboardReaderTest {
         final TestConsole console = new TestConsole();
         new RawKeyboardReader(port, console.getConsole());
 
+        long deadline = System.currentTimeMillis() + 5000;
+        while (port.getReadCalls() == 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
         Thread.sleep(250);
 
         assertEquals("pump kept retrying a released serial port",
