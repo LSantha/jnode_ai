@@ -21,6 +21,7 @@
 package org.jnode.shell;
 
 import java.io.BufferedReader;
+import java.io.Closeable;
 import java.io.File;
 import java.io.FileReader;
 import java.io.FilterInputStream;
@@ -60,6 +61,7 @@ import org.jnode.shell.help.HelpException;
 import org.jnode.shell.help.HelpFactory;
 import org.jnode.shell.io.CommandIO;
 import org.jnode.shell.io.CommandInput;
+import org.jnode.shell.io.CommandIOMarker;
 import org.jnode.shell.io.CommandInputOutput;
 import org.jnode.shell.io.CommandOutput;
 import org.jnode.shell.io.FanoutWriter;
@@ -996,6 +998,32 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
         for (int i = 0; i < ios.length; i++) {
             ios[i] = resolveStream(ios[i]);
         }
+    }
+
+    boolean isStandardStream(int fd, CommandIO stream) {
+        final CommandIO marker;
+        if (fd == Command.STD_IN) {
+            marker = CommandLine.DEFAULT_STDIN;
+        } else if (fd == Command.STD_OUT) {
+            marker = CommandLine.DEFAULT_STDOUT;
+        } else if (fd == Command.STD_ERR) {
+            marker = CommandLine.DEFAULT_STDERR;
+        } else {
+            return false;
+        }
+        if (stream == marker) {
+            return true;
+        }
+        if (stream == null || stream == CommandLine.DEVNULL
+                || stream instanceof CommandIOMarker) {
+            return false;
+        }
+        final CommandIO standard = resolveStream(marker);
+        if (stream == standard) {
+            return true;
+        }
+        final Closeable base = stream.findBaseStream();
+        return base != null && base == standard.findBaseStream();
     }
 
     public PrintStream resolvePrintStream(CommandIO io) {
