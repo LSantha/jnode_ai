@@ -93,9 +93,9 @@ public class DefaultCommandInvoker implements SimpleCommandInvoker {
         // some reworking.
         try {
             final CommandIO[] ios = cmdLine.getStreams();
-            if (ios[0] != CommandLine.DEFAULT_STDIN ||
-                    ios[1] != CommandLine.DEFAULT_STDOUT ||
-                    ios[2] != CommandLine.DEFAULT_STDERR) {
+            if (!shell.isStandardStream(Command.STD_IN, ios[Command.STD_IN]) ||
+                    !shell.isStandardStream(Command.STD_OUT, ios[Command.STD_OUT]) ||
+                    !shell.isStandardStream(Command.STD_ERR, ios[Command.STD_ERR])) {
                 err.println("Warning: redirections ignored by the '"
                         + getName() + "' invoker");
             }

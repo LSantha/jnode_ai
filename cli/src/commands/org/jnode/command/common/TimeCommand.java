@@ -22,10 +22,11 @@ package org.jnode.command.common;
 
 import java.io.PrintWriter;
 import org.jnode.shell.AbstractCommand;
+import org.jnode.shell.CommandLine;
 import org.jnode.shell.CommandShell;
 import org.jnode.shell.ShellException;
 import org.jnode.shell.ShellUtils;
-import org.jnode.shell.syntax.AliasArgument;
+import org.jnode.shell.io.CommandIO;
 import org.jnode.shell.syntax.Argument;
 import org.jnode.shell.syntax.StringArgument;
 
@@ -39,19 +40,19 @@ import org.jnode.shell.syntax.StringArgument;
 public class TimeCommand extends AbstractCommand {
 
     /* for i18n */
-    private static final String help_alias = "command to be run";
-    private static final String help_args  = "command parameters";
-    private static final String help_super = "Measures execution time of commands";
-    private static final String fmt_diff   = "time: %s%n";
+    private static final String help_command = "command to be run";
+    private static final String help_args    = "command parameters";
+    private static final String help_super   = "Measures execution time of commands";
+    private static final String fmt_diff     = "time: %s%n";
 
-    private final AliasArgument Alias;
+    private final StringArgument Command;
     private final StringArgument Args;
-    
+
     public TimeCommand() {
         super(help_super);
-        Alias = new AliasArgument("alias", Argument.MANDATORY, help_alias);
-        Args  = new StringArgument("args", Argument.MULTIPLE, help_args);
-        registerArguments(Alias, Args);
+        Command = new StringArgument("command", Argument.MANDATORY, help_command);
+        Args    = new StringArgument("args", Argument.MULTIPLE, help_args);
+        registerArguments(Command, Args);
     }
 
     public static void main(String[] args) throws Exception {
@@ -61,18 +62,13 @@ public class TimeCommand extends AbstractCommand {
     public void execute() throws Exception {
         PrintWriter out = getOutput().getPrintWriter();
 
-        StringBuilder sb = new StringBuilder(Alias.getValue());
-        for (String arg : Args.getValues()) {
-            sb.append(' ');
-            sb.append(arg);
-        }
-        
         CommandShell shell = null;
         int ret = 1;
         try {
             shell = (CommandShell) ShellUtils.getShellManager().getCurrentShell();
+            CommandLine cmdLine = buildCommandLine(Command.getValue(), Args.getValues(), getStreams());
             long start = System.currentTimeMillis();
-            ret = shell.runCommand(sb.toString());
+            ret = shell.invoke(cmdLine, null, null);
             long end = System.currentTimeMillis();
             out.format(fmt_diff, getRuntime((int) (end - start)));
         } catch (ShellException ex) {
@@ -80,6 +76,23 @@ public class TimeCommand extends AbstractCommand {
         } finally {
             exit(ret);
         }
+    }
+
+    static CommandLine buildCommandLine(String command, String[] args, CommandIO[] ios) {
+        return new CommandLine(command, args, ios);
+    }
+
+    private CommandIO[] getStreams() {
+        CommandIO[] ios = new CommandIO[4];
+        ios[0] = getIO(0);
+        ios[1] = getIO(1);
+        ios[2] = getIO(2);
+        try {
+            ios[3] = getIO(3);
+        } catch (ArrayIndexOutOfBoundsException ex) {
+            ios[3] = ios[2];
+        }
+        return ios;
     }
     
     public String getRuntime(int time) {

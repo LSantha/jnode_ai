@@ -85,9 +85,9 @@ public abstract class AsyncCommandInvoker implements SimpleCommandInvoker,
     protected CommandRunner setup(CommandLine cmdLine, Properties sysProps, Map<String, String> env)
         throws ShellException {
         CommandIO[] ios = cmdLine.getStreams();
-        boolean redirected = ios[Command.STD_IN] != CommandLine.DEFAULT_STDIN ||
-            ios[Command.STD_OUT] != CommandLine.DEFAULT_STDOUT ||
-            ios[Command.STD_ERR] != CommandLine.DEFAULT_STDERR;
+        boolean redirected = !shell.isStandardStream(Command.STD_IN, ios[Command.STD_IN]) ||
+            !shell.isStandardStream(Command.STD_OUT, ios[Command.STD_OUT]) ||
+            !shell.isStandardStream(Command.STD_ERR, ios[Command.STD_ERR]);
         try {
             shell.resolveStreams(ios);
         } catch (ClassCastException ex) {
