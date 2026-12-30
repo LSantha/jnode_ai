@@ -222,68 +222,24 @@ public class JNodeScaledBlit extends ScaledBlit {
             * ((sy2 - sy1) / (dy2 - dy1)) - 0.5) * 256.0);
         final int compA255 = (int) (compAlpha * 255.0f + 0.5f);
         for (int y = 0; y < h; y++, uy += stepY) {
-            final int iy = uy >> 8;
-            final int fy = uy & 0xff;
-            final int wy0 = 256 - fy;
-            final int wy1 = fy;
-            final int cy0 = clamp(iy, sy1, sy2 - 1);
-            final int cy1 = clamp(iy + 1, sy1, sy2 - 1);
-            final int sRow0 = cy0 * sStride;
-            final int sRow1 = cy1 * sStride;
+            // ScaledBlit is only used for TYPE_NEAREST_NEIGHBOR
+            // (DrawImage.renderImageScale rejects every other
+            // interpolation): round the source coordinate to the
+            // nearest texel instead of a 4-tap bilinear blend.
+            final int cy = clamp((uy + 128) >> 8, sy1, sy2 - 1);
+            final int sRow = cy * sStride;
             final int dRow = (oy0 + y) * dStride + ox0;
             int ux = startX;
             for (int x = 0; x < w; x++, ux += stepX) {
-                final int ix = ux >> 8;
-                final int fx = ux & 0xff;
-                final int wx0 = 256 - fx;
-                final int wx1 = fx;
-                final int cx0 = clamp(ix, sx1, sx2 - 1);
-                final int cx1 = clamp(ix + 1, sx1, sx2 - 1);
-                int pa = 0;
-                int pr = 0;
-                int pg = 0;
-                int pb = 0;
-                if ((wy0 != 0) && (wx0 != 0)) {
-                    final int sp = src[sRow0 + cx0];
-                    final int wt = wx0 * wy0;
-                    pa += (((sAlphaMask == 0 ? 255 : (sp >>> 24) & 0xff) * wt) + 128) >> 8;
-                    pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
-                    pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
-                    pb += ((sp & 0xff) * wt + 128) >> 8;
-                }
-                if ((wy0 != 0) && (wx1 != 0)) {
-                    final int sp = src[sRow0 + cx1];
-                    final int wt = wx1 * wy0;
-                    pa += (((sAlphaMask == 0 ? 255 : (sp >>> 24) & 0xff) * wt) + 128) >> 8;
-                    pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
-                    pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
-                    pb += ((sp & 0xff) * wt + 128) >> 8;
-                }
-                if ((wy1 != 0) && (wx0 != 0)) {
-                    final int sp = src[sRow1 + cx0];
-                    final int wt = wx0 * wy1;
-                    pa += (((sAlphaMask == 0 ? 255 : (sp >>> 24) & 0xff) * wt) + 128) >> 8;
-                    pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
-                    pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
-                    pb += ((sp & 0xff) * wt + 128) >> 8;
-                }
-                if ((wy1 != 0) && (wx1 != 0)) {
-                    final int sp = src[sRow1 + cx1];
-                    final int wt = wx1 * wy1;
-                    pa += (((sAlphaMask == 0 ? 255 : (sp >>> 24) & 0xff) * wt) + 128) >> 8;
-                    pr += (((sp >> 16) & 0xff) * wt + 128) >> 8;
-                    pg += (((sp >> 8) & 0xff) * wt + 128) >> 8;
-                    pb += ((sp & 0xff) * wt + 128) >> 8;
-                }
-                // pa/pr/pg/pb are now in 1/256 units of the
-                // weighted average; rescale to 0..255.
-                pa = (pa + 128) >> 8;
-                pr = (pr + 128) >> 8;
-                pg = (pg + 128) >> 8;
-                pb = (pb + 128) >> 8;
+                final int cx = clamp((ux + 128) >> 8, sx1, sx2 - 1);
+                final int sp = src[sRow + cx];
+                final int pa = (sAlphaMask == 0) ? 255 : ((sp >>> 24) & 0xff);
                 if (pa <= 0) {
                     continue;
                 }
+                final int pr = (sp >> 16) & 0xff;
+                final int pg = (sp >> 8) & 0xff;
+                final int pb = sp & 0xff;
                 final int ea = (pa * compA255 + 127) / 255;
                 final int off = dRow + x;
                 if (ea >= 255) {
