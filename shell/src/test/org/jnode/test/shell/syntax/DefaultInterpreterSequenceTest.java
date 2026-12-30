@@ -22,6 +22,8 @@ package org.jnode.test.shell.syntax;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.util.ArrayList;
@@ -35,6 +37,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import org.jnode.shell.Command;
 import org.jnode.shell.CommandLine;
 import org.jnode.shell.CommandThread;
 import org.jnode.shell.Completable;
@@ -42,10 +45,12 @@ import org.jnode.shell.CommandShell;
 import org.jnode.shell.DefaultInterpreter;
 import org.jnode.shell.RedirectingInterpreter;
 import org.jnode.shell.ShellException;
+import org.jnode.shell.ShellFailureException;
 import org.jnode.shell.ShellInvocationException;
 import org.jnode.shell.ShellSyntaxException;
 import org.jnode.shell.SymbolSource;
 import org.jnode.shell.ThreadExitListener;
+import org.jnode.shell.io.CommandIO;
 import org.jnode.test.shell.Cassowary;
 import org.junit.Assert;
 import org.junit.Test;
@@ -165,16 +170,24 @@ public class DefaultInterpreterSequenceTest {
         final Map<String, Integer> rcByCommand = new HashMap<String, Integer>();
         final Set<String> failing = new HashSet<String>();
         final List<String> executed = Collections.synchronizedList(new ArrayList<String>());
+        final List<String> completed = Collections.synchronizedList(new ArrayList<String>());
+        final List<CommandIO[]> invokeStreams =
+                Collections.synchronizedList(new ArrayList<CommandIO[]>());
+        final List<CommandIO[]> asyncStreams =
+                Collections.synchronizedList(new ArrayList<CommandIO[]>());
         final List<StubCommandThread> asyncThreads = new ArrayList<StubCommandThread>();
         int diagnoseCount = 0;
         String blockOn;
         CountDownLatch blockEntered;
         CountDownLatch blockRelease;
+        RuntimeException asyncRuntimeFailure;
+        ShellException asyncShellFailure;
 
         public int invoke(CommandLine cmdLine, Properties sysProps,
                           Map<String, String> env) throws ShellException {
             String name = cmdLine.getCommandName();
             executed.add(name);
+            invokeStreams.add(cmdLine.getStreams());
             if (failing.contains(name)) {
                 throw new ShellInvocationException("unknown command: " + name);
             }
@@ -187,11 +200,19 @@ public class DefaultInterpreterSequenceTest {
                     Thread.currentThread().interrupt();
                 }
             }
+            completed.add(name);
             Integer rc = rcByCommand.get(name);
             return rc == null ? 0 : rc.intValue();
         }
 
         public CommandThread invokeAsynchronous(CommandLine cmdLine) throws ShellException {
+            asyncStreams.add(cmdLine.getStreams());
+            if (asyncShellFailure != null) {
+                throw asyncShellFailure;
+            }
+            if (asyncRuntimeFailure != null) {
+                throw asyncRuntimeFailure;
+            }
             StubCommandThread thread = new StubCommandThread(this, cmdLine);
             asyncThreads.add(thread);
             return thread;
@@ -205,6 +226,49 @@ public class DefaultInterpreterSequenceTest {
     private static void awaitAsync(StubShell shell) {
         for (StubCommandThread thread : new ArrayList<StubCommandThread>(shell.asyncThreads)) {
             thread.waitFor();
+        }
+    }
+
+    private static void awaitCompleted(StubShell shell, String name) throws Exception {
+        long deadline = System.currentTimeMillis() + 2000;
+        while (!shell.completed.contains(name)) {
+            if (System.currentTimeMillis() > deadline) {
+                Assert.fail("timed out waiting for '" + name + "' to complete");
+            }
+            Thread.sleep(10);
+        }
+    }
+
+    private static void assertOutputStreamClosed(CommandIO io) throws Exception {
+        try {
+            io.getOutputStream().write('x');
+            io.getOutputStream().flush();
+            Assert.fail("expected closed output stream");
+        } catch (IOException ex) {
+        }
+    }
+
+    private static void awaitOutputStreamClosed(CommandIO io) throws Exception {
+        long deadline = System.currentTimeMillis() + 2000;
+        while (true) {
+            try {
+                io.getOutputStream().write('x');
+                io.getOutputStream().flush();
+            } catch (IOException ex) {
+                return;
+            }
+            if (System.currentTimeMillis() > deadline) {
+                Assert.fail("timed out waiting for output stream to close");
+            }
+            Thread.sleep(10);
+        }
+    }
+
+    private static void assertInputStreamClosed(CommandIO io) throws Exception {
+        try {
+            io.getInputStream().read();
+            Assert.fail("expected closed input stream");
+        } catch (IOException ex) {
         }
     }
 
@@ -486,6 +550,173 @@ public class DefaultInterpreterSequenceTest {
     @Test(expected = ShellSyntaxException.class)
     public void testAmpAfterOperatorIsError() throws Exception {
         new TestableDefault().parseExpectError("echo hi && &");
+    }
+
+    @Test
+    public void testAmpBeforeEmptyQuotedArgIsError() throws Exception {
+        TestableDefault interp = new TestableDefault();
+        String[] lines = new String[] {"echo hi & \"\"", "echo hi & ''"};
+        for (int i = 0; i < lines.length; i++) {
+            try {
+                interp.parseExpectError(lines[i]);
+                Assert.fail("expected ShellSyntaxException for '" + lines[i] + "'");
+            } catch (ShellSyntaxException ex) {
+            }
+        }
+        Assert.assertTrue(interp.backgroundAt("echo \"\" &", 0));
+        Assert.assertTrue(interp.backgroundAt("echo '' &", 0));
+    }
+
+    @Test
+    public void testRedirectingAmpBeforeEmptyQuotedArgIsError() throws Exception {
+        TestableRedirecting interp = new TestableRedirecting();
+        StubShell shell = newStub();
+        String[] lines = new String[] {"echo hi & \"\"", "echo hi & ''"};
+        for (int i = 0; i < lines.length; i++) {
+            try {
+                interp.runLine(shell, lines[i]);
+                Assert.fail("expected ShellSyntaxException for '" + lines[i] + "'");
+            } catch (ShellSyntaxException ex) {
+            }
+        }
+        Assert.assertEquals(0, shell.executed.size());
+        Assert.assertEquals(0, shell.asyncThreads.size());
+    }
+
+    @Test
+    public void testBackgroundFallbackWhenAsyncUnsupported() throws Exception {
+        assertDefaultBackgroundFallback(new UnsupportedOperationException());
+    }
+
+    @Test
+    public void testBackgroundFallbackWhenAsyncShellFailure() throws Exception {
+        assertDefaultBackgroundFallback(new ShellFailureException("unexpected internal command"));
+    }
+
+    private void assertDefaultBackgroundFallback(RuntimeException failure) throws Exception {
+        TestableDefault interp = new TestableDefault();
+        StubShell shell = newStub();
+        shell.asyncRuntimeFailure = failure;
+        shell.blockOn = "sleep";
+        shell.blockEntered = new CountDownLatch(1);
+        shell.blockRelease = new CountDownLatch(1);
+
+        int rc = interp.runLine(shell, "sleep 30 &");
+        Assert.assertEquals(0, rc);
+        Assert.assertEquals(0, shell.asyncThreads.size());
+        Assert.assertTrue(shell.blockEntered.await(2, TimeUnit.SECONDS));
+
+        rc = interp.runLine(shell, "echo still-here");
+        Assert.assertEquals(0, rc);
+        Assert.assertTrue(shell.executed.contains("echo"));
+
+        shell.blockRelease.countDown();
+        awaitCompleted(shell, "sleep");
+        Assert.assertTrue(shell.executed.contains("sleep"));
+    }
+
+    @Test
+    public void testRedirectingBackgroundFallbackWhenAsyncUnsupported() throws Exception {
+        assertRedirectingBackgroundFallback(new UnsupportedOperationException());
+    }
+
+    @Test
+    public void testRedirectingBackgroundFallbackWhenAsyncShellFailure() throws Exception {
+        assertRedirectingBackgroundFallback(new ShellFailureException("unexpected internal command"));
+    }
+
+    private void assertRedirectingBackgroundFallback(RuntimeException failure) throws Exception {
+        TestableRedirecting interp = new TestableRedirecting();
+        StubShell shell = newStub();
+        shell.asyncRuntimeFailure = failure;
+        shell.blockOn = "sleep";
+        shell.blockEntered = new CountDownLatch(1);
+        shell.blockRelease = new CountDownLatch(1);
+        File out = File.createTempFile("jnode-bg-fallback", ".txt");
+        try {
+            int rc = interp.runLine(shell, "sleep 30 > " + out.getAbsolutePath() + " &");
+            Assert.assertEquals(0, rc);
+            Assert.assertEquals(0, shell.asyncThreads.size());
+            Assert.assertTrue(shell.blockEntered.await(2, TimeUnit.SECONDS));
+            CommandIO bgOut = shell.invokeStreams.get(0)[Command.STD_OUT];
+
+            rc = interp.runLine(shell, "echo still-here");
+            Assert.assertEquals(0, rc);
+            Assert.assertTrue(shell.executed.contains("echo"));
+
+            shell.blockRelease.countDown();
+            awaitCompleted(shell, "sleep");
+            awaitOutputStreamClosed(bgOut);
+            Assert.assertTrue(out.exists());
+        } finally {
+            shell.blockRelease.countDown();
+            out.delete();
+        }
+    }
+
+    @Test
+    public void testRedirectingBackgroundRedirectionClosesStreamsOnExit() throws Exception {
+        TestableRedirecting interp = new TestableRedirecting();
+        StubShell shell = newStub();
+        File out = File.createTempFile("jnode-bg-redirect", ".txt");
+        try {
+            int rc = interp.runLine(shell, "echo hi > " + out.getAbsolutePath() + " &");
+            Assert.assertEquals(0, rc);
+            awaitAsync(shell);
+            Assert.assertEquals(1, shell.executed.size());
+            Assert.assertEquals(1, shell.asyncStreams.size());
+            assertOutputStreamClosed(shell.asyncStreams.get(0)[Command.STD_OUT]);
+            Assert.assertTrue(out.exists());
+        } finally {
+            out.delete();
+        }
+    }
+
+    @Test
+    public void testRedirectingBackgroundFailedLaunchClosesStreams() throws Exception {
+        TestableRedirecting interp = new TestableRedirecting();
+        StubShell shell = newStub();
+        shell.asyncShellFailure = new ShellInvocationException("unknown command: nosuch");
+        File in = File.createTempFile("jnode-bg-in", ".txt");
+        File out = File.createTempFile("jnode-bg-out", ".txt");
+        try {
+            try {
+                interp.runLine(shell,
+                        "nosuch < " + in.getAbsolutePath() + " > " + out.getAbsolutePath() + " &");
+                Assert.fail("expected ShellInvocationException");
+            } catch (ShellInvocationException ex) {
+            }
+            Assert.assertEquals(0, shell.executed.size());
+            Assert.assertEquals(0, shell.asyncThreads.size());
+            Assert.assertEquals(0, shell.diagnoseCount);
+            Assert.assertEquals(1, shell.asyncStreams.size());
+            assertInputStreamClosed(shell.asyncStreams.get(0)[Command.STD_IN]);
+            assertOutputStreamClosed(shell.asyncStreams.get(0)[Command.STD_OUT]);
+        } finally {
+            in.delete();
+            out.delete();
+        }
+    }
+
+    @Test
+    public void testRedirectingBackgroundRuntimeFailureClosesStreams() throws Exception {
+        TestableRedirecting interp = new TestableRedirecting();
+        StubShell shell = newStub();
+        shell.asyncRuntimeFailure = new IllegalStateException("boom");
+        File out = File.createTempFile("jnode-bg-runtime", ".txt");
+        try {
+            try {
+                interp.runLine(shell, "echo hi > " + out.getAbsolutePath() + " &");
+                Assert.fail("expected IllegalStateException");
+            } catch (IllegalStateException ex) {
+            }
+            Assert.assertEquals(0, shell.executed.size());
+            Assert.assertEquals(0, shell.asyncThreads.size());
+            Assert.assertEquals(1, shell.asyncStreams.size());
+            assertOutputStreamClosed(shell.asyncStreams.get(0)[Command.STD_OUT]);
+        } finally {
+            out.delete();
+        }
     }
 
     @Test

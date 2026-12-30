@@ -429,6 +429,14 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
             return runCommandOnPlainThread(shell, desc, opened);
         } catch (ShellFailureException ex) {
             return runCommandOnPlainThread(shell, desc, opened);
+        } catch (ShellException ex) {
+            closeOpenedStreams(opened);
+            desc.openedStreams = null;
+            throw ex;
+        } catch (RuntimeException ex) {
+            closeOpenedStreams(opened);
+            desc.openedStreams = null;
+            throw ex;
         }
         desc.thread = thread;
         List<CommandDescriptor> bgDescs = new ArrayList<CommandDescriptor>(1);
@@ -447,19 +455,25 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
 
     private int runCommandOnPlainThread(final CommandShell shell, final CommandDescriptor desc,
             final List<CommandIO> opened) {
-        Thread thread = new Thread(new Runnable() {
-            public void run() {
-                try {
-                    shell.invoke(desc.commandLine, null, null);
-                } catch (Throwable ex) {
-                    shell.diagnose(ex, desc.commandLine);
-                } finally {
-                    closeOpenedStreams(opened);
-                    desc.openedStreams = null;
+        try {
+            Thread thread = new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        shell.invoke(desc.commandLine, null, null);
+                    } catch (Throwable ex) {
+                        shell.diagnose(ex, desc.commandLine);
+                    } finally {
+                        closeOpenedStreams(opened);
+                        desc.openedStreams = null;
+                    }
                 }
-            }
-        }, "background:" + desc.commandLine.getCommandName());
-        thread.start();
+            }, "background:" + desc.commandLine.getCommandName());
+            thread.start();
+        } catch (RuntimeException ex) {
+            closeOpenedStreams(opened);
+            desc.openedStreams = null;
+            throw ex;
+        }
         return 0;
     }
 

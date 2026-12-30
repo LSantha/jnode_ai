@@ -159,7 +159,7 @@ public class DefaultInterpreter implements CommandInterpreter {
         while (tokenizer.hasNext()) {
             CommandLine.Token t = tokenizer.next();
             // Skip the empty token that a trailing '#...' comment produces.
-            if (t.text.length() > 0) {
+            if (!isCommentToken(t)) {
                 last = t;
             }
         }
@@ -263,11 +263,15 @@ public class DefaultInterpreter implements CommandInterpreter {
         return 0;
     }
 
+    protected static boolean isCommentToken(CommandLine.Token token) {
+        return token.text.length() == 0 && token.tokenType == LITERAL;
+    }
+
     protected static boolean hasRemainingToken(Tokenizer tokenizer) {
         int saved = tokenizer.tell();
         boolean found = false;
         while (tokenizer.hasNext()) {
-            if (tokenizer.next().text.length() > 0) {
+            if (!isCommentToken(tokenizer.next())) {
                 found = true;
                 break;
             }
