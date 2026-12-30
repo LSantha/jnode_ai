@@ -87,7 +87,15 @@ public class TaskBar extends JPanel {
         layout.setVgap(0);
         setLayout(layout);
         setBorder(new BevelBorder(BevelBorder.RAISED));
-        startButton = new JButton("JNode", new ImageIcon(Desktop.loadImage("jnode_icon.png")));
+        startButton = new JButton("JNode", new ImageIcon(Desktop.loadImage("jnode_icon.png"))) {
+            @Override
+            protected void paintComponent(java.awt.Graphics g) {
+                super.paintComponent(g);
+                // Crisp 1px outline (see WindowBar.FrameWrapper).
+                g.setColor(new java.awt.Color(0x545454));
+                g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
+            }
+        };
         startButton.setToolTipText("JNode Menu");
 
         add(startButton, BorderLayout.WEST);
