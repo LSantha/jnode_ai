@@ -561,9 +561,13 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
     }
 
     private void stackTrace(Throwable ex) {
+        stackTrace(ex, errPW);
+    }
+
+    private void stackTrace(Throwable ex, PrintWriter pw) {
         log.error(ex.getMessage(), ex);
         if (this.debugEnabled) {
-            ex.printStackTrace(errPW);
+            ex.printStackTrace(pw);
         }
     }
     
@@ -1069,6 +1073,20 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
      * @param cmdLine the command line in which it occurred, or {@code null}
      */
     public void diagnose(Throwable ex, CommandLine cmdLine) {
+        PrintWriter pw = errPW;
+        if (cmdLine != null) {
+            try {
+                CommandIO cmdErr = cmdLine.getStreams()[Command.STD_ERR];
+                if (cmdErr != null) {
+                    PrintWriter cmdPw = resolveStream(cmdErr).getPrintWriter();
+                    if (cmdPw != null) {
+                        pw = cmdPw;
+                    }
+                }
+            } catch (RuntimeException ex2) {
+                pw = errPW;
+            }
+        }
         if (ex instanceof CommandSyntaxException) {
             try {
                 List<Context> argErrors = ((CommandSyntaxException) ex).getArgErrors();
@@ -1077,7 +1095,7 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
                     // in the tree are explored.  The following assumes that errors
                     // produced when we get farthest along in the token stream are most
                     // likely to be the "real" errors.
-                    errPW.println("Command syntax error(s): ");
+                    pw.println("Command syntax error(s): ");
                     int rightmostPos = 0;
                     for (Context context : argErrors) {
                         if (context.sourcePos > rightmostPos) {
@@ -1089,31 +1107,31 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
                             continue;
                         }
                         if (context.token != null) {
-                            errPW.println("   " + context.exception.getMessage() + ": " +
+                            pw.println("   " + context.exception.getMessage() + ": " +
                                     context.token.text);
                         } else {
-                            errPW.println("   " + context.exception.getMessage() + ": " +
+                            pw.println("   " + context.exception.getMessage() + ": " +
                                     context.syntax.format());
                         }
                     }
                 } else {
-                    errPW.println("Command syntax error: " + ex.getMessage());
+                    pw.println("Command syntax error: " + ex.getMessage());
                 }
                 if (cmdLine != null) {
                     Help help = HelpFactory.getHelpFactory().getHelp(
                             cmdLine.getCommandName(), cmdLine.getCommandInfo());
-                    help.usage(errPW);
+                    help.usage(pw);
                 }
             } catch (HelpException e) {
-                errPW.println("Exception while trying to get the command usage");
-                stackTrace(ex);
+                pw.println("Exception while trying to get the command usage");
+                stackTrace(ex, pw);
             }
         } else if (ex instanceof Exception) {
-            errPW.println("Exception in command: " + ex.getMessage());
-            stackTrace(ex);
+            pw.println("Exception in command: " + ex.getMessage());
+            stackTrace(ex, pw);
         } else {
-            errPW.println("Fatal error in command: " + ex.getMessage());
-            stackTrace(ex);
+            pw.println("Fatal error in command: " + ex.getMessage());
+            stackTrace(ex, pw);
         }
     }
 }

@@ -199,19 +199,25 @@ final class FileSystemMounter implements DeviceListener {
     /**
      * Mount the filesystem on the given device.
      */
-    final void asyncDeviceStarted(Device device) {
-        try {
-            if (device.isStarted()) {
-                final FSBlockDeviceAPI api = device.getAPI(FSBlockDeviceAPI.class);
-                final boolean readOnly = false; // TODO: read from config
-                if (device.implementsAPI(RemovableDeviceAPI.class)) {
-                    tryToMount(device, api, true, readOnly);
-                } else {
-                    tryToMount(device, api, false, readOnly);
+    final void asyncDeviceStarted(final Device device) {
+        final Thread thread = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    if (device.isStarted()) {
+                        final FSBlockDeviceAPI api = device.getAPI(FSBlockDeviceAPI.class);
+                        final boolean readOnly = false; // TODO: read from config
+                        if (device.implementsAPI(RemovableDeviceAPI.class)) {
+                            tryToMount(device, api, true, readOnly);
+                        } else {
+                            tryToMount(device, api, false, readOnly);
+                        }
+                    }
+                } catch (ApiNotFoundException ex) {
+                    // Just ignore this device.
                 }
             }
-        } catch (ApiNotFoundException ex) {
-            // Just ignore this device.
-        }
+        }, "fs-mounter-" + device.getId());
+        thread.setDaemon(true);
+        thread.start();
     }
 }

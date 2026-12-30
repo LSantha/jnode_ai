@@ -86,6 +86,22 @@ public class RawKeyboardReaderTest {
     }
 
     @Test(timeout = 5000)
+    public void testPumpStopsWhenPortResourceReleased() throws Exception {
+        final ReleasedSerialPort port = new ReleasedSerialPort();
+        final TestConsole console = new TestConsole();
+        new RawKeyboardReader(port, console.getConsole());
+
+        long deadline = System.currentTimeMillis() + 5000;
+        while (port.getReadCalls() == 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        Thread.sleep(250);
+
+        assertEquals("pump kept retrying a released serial port",
+                1, port.getReadCalls());
+    }
+
+    @Test(timeout = 5000)
     public void testControlKeyDeliveredAfterOutOfMemoryError() throws Exception {
         final CapturingAppender appender = new CapturingAppender();
         final Logger logger = Logger.getLogger(RawKeyboardReader.class);
@@ -262,6 +278,22 @@ public class RawKeyboardReaderTest {
                 public void close() {
                 }
             };
+        }
+    }
+
+    private static final class ReleasedSerialPort extends StubSerialPort {
+
+        private int readCalls;
+
+        public int readSingle() {
+            synchronized (this) {
+                readCalls++;
+            }
+            throw new IndexOutOfBoundsException("Resource is released");
+        }
+
+        synchronized int getReadCalls() {
+            return readCalls;
         }
     }
 
