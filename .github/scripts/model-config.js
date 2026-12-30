@@ -49,10 +49,14 @@ const DEFAULT_VARIANT = "high";
 // coding is the workhorse: every ticket's DEV turn and every /oc fix, and the
 // review role is deliberately a different model, so the work is checked by
 // something other than what wrote it. History of this slot, newest first:
-//   - crux-alpha-free at max (from 2026-12-31): the maintainer's pick, on the
-//     opencode provider at the top of its effort ladder. The checker roles
-//     run particle-1 (free) via the OpenRouter endpoint so writer and checker
-//     are different model families and no longer share the opencode free quota.
+//   - deepseek-v4.1-flash-free at max (from 2026-12-31): crux-alpha-free was
+//     first choice but the opencode gateway geo-blocks it from the GitHub
+//     runner (403 RegionError), and muse-ember is out of quota; deepseek is
+//     the known-good runner-reachable fallback. The checker roles run
+//     particle-1 (free) via OpenRouter, so writer and checker remain
+//     different families and do not share the opencode free quota.
+//   - crux-alpha-free at max (2026-12-31, not deployable from CI): geo-blocked
+//     on the GitHub runner with 403 "not available in your country".
 //   - muse-ember-1.1-free at max (from 2026-12-28): the free Muse Ember 1.1 on
 //     the opencode provider, at the highest effort level its endpoint offers
 //     (probed live: minimal/low/medium/high/xhigh/max are accepted, bogus and
@@ -107,7 +111,7 @@ const DEFAULT_VARIANT = "high";
 //     below posts a review on another known model without editing this file,
 //     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
-  coding: "opencode/crux-alpha-free",
+  coding: "opencode/deepseek-v4.1-flash-free",
   review: "openrouter/particle-ai/particle-1:free",
   triage: "openrouter/particle-ai/particle-1:free",
   // Live validation runs after review approval on tickets that need a real
