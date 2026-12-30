@@ -79,7 +79,11 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
             // Preserve the historical single-pipeline contract: ShellException
             // failures propagate to the caller.  Only multi-pipeline sequences
             // convert failures to rc == 1 for '&&' / '||' / ';' semantics.
-            return runSequence(shell, sequence.get(0).pipeline);
+            SequenceDescriptor seq = sequence.get(0);
+            if (seq.background) {
+                return runSequenceInBackground(shell, seq.pipeline);
+            }
+            return runSequence(shell, seq.pipeline);
         }
         int rc = 0;
         for (int i = 0; i < sequence.size(); i++) {
@@ -94,7 +98,11 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                 // ';' always executes
             }
             try {
-                rc = runSequence(shell, seq.pipeline);
+                if (seq.background) {
+                    rc = runSequenceInBackground(shell, seq.pipeline);
+                } else {
+                    rc = runSequence(shell, seq.pipeline);
+                }
             } catch (ShellControlException ex) {
                 throw ex;
             } catch (ShellException ex) {
@@ -175,7 +183,8 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
      * Completer for the filename.)
      * <p>
      * The input is parsed as a sequence of pipelines separated by '&&', '||' and
-     * ';' operators with POSIX shell compatible semantics.  Each pipeline is a
+     * ';' operators with POSIX shell compatible semantics; a trailing standalone
+     * '&' marks the last pipeline as a background pipeline.  Each pipeline is a
      * sequence of commands separated by '|' with optional '&lt;' / '&gt;'
      * redirections on each command.  Unless we are completing, the argument
      * tokens of each command have their pathname patterns expanded (see
@@ -245,8 +254,13 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                         pipelineTerminator = token.text;
                         break;
                     } else if (AMP.equals(token.text)) {
-                        throw new ShellSyntaxException(
-                                "unsupported '&': use '&&' for conditional execution");
+                        if (hasRemainingToken(tokenizer)) {
+                            throw new ShellSyntaxException(
+                                    "unsupported '&' in middle of a command: " +
+                                    "'&' is only supported at the end of a command line");
+                        }
+                        pipelineTerminator = token.text;
+                        break;
                     } else {
                         throw new ShellSyntaxException(
                                 "unrecognized symbol: '" + token.text + "'");
@@ -262,7 +276,13 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                     completing ? argVec : expandPathPatterns(argVec), null);
             currentPipeline.add(new CommandDescriptor(cl, from, to, pipeTo));
             if (pipelineTerminator != null) {
-                sequence.add(new SequenceDescriptor(currentPipeline, pendingOp));
+                boolean background = AMP.equals(pipelineTerminator);
+                sequence.add(new SequenceDescriptor(currentPipeline, pendingOp, background));
+                if (background) {
+                    currentPipeline = new ArrayList<CommandDescriptor>();
+                    trailingSequenceOp = true;
+                    break;
+                }
                 pendingOp = pipelineTerminator;
                 currentPipeline = new ArrayList<CommandDescriptor>();
                 if (!tokenizer.hasNext()) {
@@ -321,41 +341,74 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
         return token;
     }
 
-    private int runCommand(CommandShell shell, CommandDescriptor desc)
-        throws ShellException {
+    private CommandIO[] openCommandStreams(CommandDescriptor desc, List<CommandIO> opened)
+        throws ShellInvocationException {
         CommandIO in = CommandLine.DEFAULT_STDIN;
         CommandIO out = CommandLine.DEFAULT_STDOUT;
         CommandIO err = CommandLine.DEFAULT_STDERR;
         try {
-            try {
-                if (desc.fromFileName != null) {
-                    in = new CommandInput(new FileInputStream(desc.fromFileName.text));
+            if (desc.fromFileName != null) {
+                in = new CommandInput(new FileInputStream(desc.fromFileName.text));
+                if (opened != null) {
+                    opened.add(in);
                 }
-            } catch (IOException ex) {
-                throw new ShellInvocationException("cannot open '" +
-                        desc.fromFileName.text + "': " + ex.getMessage(), ex);
             }
-            try {
-                if (desc.toFileName != null) {
-                    out = new CommandOutput(new FileOutputStream(desc.toFileName.text));
+        } catch (IOException ex) {
+            closeOpenedStreams(opened);
+            throw new ShellInvocationException("cannot open '" +
+                    desc.fromFileName.text + "': " + ex.getMessage(), ex);
+        }
+        try {
+            if (desc.toFileName != null) {
+                out = new CommandOutput(new FileOutputStream(desc.toFileName.text));
+                if (opened != null) {
+                    opened.add(out);
                 }
-            } catch (IOException ex) {
-                throw new ShellInvocationException("cannot open '" +
-                        desc.toFileName.text + "': " + ex.getMessage(), ex);
             }
-            desc.commandLine.setStreams(new CommandIO[] {in, out, err, CommandLine.DEFAULT_STDERR});
+        } catch (IOException ex) {
+            closeOpenedStreams(opened);
+            throw new ShellInvocationException("cannot open '" +
+                    desc.toFileName.text + "': " + ex.getMessage(), ex);
+        }
+        return new CommandIO[] {in, out, err, CommandLine.DEFAULT_STDERR};
+    }
+
+    private static void closeOpenedStreams(List<CommandIO> streams) {
+        if (streams == null) {
+            return;
+        }
+        for (CommandIO stream : streams) {
+            try {
+                stream.close();
+            } catch (IOException ex) {
+                // squash
+            }
+        }
+    }
+
+    private static void closePipelineStreams(List<CommandDescriptor> descs) {
+        for (CommandDescriptor desc : descs) {
+            closeOpenedStreams(desc.openedStreams);
+        }
+    }
+
+    private int runCommand(CommandShell shell, CommandDescriptor desc)
+        throws ShellException {
+        CommandIO[] ios = openCommandStreams(desc, null);
+        try {
+            desc.commandLine.setStreams(ios);
             return shell.invoke(desc.commandLine, null, null);
         } finally {
             try {
                 if (desc.fromFileName != null) {
-                    in.close();
+                    ios[Command.STD_IN].close();
                 }
             } catch (IOException ex) {
                 // squash
             }
             try {
-                if (desc.toFileName != null && out != null) {
-                    out.close();
+                if (desc.toFileName != null) {
+                    ios[Command.STD_OUT].close();
                 }
             } catch (IOException ex) {
                 // squash
@@ -363,94 +416,193 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
         }
     }
 
+    private int runCommandInBackground(final CommandShell shell, final CommandDescriptor desc)
+        throws ShellException {
+        final List<CommandIO> opened = new ArrayList<CommandIO>(2);
+        CommandIO[] ios = openCommandStreams(desc, opened);
+        desc.openedStreams = opened;
+        desc.commandLine.setStreams(ios);
+        CommandThread thread;
+        try {
+            thread = shell.invokeAsynchronous(desc.commandLine);
+        } catch (UnsupportedOperationException ex) {
+            return runCommandOnPlainThread(shell, desc, opened);
+        } catch (ShellFailureException ex) {
+            return runCommandOnPlainThread(shell, desc, opened);
+        }
+        desc.thread = thread;
+        List<CommandDescriptor> bgDescs = new ArrayList<CommandDescriptor>(1);
+        bgDescs.add(desc);
+        try {
+            thread.start(backgroundExitListener(bgDescs));
+        } catch (ShellException ex) {
+            closeOpenedStreams(opened);
+            throw ex;
+        } catch (RuntimeException ex) {
+            closeOpenedStreams(opened);
+            throw ex;
+        }
+        return 0;
+    }
+
+    private int runCommandOnPlainThread(final CommandShell shell, final CommandDescriptor desc,
+            final List<CommandIO> opened) {
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    shell.invoke(desc.commandLine, null, null);
+                } catch (Throwable ex) {
+                    shell.diagnose(ex, desc.commandLine);
+                } finally {
+                    closeOpenedStreams(opened);
+                    desc.openedStreams = null;
+                }
+            }
+        }, "background:" + desc.commandLine.getCommandName());
+        thread.start();
+        return 0;
+    }
+
+    private int runSequenceInBackground(CommandShell shell, List<CommandDescriptor> commands)
+        throws ShellException {
+        int len = commands.size();
+        if (len == 0) {
+            return 0;
+        } else if (len == 1) {
+            return runCommandInBackground(shell, commands.get(0));
+        }
+        try {
+            createPipelineThreads(shell, commands);
+        } catch (ShellException ex) {
+            closePipelineStreams(commands);
+            throw ex;
+        } catch (RuntimeException ex) {
+            closePipelineStreams(commands);
+            throw ex;
+        }
+        ThreadExitListener listener = backgroundExitListener(commands);
+        try {
+            for (CommandDescriptor desc : commands) {
+                desc.thread.start(listener);
+            }
+        } catch (ShellException ex) {
+            closePipelineStreams(commands);
+            throw ex;
+        } catch (RuntimeException ex) {
+            closePipelineStreams(commands);
+            throw ex;
+        }
+        return 0;
+    }
+
+    private ThreadExitListener backgroundExitListener(final List<CommandDescriptor> descs) {
+        return new ThreadExitListener() {
+            public void notifyThreadExited(CommandThread thread) {
+                for (CommandDescriptor desc : descs) {
+                    if (thread == desc.thread) {
+                        closeOpenedStreams(desc.openedStreams);
+                        desc.openedStreams = null;
+                        break;
+                    }
+                }
+            }
+        };
+    }
+
+    private void createPipelineThreads(CommandShell shell,
+            List<CommandDescriptor> descs) throws ShellException {
+        int nosStages = descs.size();
+        // Create all the threads for the pipeline, wiring up their input
+        // and output streams.
+        int stageNo = 0;
+        PipedOutputStream pipeOut = null;
+        for (CommandDescriptor desc : descs) {
+            CommandIO in = CommandLine.DEFAULT_STDIN;
+            CommandIO out = CommandLine.DEFAULT_STDOUT;
+            CommandIO err = CommandLine.DEFAULT_STDERR;
+            desc.openedStreams = new ArrayList<CommandIO>(2);
+            try {
+                // redirect from
+                if (desc.fromFileName != null) {
+                    in = new CommandInput(new FileInputStream(desc.fromFileName.text));
+                    desc.openedStreams.add(in);
+                }
+            } catch (IOException ex) {
+                throw new ShellInvocationException("cannot open '" +
+                        desc.fromFileName.text + "': " + ex.getMessage(), ex);
+            }
+            try {
+                // redirect to
+                if (desc.toFileName != null) {
+                    out = new CommandOutput(new FileOutputStream(desc.toFileName.text));
+                    desc.openedStreams.add(out);
+                }
+            } catch (IOException ex) {
+                throw new ShellInvocationException("cannot open '" +
+                        desc.toFileName.text + "': " + ex.getMessage(), ex);
+            }
+            if (stageNo > 0) {
+                // pipe from
+                if (pipeOut != null) {
+                    // the previous stage is sending stdout to the pipe
+                    if (in == CommandLine.DEFAULT_STDIN) {
+                        // this stage is going to read from the pipe
+                        PipedInputStream pipeIn = new PipedInputStream();
+                        try {
+                            pipeIn.connect(pipeOut);
+                        } catch (IOException ex) {
+                            throw new ShellInvocationException(
+                                    "Problem connecting pipe", ex);
+                        }
+                        in = new CommandInput(pipeIn);
+                        desc.openedStreams.add(in);
+                    } else {
+                        // this stage has redirected stdin from a file ...
+                        // so go back and replace the previous stage's 
+                        // pipeOut with devnull
+                        CommandDescriptor prev = descs.get(stageNo - 1);
+                        CommandIO[] prevIOs = prev.commandLine.getStreams();
+                        try {
+                            pipeOut.close();
+                        } catch (IOException ex) {
+                            // squash
+                        }
+                        prevIOs[Command.STD_OUT] = CommandLine.DEVNULL;
+                    }
+                } else {
+                    // the previous stage has explicitly redirected stdout
+                    if (in == CommandLine.DEFAULT_STDIN) {
+                        // this stage hasn't redirected stdin, so we need to
+                        // give it a NullInputStream to suck on.
+                        in = CommandLine.DEVNULL;
+                    }
+                }
+            }
+            if (stageNo < nosStages - 1) {
+                // this stage is not the last one, and it hasn't redirected
+                // its stdout, so it will write to a pipe
+                if (out == CommandLine.DEFAULT_STDOUT) {
+                    pipeOut = new PipedOutputStream();
+                    out = new CommandOutput(new PrintStream(pipeOut));
+                    desc.openedStreams.add(out);
+                }
+            }
+            desc.commandLine.setStreams(new CommandIO[] {in, out, err, CommandLine.DEFAULT_STDERR});
+            try {
+                desc.thread = shell.invokeAsynchronous(desc.commandLine);
+            } catch (UnsupportedOperationException ex) {
+                throw new ShellInvocationException(
+                        "The current invoker does not support pipelines", ex);
+            }
+            stageNo++;
+        }
+    }
+
     private synchronized int runPipeline(CommandShell shell,
             List<CommandDescriptor> descs) throws ShellException {
         int nosStages = descs.size();
         try {
-            // Create all the threads for the pipeline, wiring up their input
-            // and output streams.
-            int stageNo = 0;
-            PipedOutputStream pipeOut = null;
-            for (CommandDescriptor desc : descs) {
-                CommandIO in = CommandLine.DEFAULT_STDIN;
-                CommandIO out = CommandLine.DEFAULT_STDOUT;
-                CommandIO err = CommandLine.DEFAULT_STDERR;
-                desc.openedStreams = new ArrayList<CommandIO>(2);
-                try {
-                    // redirect from
-                    if (desc.fromFileName != null) {
-                        in = new CommandInput(new FileInputStream(desc.fromFileName.text));
-                        desc.openedStreams.add(in);
-                    }
-                } catch (IOException ex) {
-                    throw new ShellInvocationException("cannot open '" +
-                            desc.fromFileName.text + "': " + ex.getMessage(), ex);
-                }
-                try {
-                    // redirect to
-                    if (desc.toFileName != null) {
-                        out = new CommandOutput(new FileOutputStream(desc.toFileName.text));
-                        desc.openedStreams.add(out);
-                    }
-                } catch (IOException ex) {
-                    throw new ShellInvocationException("cannot open '" +
-                            desc.toFileName.text + "': " + ex.getMessage(), ex);
-                }
-                if (stageNo > 0) {
-                    // pipe from
-                    if (pipeOut != null) {
-                        // the previous stage is sending stdout to the pipe
-                        if (in == CommandLine.DEFAULT_STDIN) {
-                            // this stage is going to read from the pipe
-                            PipedInputStream pipeIn = new PipedInputStream();
-                            try {
-                                pipeIn.connect(pipeOut);
-                            } catch (IOException ex) {
-                                throw new ShellInvocationException(
-                                        "Problem connecting pipe", ex);
-                            }
-                            in = new CommandInput(pipeIn);
-                            desc.openedStreams.add(in);
-                        } else {
-                            // this stage has redirected stdin from a file ...
-                            // so go back and replace the previous stage's 
-                            // pipeOut with devnull
-                            CommandDescriptor prev = descs.get(stageNo - 1);
-                            CommandIO[] prevIOs = prev.commandLine.getStreams();
-                            try {
-                                pipeOut.close();
-                            } catch (IOException ex) {
-                                // squash
-                            }
-                            prevIOs[Command.STD_OUT] = CommandLine.DEVNULL;
-                        }
-                    } else {
-                        // the previous stage has explicitly redirected stdout
-                        if (in == CommandLine.DEFAULT_STDIN) {
-                            // this stage hasn't redirected stdin, so we need to
-                            // give it a NullInputStream to suck on.
-                            in = CommandLine.DEVNULL;
-                        }
-                    }
-                }
-                if (stageNo < nosStages - 1) {
-                    // this stage is not the last one, and it hasn't redirected
-                    // its stdout, so it will write to a pipe
-                    if (out == CommandLine.DEFAULT_STDOUT) {
-                        pipeOut = new PipedOutputStream();
-                        out = new CommandOutput(new PrintStream(pipeOut));
-                        desc.openedStreams.add(out);
-                    }
-                }
-                desc.commandLine.setStreams(new CommandIO[] {in, out, err, CommandLine.DEFAULT_STDERR});
-                try {
-                    desc.thread = shell.invokeAsynchronous(desc.commandLine);
-                } catch (UnsupportedOperationException ex) {
-                    throw new ShellInvocationException(
-                            "The current invoker does not support pipelines", ex);
-                }
-                stageNo++;
-            }
+            createPipelineThreads(shell, descs);
 
             currentDescriptors = descs;
             threadsLeft = descs.size();
@@ -472,17 +624,7 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
             return descs.get(nosStages - 1).thread.getReturnCode();
         } finally {
             // Close any remaining streams.
-            for (CommandDescriptor desc : descs) {
-                if (desc.openedStreams != null) {
-                    for (CommandIO stream : desc.openedStreams) {
-                        try {
-                            stream.close();
-                        } catch (IOException ex) {
-                            // squash
-                        }
-                    }
-                }
-            }
+            closePipelineStreams(descs);
             // TODO deal with any left over threads
         }
     }
@@ -545,10 +687,17 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
     private static class SequenceDescriptor {
         public final List<CommandDescriptor> pipeline;
         public final String operatorBefore;
+        public final boolean background;
 
         public SequenceDescriptor(List<CommandDescriptor> pipeline, String operatorBefore) {
+            this(pipeline, operatorBefore, false);
+        }
+
+        public SequenceDescriptor(List<CommandDescriptor> pipeline, String operatorBefore,
+                boolean background) {
             this.pipeline = pipeline;
             this.operatorBefore = operatorBefore;
+            this.background = background;
         }
     }
 }
