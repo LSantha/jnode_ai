@@ -559,9 +559,13 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
     }
 
     private void stackTrace(Throwable ex) {
+        stackTrace(ex, errPW);
+    }
+
+    private void stackTrace(Throwable ex, PrintWriter pw) {
         log.error(ex.getMessage(), ex);
         if (this.debugEnabled) {
-            ex.printStackTrace(errPW);
+            ex.printStackTrace(pw);
         }
     }
     
@@ -1092,14 +1096,14 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
                 }
             } catch (HelpException e) {
                 pw.println("Exception while trying to get the command usage");
-                stackTrace(ex);
+                stackTrace(ex, pw);
             }
         } else if (ex instanceof Exception) {
             pw.println("Exception in command: " + ex.getMessage());
-            stackTrace(ex);
+            stackTrace(ex, pw);
         } else {
             pw.println("Fatal error in command: " + ex.getMessage());
-            stackTrace(ex);
+            stackTrace(ex, pw);
         }
     }
 }

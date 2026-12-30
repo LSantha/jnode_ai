@@ -26,17 +26,21 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
 import org.jnode.shell.Command;
 import org.jnode.shell.CommandLine;
+import org.jnode.shell.CommandThread;
 import org.jnode.shell.DefaultInterpreter;
 import org.jnode.shell.RedirectingInterpreter;
 import org.jnode.shell.ShellException;
 import org.jnode.shell.ShellInvocationException;
 import org.jnode.shell.ShellSyntaxException;
 import org.jnode.shell.SymbolSource;
+import org.jnode.shell.ThreadExitListener;
 import org.jnode.shell.io.CommandIO;
 import org.jnode.shell.io.CommandOutput;
 import org.junit.Assert;
@@ -111,6 +115,68 @@ public class FdRedirectTest {
             } catch (Exception ex) {
                 throw new RuntimeException(ex);
             }
+        }
+    }
+
+    private static class FakeCommandThread implements CommandThread {
+        private final PipelineCapturingShell shell;
+        private final CommandLine cmdLine;
+        private int returnCode;
+        private Throwable terminatingException;
+
+        FakeCommandThread(PipelineCapturingShell shell, CommandLine cmdLine) {
+            this.shell = shell;
+            this.cmdLine = cmdLine;
+        }
+
+        public void start(ThreadExitListener listener) throws ShellInvocationException {
+            try {
+                returnCode = shell.invoke(cmdLine, null, null);
+            } catch (ShellException ex) {
+                terminatingException = ex;
+                throw new ShellInvocationException(ex.getMessage(), ex);
+            } finally {
+                if (listener != null && terminatingException == null) {
+                    listener.notifyThreadExited(this);
+                }
+            }
+        }
+
+        public int getReturnCode() {
+            return returnCode;
+        }
+
+        public Throwable getTerminatingException() {
+            return terminatingException;
+        }
+
+        public boolean isAlive() {
+            return false;
+        }
+
+        public void stop(ThreadDeath threadDeath) {
+        }
+
+        public void waitFor() throws ShellInvocationException {
+        }
+    }
+
+    private static class PipelineCapturingShell extends CapturingShell {
+        final List<CommandLine> capturedList = new ArrayList<CommandLine>();
+        final List<String> stdinTexts = new ArrayList<String>();
+
+        @Override
+        public int invoke(CommandLine cmdLine, Properties sysProps,
+                          Map<String, String> env) throws ShellException {
+            int rc = super.invoke(cmdLine, sysProps, env);
+            capturedList.add(cmdLine);
+            stdinTexts.add(stdinText);
+            return rc;
+        }
+
+        @Override
+        public CommandThread invokeAsynchronous(CommandLine cmdLine) {
+            return new FakeCommandThread(this, cmdLine);
         }
     }
 
@@ -425,6 +491,66 @@ public class FdRedirectTest {
                         errStream, CommandLine.DEFAULT_STDERR});
         new TestShell().diagnose(new ShellInvocationException("boom"), cmdLine);
         errStream.flush();
-        Assert.assertTrue(baos.toString("UTF-8").contains("boom"));
+        String diagnosed = baos.toString("UTF-8");
+        Assert.assertTrue(diagnosed.contains("Exception in command: boom"));
+        Assert.assertTrue(diagnosed.contains("ShellInvocationException: boom"));
+        Assert.assertTrue(diagnosed.contains("\n\tat "));
+    }
+
+    @Test
+    public void testPipelineStderrDupToStdoutGoesToPipe() throws Exception {
+        PipelineCapturingShell shell = new PipelineCapturingShell();
+        new TestableRedirecting().runLine(shell, "echo hi 2>&1 | cat");
+        Assert.assertEquals(2, shell.capturedList.size());
+        CommandIO[] first = shell.capturedList.get(0).getStreams();
+        Assert.assertNotSame(CommandLine.DEFAULT_STDOUT, first[Command.STD_OUT]);
+        Assert.assertSame(first[Command.STD_OUT], first[Command.STD_ERR]);
+        String piped = shell.stdinTexts.get(1);
+        Assert.assertNotNull(piped);
+        Assert.assertTrue(piped.contains("OUT\n"));
+        Assert.assertTrue(piped.contains("ERR\n"));
+    }
+
+    @Test
+    public void testPipelineStderrDupBeforeStdoutRedirectGoesToPipe() throws Exception {
+        setUp();
+        try {
+            File outFile = new File(workDir, "out.txt");
+            PipelineCapturingShell shell = new PipelineCapturingShell();
+            new TestableRedirecting().runLine(shell,
+                    "echo hi 2>&1 >" + outFile.getAbsolutePath() + " | cat");
+            Assert.assertEquals(2, shell.capturedList.size());
+            CommandIO[] first = shell.capturedList.get(0).getStreams();
+            Assert.assertNotSame(CommandLine.DEFAULT_STDOUT, first[Command.STD_ERR]);
+            Assert.assertNotSame(CommandLine.DEFAULT_STDOUT, first[Command.STD_OUT]);
+            Assert.assertNotSame(first[Command.STD_OUT], first[Command.STD_ERR]);
+            Assert.assertEquals("OUT\n", readFile(outFile));
+            String piped = shell.stdinTexts.get(1);
+            Assert.assertNotNull(piped);
+            Assert.assertEquals("ERR\n", piped);
+        } finally {
+            tearDown();
+        }
+    }
+
+    @Test
+    public void testPipelineStdoutRedirectThenStderrDupStaysInFile() throws Exception {
+        setUp();
+        try {
+            File outFile = new File(workDir, "both.txt");
+            PipelineCapturingShell shell = new PipelineCapturingShell();
+            new TestableRedirecting().runLine(shell,
+                    "echo hi >" + outFile.getAbsolutePath() + " 2>&1 | cat");
+            Assert.assertEquals(2, shell.capturedList.size());
+            CommandIO[] first = shell.capturedList.get(0).getStreams();
+            Assert.assertSame(first[Command.STD_OUT], first[Command.STD_ERR]);
+            Assert.assertSame(CommandLine.DEVNULL,
+                    shell.capturedList.get(1).getStreams()[Command.STD_IN]);
+            String content = readFile(outFile);
+            Assert.assertTrue(content.contains("OUT\n"));
+            Assert.assertTrue(content.contains("ERR\n"));
+        } finally {
+            tearDown();
+        }
     }
 }

@@ -418,9 +418,16 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
 
     private CommandIO[] applyRedirections(CommandDescriptor desc,
             List<CommandIO> openedStreams) throws ShellException {
-        CommandIO in = CommandLine.DEFAULT_STDIN;
-        CommandIO out = CommandLine.DEFAULT_STDOUT;
-        CommandIO err = CommandLine.DEFAULT_STDERR;
+        return applyRedirections(desc, openedStreams, CommandLine.DEFAULT_STDIN,
+                CommandLine.DEFAULT_STDOUT, CommandLine.DEFAULT_STDERR);
+    }
+
+    private CommandIO[] applyRedirections(CommandDescriptor desc,
+            List<CommandIO> openedStreams, CommandIO initialIn,
+            CommandIO initialOut, CommandIO initialErr) throws ShellException {
+        CommandIO in = initialIn;
+        CommandIO out = initialOut;
+        CommandIO err = initialErr;
         for (Redirection redirection : desc.redirections) {
             if (redirection.duplicate) {
                 CommandIO target = redirection.close ? CommandLine.DEVNULL
@@ -485,63 +492,72 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
             // and output streams.
             int stageNo = 0;
             PipedOutputStream pipeOut = null;
+            CommandIO prevPipeStream = null;
             for (CommandDescriptor desc : descs) {
                 desc.openedStreams = new ArrayList<CommandIO>(2);
-                CommandIO[] initialStreams = applyRedirections(desc, desc.openedStreams);
+                CommandIO pipeInStream = null;
+                CommandIO initialIn;
+                if (stageNo > 0) {
+                    if (pipeOut != null) {
+                        PipedInputStream pipeIn = new PipedInputStream();
+                        try {
+                            pipeIn.connect(pipeOut);
+                        } catch (IOException ex) {
+                            throw new ShellInvocationException(
+                                    "Problem connecting pipe", ex);
+                        }
+                        pipeInStream = new CommandInput(pipeIn);
+                        desc.openedStreams.add(pipeInStream);
+                        initialIn = pipeInStream;
+                    } else {
+                        initialIn = CommandLine.DEVNULL;
+                    }
+                } else {
+                    initialIn = CommandLine.DEFAULT_STDIN;
+                }
+                PipedOutputStream stagePipeOut = null;
+                CommandIO pipeStream = null;
+                CommandIO initialOut;
+                if (stageNo < nosStages - 1) {
+                    stagePipeOut = new PipedOutputStream();
+                    pipeStream = new CommandOutput(new PrintStream(stagePipeOut));
+                    desc.openedStreams.add(pipeStream);
+                    initialOut = pipeStream;
+                } else {
+                    initialOut = CommandLine.DEFAULT_STDOUT;
+                }
+                CommandIO[] initialStreams = applyRedirections(desc, desc.openedStreams,
+                        initialIn, initialOut, CommandLine.DEFAULT_STDERR);
                 CommandIO in = initialStreams[Command.STD_IN];
                 CommandIO out = initialStreams[Command.STD_OUT];
                 CommandIO err = initialStreams[Command.STD_ERR];
-                if (stageNo > 0) {
-                    // pipe from
-                    if (pipeOut != null) {
-                        // the previous stage is sending stdout to the pipe
-                        if (in == CommandLine.DEFAULT_STDIN) {
-                            // this stage is going to read from the pipe
-                            PipedInputStream pipeIn = new PipedInputStream();
-                            try {
-                                pipeIn.connect(pipeOut);
-                            } catch (IOException ex) {
-                                throw new ShellInvocationException(
-                                        "Problem connecting pipe", ex);
-                            }
-                            in = new CommandInput(pipeIn);
-                            desc.openedStreams.add(in);
-                        } else {
-                            // this stage has redirected stdin from a file ...
-                            // so go back and replace the previous stage's 
-                            // pipeOut with devnull
-                            CommandDescriptor prev = descs.get(stageNo - 1);
-                            CommandIO[] prevIOs = prev.commandLine.getStreams();
-                            try {
-                                pipeOut.close();
-                            } catch (IOException ex) {
-                                // squash
-                            }
-                            prevIOs[Command.STD_OUT] = CommandLine.DEVNULL;
-                        }
-                    } else {
-                        // the previous stage has explicitly redirected stdout
-                        if (in == CommandLine.DEFAULT_STDIN) {
-                            // this stage hasn't redirected stdin, so we need to
-                            // give it a NullInputStream to suck on.
-                            in = CommandLine.DEVNULL;
+                if (stageNo > 0 && pipeOut != null && in != pipeInStream) {
+                    CommandDescriptor prev = descs.get(stageNo - 1);
+                    CommandIO[] prevIOs = prev.commandLine.getStreams();
+                    try {
+                        pipeOut.close();
+                    } catch (IOException ex) {
+                        // squash
+                    }
+                    for (int i = 0; i < prevIOs.length; i++) {
+                        if (prevIOs[i] == prevPipeStream) {
+                            prevIOs[i] = CommandLine.DEVNULL;
                         }
                     }
                 }
-                if (stageNo > 0) {
-                    pipeOut = null;
-                }
+                pipeOut = null;
+                prevPipeStream = null;
                 if (stageNo < nosStages - 1) {
-                    // this stage is not the last one, and it hasn't redirected
-                    // its stdout, so it will write to a pipe
-                    if (out == CommandLine.DEFAULT_STDOUT) {
-                        pipeOut = new PipedOutputStream();
-                        CommandIO pipeStream = new CommandOutput(new PrintStream(pipeOut));
-                        desc.openedStreams.add(pipeStream);
-                        if (err == out) {
-                            err = pipeStream;
+                    if (out == pipeStream || err == pipeStream) {
+                        pipeOut = stagePipeOut;
+                        prevPipeStream = pipeStream;
+                    } else {
+                        try {
+                            stagePipeOut.close();
+                        } catch (IOException ex) {
+                            // squash
                         }
-                        out = pipeStream;
+                        desc.openedStreams.remove(pipeStream);
                     }
                 }
                 desc.commandLine.setStreams(new CommandIO[] {in, out, err, CommandLine.DEFAULT_STDERR});
