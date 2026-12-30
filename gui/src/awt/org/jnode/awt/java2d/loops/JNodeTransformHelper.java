@@ -22,7 +22,10 @@ package org.jnode.awt.java2d.loops;
 import java.awt.Composite;
 import java.awt.geom.AffineTransform;
 import java.awt.image.ColorModel;
+import java.awt.image.DataBufferInt;
+import java.awt.image.DirectColorModel;
 import java.awt.image.Raster;
+import java.awt.image.SinglePixelPackedSampleModel;
 import java.awt.image.WritableRaster;
 import sun.java2d.SurfaceData;
 import sun.java2d.loops.CompositeType;
@@ -107,12 +110,40 @@ public class JNodeTransformHelper extends TransformHelper {
             rowRight[r] = -1;
         }
 
-        int[] srcPix = new int[4];
-        int[] dstPix = new int[4];
+        // Packed-buffer fast paths: Raster.getPixel returns unpacked
+        // per-band samples and getDataElements with a caller-supplied
+        // oversized array silently leaves elements untouched on this
+        // tree's packed rasters, so neither can be trusted to yield
+        // packed pixels. Read/write the DataBufferInt directly (the
+        // only surface type pair in tree: BufImgSurfaceData sources
+        // and the INT_ARGB temp destination), with a correctly-sized
+        // getDataElements fallback for anything else.
+        final int[] srcDataArr = packedIntData(srcRaster, srcCM);
+        final int[] dstDataArr = packedIntData(dstW, dstCM);
+        final int dstStride = dstDataArr != null
+            ? ((SinglePixelPackedSampleModel) dstRaster.getSampleModel()).getScanlineStride() : 0;
+        // SinglePixelPackedSampleModel always has pixel stride 1
+        // (no getPixelStride in this classlib's SampleModel API).
+        final int dstPixelStride = 1;
+        final int dstOffset = dstDataArr != null
+            ? ((DataBufferInt) dstRaster.getDataBuffer()).getOffset() : 0;
+        final int dstMinX = dstRaster.getMinX();
+        final int dstMinY = dstRaster.getMinY();
         boolean nearest = (txtype == 1); // TYPE_NEAREST_NEIGHBOR
         int firstRow = -1;
         int lastRow = -1;
 
+        // The inverse transform maps device coordinates into the
+        // source SUBRECT's local space: (0,0) is the subrect origin
+        // (sx1,sy1 in image coordinates), per the DrawImage caller
+        // contract (its corner analysis transforms the (0,0,w,h)
+        // box). Sample image coordinates are therefore local +
+        // (sx1,sy1); srcRaster spans the full source image here
+        // (BufImgSurfaceData.getRaster ignores the subrect), and
+        // for a child raster the same absolute sample coordinates
+        // are correct in raster space.
+        final int srcW = sx2 - sx1;
+        final int srcH = sy2 - sy1;
         for (int y = dy1; y < dy2; y++) {
             int devY = y + dyoff;
             int left = -1;
@@ -121,25 +152,24 @@ public class JNodeTransformHelper extends TransformHelper {
                 int devX = x + dxoff;
                 double fx = im00 * devX + im01 * devY + im02;
                 double fy = im10 * devX + im11 * devY + im12;
-                if (fx < sx1 || fx >= sx2 || fy < sy1 || fy >= sy2) {
+                if (fx < 0.0 || fx >= srcW || fy < 0.0 || fy >= srcH) {
                     continue;
                 }
                 int argb;
                 if (nearest) {
                     int ix = (int) Math.floor(fx + 0.5);
                     int iy = (int) Math.floor(fy + 0.5);
-                    if (ix < sx1) {
-                        ix = sx1;
-                    } else if (ix >= sx2) {
-                        ix = sx2 - 1;
+                    if (ix < 0) {
+                        ix = 0;
+                    } else if (ix >= srcW) {
+                        ix = srcW - 1;
                     }
-                    if (iy < sy1) {
-                        iy = sy1;
-                    } else if (iy >= sy2) {
-                        iy = sy2 - 1;
+                    if (iy < 0) {
+                        iy = 0;
+                    } else if (iy >= srcH) {
+                        iy = srcH - 1;
                     }
-                    srcRaster.getPixel(ix, iy, srcPix);
-                    argb = srcCM.getRGB(srcPix);
+                    argb = sample(srcRaster, srcCM, srcDataArr, sx1 + ix, sy1 + iy);
                 } else {
                     // Bilinear over clamped neighbours.
                     int ix = (int) Math.floor(fx);
@@ -150,34 +180,38 @@ public class JNodeTransformHelper extends TransformHelper {
                     int iy1 = iy;
                     int ix2 = ix + 1;
                     int iy2 = iy + 1;
-                    if (ix1 < sx1) {
-                        ix1 = sx1;
-                    } else if (ix1 >= sx2) {
-                        ix1 = sx2 - 1;
+                    if (ix1 < 0) {
+                        ix1 = 0;
+                    } else if (ix1 >= srcW) {
+                        ix1 = srcW - 1;
                     }
-                    if (ix2 < sx1) {
-                        ix2 = sx1;
-                    } else if (ix2 >= sx2) {
-                        ix2 = sx2 - 1;
+                    if (ix2 < 0) {
+                        ix2 = 0;
+                    } else if (ix2 >= srcW) {
+                        ix2 = srcW - 1;
                     }
-                    if (iy1 < sy1) {
-                        iy1 = sy1;
-                    } else if (iy1 >= sy2) {
-                        iy1 = sy2 - 1;
+                    if (iy1 < 0) {
+                        iy1 = 0;
+                    } else if (iy1 >= srcH) {
+                        iy1 = srcH - 1;
                     }
-                    if (iy2 < sy1) {
-                        iy2 = sy1;
-                    } else if (iy2 >= sy2) {
-                        iy2 = sy2 - 1;
+                    if (iy2 < 0) {
+                        iy2 = 0;
+                    } else if (iy2 >= srcH) {
+                        iy2 = srcH - 1;
                     }
-                    int p00 = sample(srcRaster, srcCM, srcPix, ix1, iy1);
-                    int p10 = sample(srcRaster, srcCM, srcPix, ix2, iy1);
-                    int p01 = sample(srcRaster, srcCM, srcPix, ix1, iy2);
-                    int p11 = sample(srcRaster, srcCM, srcPix, ix2, iy2);
+                    int p00 = sample(srcRaster, srcCM, srcDataArr, sx1 + ix1, sy1 + iy1);
+                    int p10 = sample(srcRaster, srcCM, srcDataArr, sx1 + ix2, sy1 + iy1);
+                    int p01 = sample(srcRaster, srcCM, srcDataArr, sx1 + ix1, sy1 + iy2);
+                    int p11 = sample(srcRaster, srcCM, srcDataArr, sx1 + ix2, sy1 + iy2);
                     argb = blend(p00, p10, p01, p11, tx, ty);
                 }
-                dstCM.getDataElements(argb, dstPix);
-                dstW.setPixel(x, y, dstPix);
+                if (dstDataArr != null) {
+                    dstDataArr[dstOffset + (y - dstMinY) * dstStride
+                        + (x - dstMinX) * dstPixelStride] = pack(argb, (DirectColorModel) dstCM);
+                } else {
+                    dstW.setDataElements(x, y, dstCM.getDataElements(argb, null));
+                }
                 int relX = x - dx1;
                 if (left < 0 || relX < left) {
                     left = relX;
@@ -213,10 +247,75 @@ public class JNodeTransformHelper extends TransformHelper {
         }
     }
 
-    private static int sample(Raster raster, ColorModel cm,
-                              int[] pix, int x, int y) {
-        raster.getPixel(x, y, pix);
-        return cm.getRGB(pix);
+    private static int[] packedIntData(Raster raster, ColorModel cm) {
+        if ((raster.getDataBuffer() instanceof DataBufferInt)
+                && (raster.getSampleModel() instanceof SinglePixelPackedSampleModel)
+                && (cm instanceof DirectColorModel)) {
+            return ((DataBufferInt) raster.getDataBuffer()).getData();
+        }
+        return null;
+    }
+
+    private static int sample(Raster raster, ColorModel cm, int[] packedData,
+                              int x, int y) {
+        if (packedData != null) {
+            final SinglePixelPackedSampleModel sm =
+                (SinglePixelPackedSampleModel) raster.getSampleModel();
+            final int idx = ((DataBufferInt) raster.getDataBuffer()).getOffset()
+                + (y - raster.getMinY()) * sm.getScanlineStride()
+                + (x - raster.getMinX());
+            return unpack(packedData[idx], (DirectColorModel) cm);
+        }
+        // Correctly-sized element array (a caller-supplied oversized
+        // array is silently left untouched by this tree's packed
+        // rasters, and getPixel returns unpacked samples).
+        return cm.getRGB(raster.getDataElements(x, y, null));
+    }
+
+    private static int unpack(int pixel, DirectColorModel cm) {
+        final int aMask = cm.getAlphaMask();
+        final int alpha = (aMask == 0) ? 0xFF
+            : (pixel & aMask) >>> Integer.numberOfTrailingZeros(aMask);
+        final int rMask = cm.getRedMask();
+        final int gMask = cm.getGreenMask();
+        final int bMask = cm.getBlueMask();
+        final int r = (rMask == 0) ? 0
+            : (pixel & rMask) >>> Integer.numberOfTrailingZeros(rMask);
+        final int g = (gMask == 0) ? 0
+            : (pixel & gMask) >>> Integer.numberOfTrailingZeros(gMask);
+        final int b = (bMask == 0) ? 0
+            : (pixel & bMask) >>> Integer.numberOfTrailingZeros(bMask);
+        return (alpha << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private static int pack(int argb, DirectColorModel cm) {
+        int a = (argb >>> 24) & 0xFF;
+        int r = (argb >>> 16) & 0xFF;
+        int g = (argb >>> 8) & 0xFF;
+        int b = argb & 0xFF;
+        if (cm.isAlphaPremultiplied() && (a != 0) && (a != 0xFF)) {
+            r = (r * a + 127) / 255;
+            g = (g * a + 127) / 255;
+            b = (b * a + 127) / 255;
+        }
+        int pixel = 0;
+        final int aMask = cm.getAlphaMask();
+        if (aMask != 0) {
+            pixel |= (a << Integer.numberOfTrailingZeros(aMask)) & aMask;
+        }
+        final int rMask = cm.getRedMask();
+        if (rMask != 0) {
+            pixel |= (r << Integer.numberOfTrailingZeros(rMask)) & rMask;
+        }
+        final int gMask = cm.getGreenMask();
+        if (gMask != 0) {
+            pixel |= (g << Integer.numberOfTrailingZeros(gMask)) & gMask;
+        }
+        final int bMask = cm.getBlueMask();
+        if (bMask != 0) {
+            pixel |= (b << Integer.numberOfTrailingZeros(bMask)) & bMask;
+        }
+        return pixel;
     }
 
     private static int blend(int p00, int p10, int p01, int p11,
