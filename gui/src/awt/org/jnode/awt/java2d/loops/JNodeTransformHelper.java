@@ -144,6 +144,28 @@ public class JNodeTransformHelper extends TransformHelper {
         // are correct in raster space.
         final int srcW = sx2 - sx1;
         final int srcH = sy2 - sy1;
+
+        // Common case: axis-aligned scale/translate (m01 == m10 == 0)
+        // on standard packed-int rasters (ARGB or RGB). Fixed-point
+        // bilinear sampling with precomputed columns, as in
+        // JNodeScaledBlit.scaleIntFixed; avoids the double math and
+        // per-sample unpack in the generic loop below.
+        if (!nearest && im01 == 0.0 && im10 == 0.0
+                && srcDataArr != null && dstDataArr != null
+                && isStandardInt(srcRaster, srcCM)
+                && isStandardInt(dstW, dstCM)
+                && (((DataBufferInt) srcRaster.getDataBuffer()).getOffset() == 0)
+                && (((DataBufferInt) dstW.getDataBuffer()).getOffset() == 0)) {
+            if (transformAxisAlignedBilinear(srcDataArr, srcRaster,
+                    (DirectColorModel) srcCM, dstDataArr, dstW,
+                    (DirectColorModel) dstCM,
+                    im00, im02, im11, im12,
+                    sx1, sy1, srcW, srcH, dx1, dy1, dx2, dy2,
+                    dxoff, dyoff, edges)) {
+                return;
+            }
+        }
+
         for (int y = dy1; y < dy2; y++) {
             int devY = y + dyoff;
             int left = -1;
@@ -245,6 +267,142 @@ public class JNodeTransformHelper extends TransformHelper {
                 }
             }
         }
+    }
+
+    private static boolean isStandardInt(Raster ras, ColorModel cm) {
+        if (!(ras.getDataBuffer() instanceof DataBufferInt)
+                || !(ras.getSampleModel() instanceof SinglePixelPackedSampleModel)
+                || !(cm instanceof DirectColorModel)) {
+            return false;
+        }
+        final DirectColorModel dcm = (DirectColorModel) cm;
+        final int aMask = dcm.getAlphaMask();
+        return !dcm.isAlphaPremultiplied()
+            && ((aMask == 0xff000000) || (aMask == 0))
+            && (dcm.getRedMask() == 0x00ff0000)
+            && (dcm.getGreenMask() == 0x0000ff00)
+            && (dcm.getBlueMask() == 0x000000ff);
+    }
+
+    private static boolean transformAxisAlignedBilinear(
+            int[] srcData, Raster srcRaster, DirectColorModel srcCM,
+            int[] dstData, WritableRaster dstRaster, DirectColorModel dstCM,
+            double im00, double im02, double im11, double im12,
+            int sx1, int sy1, int srcW, int srcH,
+            int dx1, int dy1, int dx2, int dy2,
+            int dxoff, int dyoff, int[] edges) {
+        final int width = dx2 - dx1;
+        final int height = dy2 - dy1;
+        if (width <= 0 || height <= 0) {
+            return false;
+        }
+        final int sStride = ((SinglePixelPackedSampleModel) srcRaster.getSampleModel())
+            .getScanlineStride();
+        final int dStride = ((SinglePixelPackedSampleModel) dstRaster.getSampleModel())
+            .getScanlineStride();
+        final int sMinX = srcRaster.getMinX();
+        final int sMinY = srcRaster.getMinY();
+        final int dMinX = dstRaster.getMinX();
+        final int dMinY = dstRaster.getMinY();
+        final boolean sHasAlpha = srcCM.getAlphaMask() != 0;
+        final boolean dHasAlpha = dstCM.getAlphaMask() != 0;
+        final int[] colX0 = new int[width];
+        final int[] colX1 = new int[width];
+        final int[] colW1 = new int[width];
+        final boolean[] colOk = new boolean[width];
+        for (int i = 0; i < width; i++) {
+            final double fx = im00 * (dx1 + i + dxoff) + im02;
+            if (fx < 0.0 || fx >= srcW) {
+                continue;
+            }
+            final int ix = (int) Math.floor(fx);
+            int w = (int) ((fx - ix) * 256.0 + 0.5);
+            if (w > 256) {
+                w = 256;
+            }
+            colX0[i] = sx1 + (ix < 0 ? 0 : (ix >= srcW ? srcW - 1 : ix)) - sMinX;
+            colX1[i] = sx1 + (ix + 1 < 0 ? 0 : (ix + 1 >= srcW ? srcW - 1 : ix + 1)) - sMinX;
+            colW1[i] = w;
+            colOk[i] = true;
+        }
+        int firstRow = -1;
+        int lastRow = -1;
+        final int[] rowLeft = new int[height];
+        final int[] rowRight = new int[height];
+        for (int j = 0; j < height; j++) {
+            final double fy = im11 * (dy1 + j + dyoff) + im12;
+            if (fy < 0.0 || fy >= srcH) {
+                continue;
+            }
+            final int iy = (int) Math.floor(fy);
+            int wy1 = (int) ((fy - iy) * 256.0 + 0.5);
+            if (wy1 > 256) {
+                wy1 = 256;
+            }
+            final int wy0 = 256 - wy1;
+            final int sy0 = sy1 + (iy < 0 ? 0 : (iy >= srcH ? srcH - 1 : iy)) - sMinY;
+            final int sy1c = sy1 + (iy + 1 < 0 ? 0 : (iy + 1 >= srcH ? srcH - 1 : iy + 1)) - sMinY;
+            final int sRow0 = sy0 * sStride;
+            final int sRow1 = sy1c * sStride;
+            final int dRow = (dy1 + j - dMinY) * dStride + (dx1 - dMinX);
+            int left = -1;
+            int right = -1;
+            for (int i = 0; i < width; i++) {
+                if (!colOk[i]) {
+                    continue;
+                }
+                final int wx1 = colW1[i];
+                final int wx0 = 256 - wx1;
+                final int w00 = wx0 * wy0;
+                final int w10 = wx1 * wy0;
+                final int w01 = wx0 * wy1;
+                final int w11 = wx1 * wy1;
+                final int p00 = srcData[sRow0 + colX0[i]];
+                final int p10 = srcData[sRow0 + colX1[i]];
+                final int p01 = srcData[sRow1 + colX0[i]];
+                final int p11 = srcData[sRow1 + colX1[i]];
+                final int r = (((p00 >> 16) & 0xff) * w00 + ((p10 >> 16) & 0xff) * w10
+                    + ((p01 >> 16) & 0xff) * w01 + ((p11 >> 16) & 0xff) * w11 + 32768) >> 16;
+                final int g = (((p00 >> 8) & 0xff) * w00 + ((p10 >> 8) & 0xff) * w10
+                    + ((p01 >> 8) & 0xff) * w01 + ((p11 >> 8) & 0xff) * w11 + 32768) >> 16;
+                final int b = ((p00 & 0xff) * w00 + (p10 & 0xff) * w10
+                    + (p01 & 0xff) * w01 + (p11 & 0xff) * w11 + 32768) >> 16;
+                int a = 255;
+                if (sHasAlpha) {
+                    a = (((p00 >>> 24) & 0xff) * w00 + ((p10 >>> 24) & 0xff) * w10
+                        + ((p01 >>> 24) & 0xff) * w01 + ((p11 >>> 24) & 0xff) * w11 + 32768) >> 16;
+                }
+                dstData[dRow + i] = (dHasAlpha ? (a << 24) : 0) | (r << 16) | (g << 8) | b;
+                if (left < 0) {
+                    left = i;
+                }
+                right = i + 1;
+            }
+            if (left >= 0) {
+                rowLeft[j] = left;
+                rowRight[j] = right;
+                if (firstRow < 0) {
+                    firstRow = j;
+                }
+                lastRow = j;
+            }
+        }
+        if (firstRow < 0) {
+            return true;
+        }
+        edges[0] = firstRow;
+        edges[1] = lastRow + 1;
+        int index = 2;
+        for (int j = firstRow; j <= lastRow; j++) {
+            if (rowLeft[j] >= 0 || rowRight[j] > rowLeft[j]) {
+                edges[index++] = rowLeft[j];
+                edges[index++] = rowRight[j];
+            } else {
+                edges[index++] = 0;
+                edges[index++] = 0;
+            }
+        }
+        return true;
     }
 
     private static int[] packedIntData(Raster raster, ColorModel cm) {
