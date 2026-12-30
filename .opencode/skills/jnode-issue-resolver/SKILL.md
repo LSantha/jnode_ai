@@ -14,7 +14,7 @@ metadata:
 ## What I do
 
 1. Detect **why** the agent was woken (event, comment verb, labels).
-2. Classify the work into one of **8 task kinds**.
+2. Classify the work into one of **9 task kinds**.
 3. Run a JNode-aware build / test / boot loop.
 4. Report back in the right shape: PR, inline review, structured comment, or wiki spoke.
 5. Cooperate with the existing `kind/orchestrator` master-issue state machine.
@@ -74,6 +74,7 @@ Plan: <one-line summary of next 3 steps>
 |---|---|---|---|
 | `code-fix` | `/oc fix`, or bare `/oc` on a `kind/bug` / `kind/feature` issue with a clear repro | branch + PR | yes, on merge |
 | `code-review` | `/oc review`, or `pull_request_review_comment` with `/oc`, or `pull_request: opened/synced` | inline comments + summary review | no |
+| `live-validation` | `/oc validate` (posted by the ticket runner after review approval for a `live-validation` ticket) | one PR comment: `## Live Validation` + a `Validation: pass|fail|inconclusive` line | no |
 | `investigation` | `/oc investigate` / `/oc explain`, or `kind/investigate` | single structured comment | no |
 | `wiki-doc` | `/oc wiki`, or `kind/wiki` (delegates to `update-wiki`) | wiki spoke + comment with URL | no |
 | `chore` | `/oc chore`, or `kind/chore` (typo sweep, dead-code removal) | branch + PR | yes, on merge |
@@ -231,6 +232,21 @@ Assisted-by: <value of $OPENCODE_MODEL>
 ```
 
 A reviewer makes no commit, so this comment is the only place its model can be recorded. `orchestrator-helpers.js` `mergePR` scans the PR's review and comment bodies for `Assisted-by:` lines and folds the distinct values into the merge commit as `Reviewed-by: <models>`. Omitting the line leaves the reviewer model unrecorded; write the env value verbatim rather than naming a model from memory.
+
+### 5.2b `live-validation` (PR live validation)
+
+Triggered by `/oc validate`, which the ticket runner posts after a review approve when the ticket carries the `live-validation` label. This is **validation only**:
+
+- Check out the PR head, build the 32-bit image (`sh build.sh cd-x86-lite`), boot it under QEMU (see `jnode-qemu`) and exercise the behaviour the linked issue describes. Do **not** modify source, commit, push, merge, or open issues or PRs. Skip the normal acknowledgement and `agent/in-progress` bootstrap (§0 steps 6-7) - the ticket runner tracks the phase itself.
+- Post exactly one comment on the PR headed `## Live Validation`, recording what you ran and what you saw. Finish with one of these lines, verbatim and on its own line:
+
+  ```
+  Validation: pass
+  Validation: fail
+  Validation: inconclusive
+  ```
+
+  then `Assisted-by: <value of $OPENCODE_MODEL>` on the next line. Use `pass` only when the live check actually ran and succeeded; `fail` when it ran and the behaviour is wrong; `inconclusive` when the environment could not complete the check (e.g. no KVM, QEMU timed out). The ticket runner reads the last matching `Validation:` line from a trusted-author comment after the validation request: `pass` re-enters the auto-merge gates, `fail` goes to `FEEDBACK`, `inconclusive`/no verdict goes to `HUMAN_REVIEW`.
 
 ### 5.3 `investigation` (single structured comment)
 

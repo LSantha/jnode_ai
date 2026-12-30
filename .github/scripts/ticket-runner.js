@@ -1344,16 +1344,10 @@ module.exports = async ({ github, context, core }) => {
       return;
     }
 
-    // No validation verdict in the stream: this completion is not the
-    // validation result (an unrelated run, or the report is still to come).
-    // Ignore it; the validation run's own completion (or a /run nudge) will
-    // bring the verdict.
-    if (!verdict) {
-      core.info("Ticket runner: #" + issueNumber + " VALIDATION completion has no validation verdict yet; ignoring");
-      return;
-    }
-
-    // Inconclusive: never auto-merge on an unknown result.
+    // Inconclusive, unreadable verdict comments, or no verdict at all: never
+    // auto-merge on an unknown result. A completion that reached this point is
+    // the validation run itself (the mismatch filter above already dropped
+    // unrelated runs) or one with no comment id to correlate.
     state.phase = "HUMAN_REVIEW";
     state.retries = 0;
     state.history.push({ event: "validation_inconclusive", verdict: verdict, timestamp: new Date().toISOString() });

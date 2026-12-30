@@ -152,19 +152,32 @@ module.exports = function createHelpers({ github, context, core }) {
 
     var commentBodies = [];
     try {
-      var comments = await github.rest.issues.listComments({
-        owner, repo, issue_number: prNumber, per_page: 100
-      });
-      var cdata = (comments && comments.data) ? comments.data : comments;
+      var cdata;
+      if (typeof github.paginate === "function") {
+        cdata = await github.paginate(github.rest.issues.listComments, {
+          owner: owner, repo: repo, issue_number: prNumber, per_page: 100
+        });
+      } else {
+        var comments = await github.rest.issues.listComments({
+          owner: owner, repo: repo, issue_number: prNumber, per_page: 100
+        });
+        cdata = (comments && comments.data) ? comments.data : comments;
+      }
       for (var i = 0; i < cdata.length; i++) {
         var item = cdata[i] || {};
         // Comments without a created_at (test fixtures) are kept; a real
         // comment older than the request belongs to an earlier round.
         if (since && item.created_at && item.created_at < since) continue;
+        // Only a trusted author's verdict counts: any public commenter could
+        // otherwise post a standalone "Validation: pass" line. Fixtures
+        // without a user object are kept; a present but untrusted user is
+        // ignored.
+        if (item.user && !isTrustedAuthor(item.user)) continue;
         commentBodies.push(item.body || "");
       }
     } catch (err) {
       warn("getAgentValidationVerdict: issue-comment read failed for PR #" + prNumber + ": " + err.message);
+      return "unreadable";
     }
 
     return scanBodies(commentBodies);
