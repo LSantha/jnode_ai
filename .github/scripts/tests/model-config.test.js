@@ -47,10 +47,18 @@ test("every role in the map resolves to a model and a variant", () => {
   }
 });
 
-test("the coding role runs muse-ember at its highest effort", () => {
-  assert.strictEqual(modelFor("coding").model, "opencode/muse-ember-1.1-free");
+test("the coding role runs crux-alpha at its highest effort", () => {
+  assert.strictEqual(modelFor("coding").model, "opencode/crux-alpha-free");
   assert.strictEqual(modelFor("coding").variant, "max");
-  assert.strictEqual(variantFor("opencode/muse-ember-1.1-free"), "max");
+  assert.strictEqual(variantFor("opencode/crux-alpha-free"), "max");
+});
+
+test("review, triage and validation run particle-1 free at its highest effort", () => {
+  for (const role of ["review", "triage", "validation"]) {
+    assert.strictEqual(modelFor(role).model, "openrouter/particle-ai/particle-1:free", role);
+    assert.strictEqual(modelFor(role).variant, "max", role);
+  }
+  assert.strictEqual(variantFor("openrouter/particle-ai/particle-1:free"), "max");
 });
 
 test("a model with no variants resolves to an empty variant, not the default", () => {

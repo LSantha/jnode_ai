@@ -36,7 +36,9 @@ const MODEL_VARIANTS = {
   "opencode/mimo-v2.6-flash-free": "",
   "opencode/beam-free": "max",
   "opencode/deepseek-v4.1-flash-free": "max",
-  "opencode/muse-ember-1.1-free": "max"
+  "opencode/muse-ember-1.1-free": "max",
+  "opencode/crux-alpha-free": "max",
+  "openrouter/particle-ai/particle-1:free": "max"
 };
 
 const DEFAULT_VARIANT = "high";
@@ -47,6 +49,10 @@ const DEFAULT_VARIANT = "high";
 // coding is the workhorse: every ticket's DEV turn and every /oc fix, and the
 // review role is deliberately a different model, so the work is checked by
 // something other than what wrote it. History of this slot, newest first:
+//   - crux-alpha-free at max (from 2026-12-31): the maintainer's pick, on the
+//     opencode provider at the top of its effort ladder. The checker roles
+//     run particle-1 (free) via the OpenRouter endpoint so writer and checker
+//     are different model families and no longer share the opencode free quota.
 //   - muse-ember-1.1-free at max (from 2026-12-28): the free Muse Ember 1.1 on
 //     the opencode provider, at the highest effort level its endpoint offers
 //     (probed live: minimal/low/medium/high/xhigh/max are accepted, bogus and
@@ -85,7 +91,12 @@ const DEFAULT_VARIANT = "high";
 //   - deepseek-v4.1-flash-free: carried the role all session before that, and
 //     is the known-good fallback.
 //
-// review runs deepseek-v4.1-flash-free at max (from 2026-11-09), back in the
+// review, triage and validation run openrouter/particle-ai/particle-1:free at
+// max (from 2026-12-31), an independent family from the opencode coding
+// model, reached through the OpenRouter endpoint so they no longer share the
+// opencode provider's free usage quota.
+//
+// review ran deepseek-v4.1-flash-free at max (2026-11-09 to 2026-12-31), back in the
 // slot it held before inkling, at the maintainer's request for the second JFAT
 // round. The independence the slot exists for is preserved: mimo writes,
 // deepseek checks. Two consequences worth knowing, both benign:
@@ -96,13 +107,13 @@ const DEFAULT_VARIANT = "high";
 //     below posts a review on another known model without editing this file,
 //     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
-  coding: "opencode/muse-ember-1.1-free",
-  review: "opencode/deepseek-v4.1-flash-free",
-  triage: "opencode/deepseek-v4.1-flash-free",
+  coding: "opencode/crux-alpha-free",
+  review: "openrouter/particle-ai/particle-1:free",
+  triage: "openrouter/particle-ai/particle-1:free",
   // Live validation runs after review approval on tickets that need a real
   // boot/QEMU proof. Same model as review: an independent checker, not the
   // writer, and one with the reasoning headroom to drive a VM experiment.
-  validation: "opencode/deepseek-v4.1-flash-free"
+  validation: "openrouter/particle-ai/particle-1:free"
 };
 
 // variantFor must distinguish "not listed" (take the default) from "listed with
