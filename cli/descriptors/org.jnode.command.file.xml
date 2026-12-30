@@ -59,6 +59,7 @@
     <alias name="ls"      class="org.jnode.command.file.DirCommand"/>
     <alias name="md5sum"  class="org.jnode.command.file.Md5SumCommand"/>
     <alias name="mkdir"   class="org.jnode.command.file.MkdirCommand"/>
+    <alias name="mv"      class="org.jnode.command.file.MvCommand"/>
     <alias name="paste"   class="org.jnode.command.file.PasteCommand"/>
     <alias name="pwd"     class="org.jnode.command.file.PwdCommand"/>
     <alias name="rm"      class="org.jnode.command.file.DeleteCommand"/>
@@ -342,6 +343,14 @@
           <option argLabel="parents" shortName="p" longName="parents"/>
         </optionSet>
         <argument argLabel="directory" description="create a new directory"/>
+      </sequence>
+    </syntax>
+    <syntax alias="mv">
+      <sequence description="move or rename files or directories">
+        <repeat minCount="1">
+          <argument argLabel="source"/>
+        </repeat>
+        <argument argLabel="target"/>
       </sequence>
     </syntax>
     <syntax alias="paste">

@@ -85,12 +85,39 @@ public class RawKeyboardReader extends KeyboardReader {
         public void run() {
             boolean failureLogged = false;
             while (running) {
+                int b;
                 try {
-                    int b = serialPort.readSingle();
-                    if (b == -1) {
-                        return;
+                    b = serialPort.readSingle();
+                } catch (IndexOutOfBoundsException ex) {
+                    // The IO resource was released (device stopped during
+                    // shutdown): retrying can never succeed, and allocating
+                    // a fresh exception every millisecond livelocks the
+                    // shutdown against a nearly full heap.
+                    if (!failureLogged) {
+                        failureLogged = true;
+                        log.error("Serial agent input pump failed; dropping input", ex);
                     }
-                    b &= 0xFF;
+                    return;
+                } catch (RuntimeException ex) {
+                    if (!failureLogged) {
+                        failureLogged = true;
+                        log.error("Serial agent input pump failed; dropping input", ex);
+                    }
+                    pauseAfterFailure();
+                    continue;
+                } catch (OutOfMemoryError ex) {
+                    if (!failureLogged) {
+                        failureLogged = true;
+                        log.error("Serial agent input pump failed; dropping input", ex);
+                    }
+                    pauseAfterFailure();
+                    continue;
+                }
+                if (b == -1) {
+                    return;
+                }
+                b &= 0xFF;
+                try {
                     if (b == 0x03) {
                         fireControlKey(KeyEvent.VK_C, (char) 0x03);
                     } else if (b == 0x1A) {
