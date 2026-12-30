@@ -77,16 +77,16 @@ jobs:
       # comment posting is replaced by the post-response step below, and
       # its anonymous api.github.com version fetch (the reason the preflight
       # existed) is gone with it.
-      - name: Cache opencode (pinned 2.6.7)
+      - name: Cache opencode (pinned 2.7.0)
         id: cache_opencode
         uses: actions/cache@v4
         with:
           path: ~/.opencode/bin
-          key: opencode-${{ runner.os }}-${{ runner.arch }}-2.6.7
-      - name: Install opencode (pinned 2.6.7)
+          key: opencode-${{ runner.os }}-${{ runner.arch }}-2.7.0
+      - name: Install opencode (pinned 2.7.0)
         if: steps.cache_opencode.outputs.cache-hit != 'true'
         shell: bash
-        run: curl -fsSL https://opencode.ai/install | bash -s -- --version 2.6.7
+        run: curl -fsSL https://opencode.ai/install | bash -s -- --version 2.7.0
       - name: Add opencode to PATH
         shell: bash
         run: echo "$HOME/.opencode/bin" >> $GITHUB_PATH

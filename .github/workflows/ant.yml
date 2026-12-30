@@ -34,16 +34,16 @@ jobs:
     # token has no writable scopes"), so a save-capable push/PR run has to
     # write them (#1010). Restore + install-on-miss mirror opencode.yml; on a
     # hit the install is skipped and the post-job save is a no-op.
-    - name: Cache opencode (pinned 2.6.7)
+    - name: Cache opencode (pinned 2.7.0)
       id: cache_opencode
       uses: actions/cache@v4
       with:
         path: ~/.opencode/bin
-        key: opencode-${{ runner.os }}-${{ runner.arch }}-2.6.7
-    - name: Install opencode (pinned 2.6.7)
+        key: opencode-${{ runner.os }}-${{ runner.arch }}-2.7.0
+    - name: Install opencode (pinned 2.7.0)
       if: steps.cache_opencode.outputs.cache-hit != 'true'
       shell: bash
-      run: curl -fsSL https://opencode.ai/install | bash -s -- --version 2.6.7
+      run: curl -fsSL https://opencode.ai/install | bash -s -- --version 2.7.0
 
     # Capture the agent workflows' ISO key BEFORE the build: the build
     # generates .java files under */build/gen*, so a hashFiles taken after it
