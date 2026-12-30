@@ -168,6 +168,38 @@ public class IDEPacketCommandTest implements IDEConstants {
         }
     }
 
+    /** A data phase larger than the remaining buffer must abort, not transfer. */
+    @Test
+    public void testDataPhaseExceedingBufferAborts() throws Exception {
+        io.addPhase(FakeIDEIO.Phase.dataIn(randomBytes(2048, 5)));
+        io.addPhase(FakeIDEIO.Phase.completed());
+
+        final byte[] data = new byte[512];
+        final IDEPacketCommand cmd = readCommand(data);
+        final long start = System.currentTimeMillis();
+        cmd.setup(null, io);
+        final long elapsed = System.currentTimeMillis() - start;
+
+        assertTrue("oversized data phase must abort quickly (took " + elapsed + "ms)",
+            elapsed < 9000);
+        assertTrue("command must be finished with error", cmd.isFinished() && cmd.hasError());
+        assertEquals(0, cmd.getDataTransfered());
+    }
+
+    /** A zero-length data phase makes no progress and must abort, not spin. */
+    @Test
+    public void testZeroLengthDataPhaseAborts() throws Exception {
+        io.addPhase(new FakeIDEIO.Phase(
+            ST_DEVICE_READY | ST_DATA_REQUEST, IR_IO, 0, null, false));
+
+        final byte[] data = new byte[512];
+        final IDEPacketCommand cmd = readCommand(data);
+        cmd.setup(null, io);
+
+        assertTrue("command must be finished with error", cmd.isFinished() && cmd.hasError());
+        assertEquals(0, cmd.getDataTransfered());
+    }
+
     /** Zero-length data commands complete on the final status phase alone. */
     @Test
     public void testZeroLengthDataCommandCompletes() throws Exception {

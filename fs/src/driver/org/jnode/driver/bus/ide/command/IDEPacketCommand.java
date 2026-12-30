@@ -112,8 +112,13 @@ public class IDEPacketCommand extends IDECommand {
         // lost or misrouted) interrupt edges. A hard iteration bound guards
         // against a device that keeps re-asserting an unexpected phase.
         int guard = MAX_PHASE_ITERATIONS;
+        final long deadline = System.currentTimeMillis() + IDE_DATA_XFER_TIMEOUT;
         while (true) {
             if (--guard < 0) {
+                setError(ERR_ABORT);
+                return;
+            }
+            if (System.currentTimeMillis() > deadline) {
                 setError(ERR_ABORT);
                 return;
             }
@@ -156,6 +161,13 @@ public class IDEPacketCommand extends IDECommand {
             final int cntLow = io.getLbaMidReg() & 0xFF;
             final int cntHigh = io.getLbaHighReg() & 0xFF;
             final int cnt = cntLow | (cntHigh << 8);
+
+            final int remaining = (dataPacket == null || dataOffset >= dataPacket.length)
+                ? 0 : dataPacket.length - dataOffset;
+            if ((cnt <= 0) || (cnt > remaining)) {
+                setError(ERR_ABORT);
+                return;
+            }
 
             if (io2dev) {
                 log.debug("Write data cnt=" + cnt);

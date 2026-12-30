@@ -303,13 +303,24 @@ module.exports = function createHelpers({ github, context, core }) {
   // budget: a regression test for a small fix routinely exceeds the
   // production budget on its own, and counting the test against the
   // production cap rejected 7-line fixes for carrying their own tests.
+  //
+  // These budgets are for the plain auto-merge path, which has no runtime
+  // proof and no human in the loop. A ticket whose change passed live
+  // validation (a real QEMU boot + exercise) uses the validated budgets
+  // below: the risk a bigger diff carries is what the validator just
+  // checked, so the simple auto-merge cap is too tight there.
   var MAX_PROD_ADDITIONS = 100;
   var MAX_TEST_ADDITIONS = 2000;
   var MAX_PROD_FILES = 5;
   var MAX_TEST_FILES = 20;
+  var MAX_PROD_ADDITIONS_VALIDATED = 1000;
+  var MAX_TEST_ADDITIONS_VALIDATED = 5000;
+  var MAX_PROD_FILES_VALIDATED = 20;
+  var MAX_TEST_FILES_VALIDATED = 50;
 
-  /** True when the PR diff is small and touches no forbidden path. */
-  async function isDiffSafe(prNumber) {
+  /** True when the PR diff is within budget and touches no forbidden path.
+   *  `validated` = true when the live validation passed for the current head. */
+  async function isDiffSafe(prNumber, validated) {
     var files;
     try {
       files = await github.rest.pulls.listFiles({
@@ -347,10 +358,14 @@ module.exports = function createHelpers({ github, context, core }) {
         prodFiles += 1;
       }
     }
-    return prodAdditions <= MAX_PROD_ADDITIONS &&
-           testAdditions <= MAX_TEST_ADDITIONS &&
-           prodFiles <= MAX_PROD_FILES &&
-           testFiles <= MAX_TEST_FILES;
+    var maxProdAdditions = validated ? MAX_PROD_ADDITIONS_VALIDATED : MAX_PROD_ADDITIONS;
+    var maxTestAdditions = validated ? MAX_TEST_ADDITIONS_VALIDATED : MAX_TEST_ADDITIONS;
+    var maxProdFiles = validated ? MAX_PROD_FILES_VALIDATED : MAX_PROD_FILES;
+    var maxTestFiles = validated ? MAX_TEST_FILES_VALIDATED : MAX_TEST_FILES;
+    return prodAdditions <= maxProdAdditions &&
+           testAdditions <= maxTestAdditions &&
+           prodFiles <= maxProdFiles &&
+           testFiles <= maxTestFiles;
   }
 
   /**

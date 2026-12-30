@@ -215,37 +215,20 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
                         commandToken.text + "': expected a command name");
             }
             
-            CommandLine.Token from = null;
-            CommandLine.Token to = null;
+            List<Redirection> redirects = new ArrayList<Redirection>();
             boolean pipeTo = false;
             String pipelineTerminator = null;
             args.clear();
             while (tokenizer.hasNext()) {
                 CommandLine.Token token = tokenizer.next();
                 if (token.tokenType == SPECIAL) {
-                    if (token.text.equals("<")) {
-                        from = parseFileName(tokenizer, "<");
-                        if (from == null && !completing) {
-                            throw new ShellSyntaxException("no filename after '<'");
-                        } else if (completing && 
-                                (from == null || (!tokenizer.hasNext() && !wspAfter))) {
-                            return new ArgumentCompleter(
-                                    new FileArgument("?", Argument.MANDATORY, null), from);
+                    if (isRedirectToken(token.text)) {
+                        Completable completer = parseRedirect(tokenizer, redirects,
+                                token, completing, wspAfter);
+                        if (completer != null) {
+                            return completer;
                         }
                         continue;
-                    } else if (token.text.equals(">")) {
-                        to = parseFileName(tokenizer, ">");
-                        if (to == null && !completing) {
-                            throw new ShellSyntaxException("no filename after '>'");
-                        } else if (completing &&
-                                (to == null || (!tokenizer.hasNext() && !wspAfter))) {
-                            return new ArgumentCompleter(
-                                    new FileArgument("?", Argument.MANDATORY, null), to);
-                        }
-                        continue;
-                    } else if (token.text.equals(">>")) {
-                        throw new ShellSyntaxException(
-                                "unsupported '>>' redirection: use '>' instead");
                     } else if (token.text.equals("|")) {
                         pipeTo = true;
                         break;
@@ -274,7 +257,7 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
 
             CommandLine cl = new CommandLine(commandToken,
                     completing ? argVec : expandPathPatterns(argVec), null);
-            currentPipeline.add(new CommandDescriptor(cl, from, to, pipeTo));
+            currentPipeline.add(new CommandDescriptor(cl, redirects, pipeTo));
             if (pipelineTerminator != null) {
                 boolean background = AMP.equals(pipelineTerminator);
                 sequence.add(new SequenceDescriptor(currentPipeline, pendingOp, background));
@@ -341,34 +324,165 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
         return token;
     }
 
-    private CommandIO[] openCommandStreams(CommandDescriptor desc, List<CommandIO> opened)
-        throws ShellInvocationException {
-        CommandIO in = CommandLine.DEFAULT_STDIN;
-        CommandIO out = CommandLine.DEFAULT_STDOUT;
-        CommandIO err = CommandLine.DEFAULT_STDERR;
-        try {
-            if (desc.fromFileName != null) {
-                in = new CommandInput(new FileInputStream(desc.fromFileName.text));
-                if (opened != null) {
-                    opened.add(in);
-                }
-            }
-        } catch (IOException ex) {
-            closeOpenedStreams(opened);
-            throw new ShellInvocationException("cannot open '" +
-                    desc.fromFileName.text + "': " + ex.getMessage(), ex);
+    private static boolean isRedirectToken(String text) {
+        int i = 0;
+        while (i < text.length() && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
+            i++;
         }
+        return i < text.length()
+                && (text.charAt(i) == '<' || text.charAt(i) == '>');
+    }
+
+    private static int parseFd(String digits, String text) throws ShellSyntaxException {
         try {
-            if (desc.toFileName != null) {
-                out = new CommandOutput(new FileOutputStream(desc.toFileName.text));
-                if (opened != null) {
-                    opened.add(out);
+            return Integer.parseInt(digits);
+        } catch (NumberFormatException ex) {
+            throw new ShellSyntaxException("unsupported file descriptor in redirection '"
+                    + text + "'");
+        }
+    }
+
+    private Completable parseRedirect(Tokenizer tokenizer, List<Redirection> redirects,
+            CommandLine.Token token, boolean completing, boolean wspAfter)
+        throws ShellSyntaxException {
+        String text = token.text;
+        int idx = 0;
+        while (idx < text.length() && text.charAt(idx) >= '0' && text.charAt(idx) <= '9') {
+            idx++;
+        }
+        int fd = idx > 0 ? parseFd(text.substring(0, idx), text) : -1;
+        boolean input = text.charAt(idx) == '<';
+        idx++;
+        if (!input && idx < text.length() && text.charAt(idx) == '>') {
+            String replacement = (fd >= 0 ? String.valueOf(fd) : "") + ">";
+            throw new ShellSyntaxException("unsupported '" + text
+                    + "' redirection: use '" + replacement + "' instead");
+        }
+        boolean duplicate = false;
+        boolean close = false;
+        int targetFd = -1;
+        if (idx < text.length() && text.charAt(idx) == '&') {
+            duplicate = true;
+            idx++;
+            if (idx < text.length() && text.charAt(idx) == '-') {
+                close = true;
+            } else {
+                int start = idx;
+                while (idx < text.length() && text.charAt(idx) >= '0'
+                        && text.charAt(idx) <= '9') {
+                    idx++;
+                }
+                targetFd = parseFd(text.substring(start, idx), text);
+            }
+        }
+        if (fd < 0) {
+            fd = input ? Command.STD_IN : Command.STD_OUT;
+        }
+        if (fd < Command.STD_IN || fd > Command.STD_ERR) {
+            throw new ShellSyntaxException("unsupported file descriptor '" + fd
+                    + "' in redirection '" + text + "'");
+        }
+        if (input && fd != Command.STD_IN) {
+            throw new ShellSyntaxException("invalid redirection '" + text
+                    + "': file descriptor " + fd + " is not an input descriptor");
+        }
+        if (!input && fd == Command.STD_IN) {
+            throw new ShellSyntaxException("invalid redirection '" + text
+                    + "': file descriptor " + fd + " is not an output descriptor");
+        }
+        if (duplicate && !close) {
+            if (targetFd < Command.STD_IN || targetFd > Command.STD_ERR) {
+                throw new ShellSyntaxException("unsupported file descriptor '" + targetFd
+                        + "' in redirection '" + text + "'");
+            }
+            if (input && targetFd != Command.STD_IN) {
+                throw new ShellSyntaxException("invalid redirection '" + text
+                        + "': file descriptor " + targetFd + " is not an input descriptor");
+            }
+            if (!input && targetFd == Command.STD_IN) {
+                throw new ShellSyntaxException("invalid redirection '" + text
+                        + "': file descriptor " + targetFd + " is not an output descriptor");
+            }
+        }
+        if (duplicate) {
+            redirects.add(new Redirection(fd, input, true, close, targetFd, null));
+            return null;
+        }
+        CommandLine.Token fileName = parseFileName(tokenizer, text);
+        if (fileName == null && !completing) {
+            throw new ShellSyntaxException("no filename after '" + text + "'");
+        } else if (completing
+                && (fileName == null || (!tokenizer.hasNext() && !wspAfter))) {
+            return new ArgumentCompleter(
+                    new FileArgument("?", Argument.MANDATORY, null), fileName);
+        }
+        redirects.add(new Redirection(fd, input, false, false, -1, fileName));
+        return null;
+    }
+
+    private static CommandIO streamForFd(int fd, CommandIO in, CommandIO out,
+            CommandIO err) {
+        if (fd == Command.STD_IN) {
+            return in;
+        } else if (fd == Command.STD_OUT) {
+            return out;
+        }
+        return err;
+    }
+
+    private static void addOpenedStream(List<CommandIO> opened, CommandIO stream) {
+        if (opened != null && !opened.contains(stream)) {
+            opened.add(stream);
+        }
+    }
+
+    private CommandIO[] applyRedirections(CommandDescriptor desc,
+            List<CommandIO> openedStreams) throws ShellException {
+        return applyRedirections(desc, openedStreams, CommandLine.DEFAULT_STDIN,
+                CommandLine.DEFAULT_STDOUT, CommandLine.DEFAULT_STDERR);
+    }
+
+    private CommandIO[] applyRedirections(CommandDescriptor desc,
+            List<CommandIO> openedStreams, CommandIO initialIn,
+            CommandIO initialOut, CommandIO initialErr) throws ShellException {
+        CommandIO in = initialIn;
+        CommandIO out = initialOut;
+        CommandIO err = initialErr;
+        for (Redirection redirection : desc.redirections) {
+            if (redirection.duplicate) {
+                CommandIO target = redirection.close ? CommandLine.DEVNULL
+                        : streamForFd(redirection.targetFd, in, out, err);
+                if (redirection.fd == Command.STD_IN) {
+                    in = target;
+                } else if (redirection.fd == Command.STD_OUT) {
+                    out = target;
+                } else {
+                    err = target;
+                }
+            } else if (redirection.input) {
+                try {
+                    in = new CommandInput(new FileInputStream(redirection.fileName.text));
+                } catch (IOException ex) {
+                    throw new ShellInvocationException("cannot open '"
+                            + redirection.fileName.text + "': " + ex.getMessage(), ex);
+                }
+                addOpenedStream(openedStreams, in);
+            } else {
+                CommandIO stream;
+                try {
+                    stream = new CommandOutput(
+                            new FileOutputStream(redirection.fileName.text));
+                } catch (IOException ex) {
+                    throw new ShellInvocationException("cannot open '"
+                            + redirection.fileName.text + "': " + ex.getMessage(), ex);
+                }
+                addOpenedStream(openedStreams, stream);
+                if (redirection.fd == Command.STD_OUT) {
+                    out = stream;
+                } else {
+                    err = stream;
                 }
             }
-        } catch (IOException ex) {
-            closeOpenedStreams(opened);
-            throw new ShellInvocationException("cannot open '" +
-                    desc.toFileName.text + "': " + ex.getMessage(), ex);
         }
         return new CommandIO[] {in, out, err, CommandLine.DEFAULT_STDERR};
     }
@@ -394,24 +508,17 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
 
     private int runCommand(CommandShell shell, CommandDescriptor desc)
         throws ShellException {
-        CommandIO[] ios = openCommandStreams(desc, null);
+        List<CommandIO> openedStreams = new ArrayList<CommandIO>();
         try {
-            desc.commandLine.setStreams(ios);
+            desc.commandLine.setStreams(applyRedirections(desc, openedStreams));
             return shell.invoke(desc.commandLine, null, null);
         } finally {
-            try {
-                if (desc.fromFileName != null) {
-                    ios[Command.STD_IN].close();
+            for (CommandIO stream : openedStreams) {
+                try {
+                    stream.close();
+                } catch (IOException ex) {
+                    // squash
                 }
-            } catch (IOException ex) {
-                // squash
-            }
-            try {
-                if (desc.toFileName != null) {
-                    ios[Command.STD_OUT].close();
-                }
-            } catch (IOException ex) {
-                // squash
             }
         }
     }
@@ -419,7 +526,16 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
     private int runCommandInBackground(final CommandShell shell, final CommandDescriptor desc)
         throws ShellException {
         final List<CommandIO> opened = new ArrayList<CommandIO>(2);
-        CommandIO[] ios = openCommandStreams(desc, opened);
+        CommandIO[] ios;
+        try {
+            ios = applyRedirections(desc, opened);
+        } catch (ShellException ex) {
+            closeOpenedStreams(opened);
+            throw ex;
+        } catch (RuntimeException ex) {
+            closeOpenedStreams(opened);
+            throw ex;
+        }
         desc.openedStreams = opened;
         desc.commandLine.setStreams(ios);
         CommandThread thread;
@@ -526,89 +642,88 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
     private void createPipelineThreads(CommandShell shell,
             List<CommandDescriptor> descs) throws ShellException {
         int nosStages = descs.size();
-        // Create all the threads for the pipeline, wiring up their input
-        // and output streams.
+        CommandIO[][] stageStreams = new CommandIO[nosStages][];
         int stageNo = 0;
-        PipedOutputStream pipeOut = null;
+        PipedOutputStream prevPipeOut = null;
+        CommandIO prevPipeStream = null;
         for (CommandDescriptor desc : descs) {
-            CommandIO in = CommandLine.DEFAULT_STDIN;
-            CommandIO out = CommandLine.DEFAULT_STDOUT;
-            CommandIO err = CommandLine.DEFAULT_STDERR;
             desc.openedStreams = new ArrayList<CommandIO>(2);
-            try {
-                // redirect from
-                if (desc.fromFileName != null) {
-                    in = new CommandInput(new FileInputStream(desc.fromFileName.text));
-                    desc.openedStreams.add(in);
-                }
-            } catch (IOException ex) {
-                throw new ShellInvocationException("cannot open '" +
-                        desc.fromFileName.text + "': " + ex.getMessage(), ex);
-            }
-            try {
-                // redirect to
-                if (desc.toFileName != null) {
-                    out = new CommandOutput(new FileOutputStream(desc.toFileName.text));
-                    desc.openedStreams.add(out);
-                }
-            } catch (IOException ex) {
-                throw new ShellInvocationException("cannot open '" +
-                        desc.toFileName.text + "': " + ex.getMessage(), ex);
-            }
+            CommandIO pipeInStream = null;
+            CommandIO initialIn;
             if (stageNo > 0) {
-                // pipe from
-                if (pipeOut != null) {
-                    // the previous stage is sending stdout to the pipe
-                    if (in == CommandLine.DEFAULT_STDIN) {
-                        // this stage is going to read from the pipe
-                        PipedInputStream pipeIn = new PipedInputStream();
-                        try {
-                            pipeIn.connect(pipeOut);
-                        } catch (IOException ex) {
-                            throw new ShellInvocationException(
-                                    "Problem connecting pipe", ex);
-                        }
-                        in = new CommandInput(pipeIn);
-                        desc.openedStreams.add(in);
-                    } else {
-                        // this stage has redirected stdin from a file ...
-                        // so go back and replace the previous stage's 
-                        // pipeOut with devnull
-                        CommandDescriptor prev = descs.get(stageNo - 1);
-                        CommandIO[] prevIOs = prev.commandLine.getStreams();
-                        try {
-                            pipeOut.close();
-                        } catch (IOException ex) {
-                            // squash
-                        }
-                        prevIOs[Command.STD_OUT] = CommandLine.DEVNULL;
+                if (prevPipeOut != null) {
+                    PipedInputStream pipeIn = new PipedInputStream();
+                    try {
+                        pipeIn.connect(prevPipeOut);
+                    } catch (IOException ex) {
+                        throw new ShellInvocationException(
+                                "Problem connecting pipe", ex);
                     }
+                    pipeInStream = new CommandInput(pipeIn);
+                    desc.openedStreams.add(pipeInStream);
+                    initialIn = pipeInStream;
                 } else {
-                    // the previous stage has explicitly redirected stdout
-                    if (in == CommandLine.DEFAULT_STDIN) {
-                        // this stage hasn't redirected stdin, so we need to
-                        // give it a NullInputStream to suck on.
-                        in = CommandLine.DEVNULL;
+                    initialIn = CommandLine.DEVNULL;
+                }
+            } else {
+                initialIn = CommandLine.DEFAULT_STDIN;
+            }
+            PipedOutputStream stagePipeOut = null;
+            CommandIO pipeStream = null;
+            CommandIO initialOut;
+            if (stageNo < nosStages - 1) {
+                stagePipeOut = new PipedOutputStream();
+                pipeStream = new CommandOutput(new PrintStream(stagePipeOut));
+                desc.openedStreams.add(pipeStream);
+                initialOut = pipeStream;
+            } else {
+                initialOut = CommandLine.DEFAULT_STDOUT;
+            }
+            CommandIO[] initialStreams = applyRedirections(desc, desc.openedStreams,
+                    initialIn, initialOut, CommandLine.DEFAULT_STDERR);
+            CommandIO in = initialStreams[Command.STD_IN];
+            CommandIO out = initialStreams[Command.STD_OUT];
+            CommandIO err = initialStreams[Command.STD_ERR];
+            if (stageNo > 0 && prevPipeOut != null && in != pipeInStream) {
+                CommandIO[] prevIOs = stageStreams[stageNo - 1];
+                for (int i = 0; i < prevIOs.length; i++) {
+                    if (prevIOs[i] == prevPipeStream) {
+                        prevIOs[i] = CommandLine.DEVNULL;
                     }
                 }
-            }
-            if (stageNo < nosStages - 1) {
-                // this stage is not the last one, and it hasn't redirected
-                // its stdout, so it will write to a pipe
-                if (out == CommandLine.DEFAULT_STDOUT) {
-                    pipeOut = new PipedOutputStream();
-                    out = new CommandOutput(new PrintStream(pipeOut));
-                    desc.openedStreams.add(out);
+                try {
+                    prevPipeOut.close();
+                } catch (IOException ex) {
+                    // squash
                 }
             }
-            desc.commandLine.setStreams(new CommandIO[] {in, out, err, CommandLine.DEFAULT_STDERR});
+            stageStreams[stageNo] = initialStreams;
+            prevPipeOut = null;
+            prevPipeStream = null;
+            if (stageNo < nosStages - 1) {
+                if (out == pipeStream || err == pipeStream) {
+                    prevPipeOut = stagePipeOut;
+                    prevPipeStream = pipeStream;
+                } else {
+                    try {
+                        stagePipeOut.close();
+                    } catch (IOException ex) {
+                        // squash
+                    }
+                    desc.openedStreams.remove(pipeStream);
+                }
+            }
+            stageNo++;
+        }
+        for (int i = 0; i < nosStages; i++) {
+            CommandDescriptor desc = descs.get(i);
+            desc.commandLine.setStreams(stageStreams[i]);
             try {
                 desc.thread = shell.invokeAsynchronous(desc.commandLine);
             } catch (UnsupportedOperationException ex) {
                 throw new ShellInvocationException(
                         "The current invoker does not support pipelines", ex);
             }
-            stageNo++;
         }
     }
 
@@ -675,21 +790,38 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
         }
     }
 
+    private static class Redirection {
+        public final int fd;
+        public final boolean input;
+        public final boolean duplicate;
+        public final boolean close;
+        public final int targetFd;
+        public final CommandLine.Token fileName;
+
+        public Redirection(int fd, boolean input, boolean duplicate, boolean close,
+                int targetFd, CommandLine.Token fileName) {
+            super();
+            this.fd = fd;
+            this.input = input;
+            this.duplicate = duplicate;
+            this.close = close;
+            this.targetFd = targetFd;
+            this.fileName = fileName;
+        }
+    }
+
     private static class CommandDescriptor {
         public final CommandLine commandLine;
-        public final CommandLine.Token fromFileName;
-        public final CommandLine.Token toFileName;
+        public final List<Redirection> redirections;
         public final boolean pipeTo;
         public List<CommandIO> openedStreams;
         public CommandThread thread;
 
-        public CommandDescriptor(CommandLine commandLine, 
-                CommandLine.Token fromFileName, CommandLine.Token toFileName,
-                boolean pipeTo) {
+        public CommandDescriptor(CommandLine commandLine,
+                List<Redirection> redirections, boolean pipeTo) {
             super();
             this.commandLine = commandLine;
-            this.fromFileName = fromFileName;
-            this.toFileName = toFileName;
+            this.redirections = new ArrayList<Redirection>(redirections);
             this.pipeTo = pipeTo;
         }
     }

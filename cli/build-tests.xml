@@ -49,6 +49,8 @@ help            Output these messages
 				<fileset dir="${basedir}/src/test">
 					<include name="org/jnode/test/cli/**/*Test.java"/>
 					<include name="org/jnode/command/net/*Test.java"/>
+					<include name="org/jnode/command/file/*Test.java"/>
+					<include name="org/jnode/command/system/*Test.java"/>
 				</fileset>
 			</batchtest>
 		</junit>
