@@ -42,9 +42,9 @@ public class KdbCommand extends AbstractCommand {
     private static final String help_super = "Control kernel debugging";
     private static final String str_enable = "KDB enabled";
     private static final String str_disable = "KDB disabled";
-    private static final String fmt_set = "KDB is %s%n";
     private static final String str_enabled = "enabled";
     private static final String str_disabled = "disabled";
+    private static final String str_note = "Kernel debugger input/output is on COM1 (UART1), not on this console";
     
     private final FlagArgument argOn;
     private final FlagArgument argOff;
@@ -70,10 +70,13 @@ public class KdbCommand extends AbstractCommand {
             Unsafe.setKdbEnabled(true);
             out.println(str_enable);
         } else {
-            // FIXME ... we shouldn't have to do this ...
-            final boolean state = Unsafe.setKdbEnabled(false);
-            Unsafe.setKdbEnabled(state);
-            out.format(fmt_set, (state ? str_enabled : str_disabled));
-        }        
+            final boolean state = Unsafe.isKdbEnabled();
+            out.println(formatStatus(state));
+            out.println(str_note);
+        }
+    }
+
+    static String formatStatus(boolean enabled) {
+        return "KDB is " + (enabled ? str_enabled : str_disabled);
     }
 }
