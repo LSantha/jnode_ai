@@ -543,6 +543,14 @@ test("merge safety gate helpers", async (t) => {
     assert.strictEqual(await hNullData.isDiffSafe(99), false, "data: null is unknown, not safe");
     const hObjData = makeHelpers({ files: null, raw: { data: {} } });
     assert.strictEqual(await hObjData.isDiffSafe(99), false, "data: {} is unknown, not safe");
+    // Live-validated tickets use the larger budget: 500 production lines is over
+    // the plain auto-merge cap but fits once a QEMU validation pass is bound to
+    // the head.
+    const hValidated = makeHelpers({ files: [{ filename: "fs/a.java", additions: 500 }] });
+    assert.strictEqual(await hValidated.isDiffSafe(99, false), false);
+    assert.strictEqual(await hValidated.isDiffSafe(99, true), true);
+    const hValidatedBig = makeHelpers({ files: [{ filename: "fs/a.java", additions: 1001 }] });
+    assert.strictEqual(await hValidatedBig.isDiffSafe(99, true), false);
   });
 
   await t.test("isDiffSafe: allows large test-only diffs but not production diffs", async () => {

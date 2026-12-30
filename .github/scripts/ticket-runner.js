@@ -1511,7 +1511,7 @@ module.exports = async ({ github, context, core }) => {
         // (handlePullRequestReview) and a deferred merge on red CI has a wakeup
         // while a queue in HUMAN_REVIEW does not. Deferring on red CI is
         // strictly safer and the wakeup provably fires.
-        var diffSafe = await h.isDiffSafe(state.pr);
+        var diffSafe = await h.isDiffSafe(state.pr, validated);
         var ciGreen = await h.isCIGreen(state.pr);
         var forbidden = diffSafe ? false : await h.touchesForbiddenPath(state.pr);
 
