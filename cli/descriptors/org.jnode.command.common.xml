@@ -115,7 +115,7 @@
     </syntax>
     <syntax alias="time" description="Measures command execution time">
       <sequence>
-        <argument argLabel="alias"/>
+        <argument argLabel="command"/>
         <repeat><argument argLabel="args"/></repeat>
       </sequence>
     </syntax>
