@@ -20,6 +20,7 @@
 
 package org.jnode.driver.serial.console;
 
+import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
 import org.jnode.driver.console.textscreen.ConsoleKeyEventBindings;
@@ -116,7 +117,13 @@ public class SerialAgentConsole extends AbstractConsole implements TextConsole {
     @Override public int getHeight() { return 25; }
     @Override public int getDeviceWidth() { return 80; }
     @Override public int getDeviceHeight() { return 25; }
-    @Override public void clear() {}
+    @Override public void clear() {
+        final char[] clearScreen = {'\033', '[', '2', 'J', '\033', '[', 'H'};
+        try {
+            out.write(clearScreen, 0, clearScreen.length);
+        } catch (IOException ex) {
+        }
+    }
     @Override public void clearRow(int row) {}
     @Override public int getTabSize() { return 4; }
     @Override public void setTabSize(int tabSize) {}
