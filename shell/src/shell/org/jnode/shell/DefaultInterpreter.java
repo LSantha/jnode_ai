@@ -555,6 +555,63 @@ public class DefaultInterpreter implements CommandInterpreter {
             return tokens.get(pos++);
         }
 
+        private static boolean isDigit(char c) {
+            return c >= '0' && c <= '9';
+        }
+
+        private static int fdRedirectEnd(String s, int pos) {
+            int len = s.length();
+            int i = pos;
+            while (i < len && isDigit(s.charAt(i))) {
+                i++;
+            }
+            if (i > pos) {
+                if (i >= len) {
+                    return -1;
+                }
+                char op = s.charAt(i);
+                if (op != SEND_OUTPUT_TO_CHAR && op != GET_INPUT_FROM_CHAR) {
+                    return -1;
+                }
+                int j = i + 1;
+                if (op == SEND_OUTPUT_TO_CHAR && j < len
+                        && s.charAt(j) == SEND_OUTPUT_TO_CHAR) {
+                    return j + 1;
+                }
+                if (j < len && s.charAt(j) == AMP_CHAR && j + 1 < len) {
+                    char target = s.charAt(j + 1);
+                    if (target == '-') {
+                        return j + 2;
+                    }
+                    if (isDigit(target)) {
+                        int k = j + 1;
+                        while (k < len && isDigit(s.charAt(k))) {
+                            k++;
+                        }
+                        return k;
+                    }
+                }
+                return j;
+            }
+            if (i + 2 < len
+                    && (s.charAt(i) == SEND_OUTPUT_TO_CHAR
+                            || s.charAt(i) == GET_INPUT_FROM_CHAR)
+                    && s.charAt(i + 1) == AMP_CHAR) {
+                char target = s.charAt(i + 2);
+                if (target == '-') {
+                    return i + 3;
+                }
+                if (isDigit(target)) {
+                    int k = i + 2;
+                    while (k < len && isDigit(s.charAt(k))) {
+                        k++;
+                    }
+                    return k;
+                }
+            }
+            return -1;
+        }
+
         private void tokenize(String s, int flags) throws ShellSyntaxException {
             int pos = 0;
 
@@ -567,6 +624,16 @@ public class DefaultInterpreter implements CommandInterpreter {
                 }
                 if (pos >= s.length()) {
                     break;
+                }
+
+                if ((flags & REDIRECTS_FLAG) != 0) {
+                    int fdEnd = fdRedirectEnd(s, pos);
+                    if (fdEnd >= 0) {
+                        tokens.add(new CommandLine.Token(s.substring(pos, fdEnd),
+                                SPECIAL, pos, fdEnd));
+                        pos = fdEnd;
+                        continue;
+                    }
                 }
 
                 // Parse a token
