@@ -118,6 +118,11 @@ public final class Sun2dGraphics {
             // glyph masks; request grayscale coverage instead.
             sun2d.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
                 RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            // Route shape rendering through the Marlin AA pipe: the
+            // non-AA span renderer damaged rounded window/button
+            // contours on JNode. Text AA is set above regardless.
+            sun2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                RenderingHints.VALUE_ANTIALIAS_ON);
             return sun2d;
         } catch (Throwable t) {
             noteFailure(t);
