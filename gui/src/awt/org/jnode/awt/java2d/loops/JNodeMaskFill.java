@@ -60,6 +60,22 @@ public class JNodeMaskFill extends MaskFill {
             new JNodeMaskFill(SurfaceType.AnyColor, CompositeType.SrcOverNoEa, SurfaceType.IntArgbPre),
             new JNodeMaskFill(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
             new JNodeMaskFill(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
+            // Opaque colour + SrcOver with COMP_ISCOPY: getFillCompositeType()
+            // synthesises CompositeType.OpaqueSrcOverNoEa for this (the usual
+            // state of an opaque fill). Without a match getMaskFill()
+            // returned null and the AA pipe fell back to the slow
+            // AAPaintViaShape path (and never set sg2d.loops).
+            new JNodeMaskFill(SurfaceType.OpaqueColor, CompositeType.OpaqueSrcOverNoEa, SurfaceType.IntArgb),
+            new JNodeMaskFill(SurfaceType.OpaqueColor, CompositeType.OpaqueSrcOverNoEa, SurfaceType.IntArgbPre),
+            // TYPE_INT_RGB destinations: the RepaintManager tiles and
+            // compatible images on VESA.
+            new JNodeMaskFill(SurfaceType.OpaqueColor, CompositeType.SrcNoEa, SurfaceType.IntRgb),
+            new JNodeMaskFill(SurfaceType.OpaqueColor, CompositeType.SrcOverNoEa, SurfaceType.IntRgb),
+            new JNodeMaskFill(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntRgb),
+            new JNodeMaskFill(SurfaceType.OpaqueColor, CompositeType.OpaqueSrcOverNoEa, SurfaceType.IntRgb),
+            new JNodeMaskFill(SurfaceType.AnyColor, CompositeType.SrcNoEa, SurfaceType.IntRgb),
+            new JNodeMaskFill(SurfaceType.AnyColor, CompositeType.SrcOverNoEa, SurfaceType.IntRgb),
+            new JNodeMaskFill(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntRgb),
         };
         GraphicsPrimitiveMgr.register(primitives);
     }

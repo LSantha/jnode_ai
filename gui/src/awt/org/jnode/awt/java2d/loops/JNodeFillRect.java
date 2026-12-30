@@ -59,6 +59,22 @@ public class JNodeFillRect extends FillRect {
             new JNodeFillRect(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgb),
             new JNodeFillRect(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
             new JNodeFillRect(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
+            // Opaque colour + SrcOver with COMP_ISCOPY resolves to the
+            // synthesised CompositeType.OpaqueSrcOverNoEa in
+            // SurfaceData.getFillCompositeType (the usual opaque fill
+            // state) - without a match the generic SetFillRectANY loop
+            // was used.
+            new JNodeFillRect(SurfaceType.OpaqueColor, CompositeType.OpaqueSrcOverNoEa, SurfaceType.IntArgb),
+            new JNodeFillRect(SurfaceType.OpaqueColor, CompositeType.OpaqueSrcOverNoEa, SurfaceType.IntArgbPre),
+            // TYPE_INT_RGB destinations (RepaintManager tiles, compatible
+            // images on VESA).
+            new JNodeFillRect(SurfaceType.OpaqueColor, CompositeType.SrcNoEa, SurfaceType.IntRgb),
+            new JNodeFillRect(SurfaceType.OpaqueColor, CompositeType.SrcOverNoEa, SurfaceType.IntRgb),
+            new JNodeFillRect(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntRgb),
+            new JNodeFillRect(SurfaceType.OpaqueColor, CompositeType.OpaqueSrcOverNoEa, SurfaceType.IntRgb),
+            new JNodeFillRect(SurfaceType.AnyColor, CompositeType.SrcNoEa, SurfaceType.IntRgb),
+            new JNodeFillRect(SurfaceType.AnyColor, CompositeType.SrcOverNoEa, SurfaceType.IntRgb),
+            new JNodeFillRect(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntRgb),
         };
         GraphicsPrimitiveMgr.register(primitives);
     }
