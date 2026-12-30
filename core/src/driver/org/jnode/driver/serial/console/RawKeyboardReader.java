@@ -103,6 +103,16 @@ public class RawKeyboardReader extends KeyboardReader {
                             queue.notify();
                         }
                     }
+                } catch (IndexOutOfBoundsException ex) {
+                    // The IO resource was released (device stopped during
+                    // shutdown): retrying can never succeed, and allocating
+                    // a fresh exception every millisecond livelocks the
+                    // shutdown against a nearly full heap.
+                    if (!failureLogged) {
+                        failureLogged = true;
+                        log.error("Serial agent input pump failed; dropping input", ex);
+                    }
+                    return;
                 } catch (RuntimeException ex) {
                     if (!failureLogged) {
                         failureLogged = true;
