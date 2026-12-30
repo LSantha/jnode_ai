@@ -791,6 +791,60 @@ public class DefaultInterpreterSequenceTest {
     }
 
     @Test
+    public void testRedirectingBackgroundFdDupToFile() throws Exception {
+        TestableRedirecting interp = new TestableRedirecting();
+        StubShell shell = newStub();
+        File out = File.createTempFile("jnode-bg-fddup", ".txt");
+        try {
+            int rc = interp.runLine(shell,
+                    "echo hi > " + out.getAbsolutePath() + " 2>&1 &");
+            Assert.assertEquals(0, rc);
+            awaitAsync(shell);
+            Assert.assertEquals(1, shell.executed.size());
+            Assert.assertEquals(1, shell.asyncStreams.size());
+            Assert.assertSame(shell.asyncStreams.get(0)[Command.STD_OUT],
+                    shell.asyncStreams.get(0)[Command.STD_ERR]);
+            assertOutputStreamClosed(shell.asyncStreams.get(0)[Command.STD_OUT]);
+        } finally {
+            out.delete();
+        }
+    }
+
+    @Test
+    public void testRedirectingBackgroundPipelineFdDupToPipe() throws Exception {
+        TestableRedirecting interp = new TestableRedirecting();
+        StubShell shell = newStub();
+        int rc = interp.runLine(shell, "echo a 2>&1 | echo b &");
+        Assert.assertEquals(0, rc);
+        Assert.assertEquals(2, shell.asyncThreads.size());
+        awaitAsync(shell);
+        Assert.assertEquals(2, shell.executed.size());
+        Assert.assertEquals(2, shell.asyncStreams.size());
+        Assert.assertSame(shell.asyncStreams.get(0)[Command.STD_OUT],
+                shell.asyncStreams.get(0)[Command.STD_ERR]);
+    }
+
+    @Test
+    public void testRedirectingBackgroundFailedOpenPropagates() throws Exception {
+        TestableRedirecting interp = new TestableRedirecting();
+        StubShell shell = newStub();
+        File in = File.createTempFile("jnode-bg-open-in", ".txt");
+        try {
+            try {
+                interp.runLine(shell,
+                        "echo hi < " + in.getAbsolutePath() + " > /no/such/dir/out &");
+                Assert.fail("expected ShellInvocationException");
+            } catch (ShellInvocationException ex) {
+                Assert.assertTrue(ex.getMessage().startsWith("cannot open '"));
+            }
+            Assert.assertEquals(0, shell.executed.size());
+            Assert.assertEquals(0, shell.asyncThreads.size());
+        } finally {
+            in.delete();
+        }
+    }
+
+    @Test
     public void testRedirectingMidAmpIsError() throws Exception {
         TestableRedirecting interp = new TestableRedirecting();
         StubShell shell = newStub();
