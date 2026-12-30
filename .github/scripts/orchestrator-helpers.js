@@ -49,7 +49,7 @@ module.exports = function createHelpers({ github, context, core }) {
   async function triggerTask(issueNumber, message) {
     if (message === undefined) message = "/oc Please proceed with this task.";
     core.info("Triggering task #" + issueNumber + " via comment...");
-    await github.rest.issues.createComment({
+    return github.rest.issues.createComment({
       owner, repo, issue_number: issueNumber, body: message
     });
   }
@@ -102,6 +102,85 @@ module.exports = function createHelpers({ github, context, core }) {
   /** Build the standard review prompt that the runner/orchestrator posts on PRs. */
   function getReviewPrompt() {
     return "/oc review\n\nYou are reviewing a pull request for the automated pipeline. Your final line must be exactly one of:\nVerdict: approve\nVerdict: request-changes\n\nPost this verdict as an ordinary COMMENT on the pull request (a native GitHub review is not usable here: the PR is authored by the maintainer, so GitHub blocks self-approval).\n\nImmediately after the Verdict line, add one more line naming the model that produced this review, copied verbatim from the model your runtime reports (never invented):\nAssisted-by: <model id>\n\nA reviewer makes no commit, so this comment is the only place its model can be recorded; mergePR folds it into the merge commit as Reviewed-by. Use \"Verdict: request-changes\" if the PR needs code changes. Use \"Verdict: approve\" only if the PR is correct and ready for the next phase.";
+  }
+
+  /**
+   * Build the live validation prompt posted on a PR after review approval,
+   * for tickets triage marked `live-validation`. The validator is a separate
+   * agent run (its own model role): it checks out the PR head, builds the
+   * 32-bit image, boots it under QEMU and reports a machine-readable verdict.
+   */
+  function getLiveValidationPrompt(prNumber) {
+    var target = prNumber ? (" for PR #" + prNumber) : "";
+    return "/oc validate\n\nLoad the jnode-live-validation skill and follow it. You are the live validation agent" + target + " in the automated pipeline. Verify the change end to end on a real JNode boot under QEMU on this GitHub runner - not by reading code.\n\nSteps:\n1. Check out the pull request head into the workspace (for example `gh pr checkout " + (prNumber || "<PR-number>") + "`) and build the 32-bit image (`sh build.sh cd-x86-lite`).\n2. Boot the built image in QEMU (see the jnode-qemu skill) and exercise the behaviour the linked issue describes.\n3. Report what you ran and what you observed.\n\nThis is validation only: do NOT modify, commit or push code, do NOT merge, do NOT open issues or PRs.\n\nPost your report as an ordinary COMMENT on the pull request, headed `## Live Validation`, and finish with exactly one of these lines:\nValidation: pass\nValidation: fail\nValidation: inconclusive\n\nUse `pass` only when the live check actually ran and succeeded; `fail` when it ran and the behaviour is wrong; `inconclusive` when the environment could not run the check (for example no KVM and QEMU did not complete in the budget).\n\nImmediately after the Validation line add one more line naming the model that produced this validation, copied verbatim from the model your runtime reports (never invented):\nAssisted-by: <model id>\n\nA validator makes no commit, so this comment is the only place its model can be recorded.";
+  }
+
+  /**
+   * Scan comments on a PR for the latest live validation verdict.
+   * Returns 'pass', 'fail', 'inconclusive' or null.
+   *
+   * `since` (ISO timestamp, optional): only comments created at or after it
+   * are considered - pass the validation request time so a verdict from an
+   * earlier round is never reused for a newer commit.
+   */
+  async function getAgentValidationVerdict(prNumber, since) {
+    // Whole-line match only: prose that happens to contain "validation pass"
+    // must not be read as a verdict. The last matching line in the comment
+    // wins (the report contract asks for the verdict as the final line).
+    var lineRe = /^[ \t]*Validation[ \t]*:[ \t]*(pass|fail|inconclusive)[ \t]*$/gim;
+
+    function warn(msg) {
+      if (core && core.warning) core.warning(msg);
+    }
+
+    function scanBodies(bodies) {
+      for (var i = bodies.length - 1; i >= 0; i--) {
+        var body = bodies[i] || "";
+        // The validation prompt itself quotes all three verdicts; never read
+        // a trigger comment as a verdict.
+        if (isTriggerComment(body)) continue;
+        lineRe.lastIndex = 0;
+        var m;
+        var last = null;
+        while ((m = lineRe.exec(body)) !== null) {
+          last = m[1].toLowerCase();
+        }
+        if (last) return last;
+      }
+      return null;
+    }
+
+    var commentBodies = [];
+    try {
+      var cdata;
+      if (typeof github.paginate === "function") {
+        cdata = await github.paginate(github.rest.issues.listComments, {
+          owner: owner, repo: repo, issue_number: prNumber, per_page: 100
+        });
+      } else {
+        var comments = await github.rest.issues.listComments({
+          owner: owner, repo: repo, issue_number: prNumber, per_page: 100
+        });
+        cdata = (comments && comments.data) ? comments.data : comments;
+      }
+      for (var i = 0; i < cdata.length; i++) {
+        var item = cdata[i] || {};
+        // Comments without a created_at (test fixtures) are kept; a real
+        // comment older than the request belongs to an earlier round.
+        if (since && item.created_at && item.created_at < since) continue;
+        // Only a trusted author's verdict counts: any public commenter could
+        // otherwise post a standalone "Validation: pass" line. Fixtures
+        // without a user object are kept; a present but untrusted user is
+        // ignored.
+        if (item.user && !isTrustedAuthor(item.user)) continue;
+        commentBodies.push(item.body || "");
+      }
+    } catch (err) {
+      warn("getAgentValidationVerdict: issue-comment read failed for PR #" + prNumber + ": " + err.message);
+      return "unreadable";
+    }
+
+    return scanBodies(commentBodies);
   }
 
   /** Scan comments on a PR for the latest Verdict line. Returns 'approve', 'request-changes', or null. */
@@ -892,6 +971,8 @@ module.exports = function createHelpers({ github, context, core }) {
     findPRForIssue: findPRForIssue,
     getReviewPrompt: getReviewPrompt,
     getAgentReviewVerdict: getAgentReviewVerdict,
+    getLiveValidationPrompt: getLiveValidationPrompt,
+    getAgentValidationVerdict: getAgentValidationVerdict,
     isAutoMergeEligible: isAutoMergeEligible,
     isDiffSafe: isDiffSafe,
     checkBaseCurrency: checkBaseCurrency,

@@ -176,7 +176,7 @@ Field guide:
 
 - **Expected scope** (delimitation of the solution): files, approximate lines, what changes, what must NOT change (no-go zones: ASM, public API, boot path unless required). This bounds DEV.
 - **Test path**: how DEV proves it - host-JVM module (`cd <sub> && ant test`), QEMU boot proof (kernel/VM/driver/FS), or docs-only (no test). Name the exact command.
-- **Merge signal**: the reviewer handoff. `safe` requires ALL of: kind is chore/wiki/test (or the issue already carries `auto-merge`), small expected scope (rule of thumb: at most ~5 files, ~100 added lines), no boot path, no public API change, and a working test path - always with the why. Everything else (bug, feature, L4+, boot-critical, ambiguous repro, product call) is `human-review` with the why. The merge policy auto-merges only eligible kinds after agent approval plus green CI; humans use this field to decide whether to even let it try.
+- **Merge signal**: the reviewer handoff. `safe` requires ALL of: kind is chore/wiki/test (or the issue already carries `auto-merge`), small expected scope (rule of thumb: at most ~5 files, ~100 added lines), no boot path, no public API change, and a working test path - always with the why. `live-validation` applies when the change needs a real runtime proof that unit tests cannot give (boot path, driver, filesystem, network stack, console) but the scope is otherwise bounded: apply the `live-validation` label (add it to the Labels applied list). The merge policy then inserts a validation agent stage after review approval - pass auto-merges, fail goes back to fix, inconclusive goes to a human. Everything else (bug, feature, L4+, boot-critical, ambiguous repro, product call) is `human-review` with the why. The merge policy auto-merges only eligible kinds after agent approval plus green CI; humans use this field to decide whether to even let it try.
 - **Gaps**: report-gap signals. Each gap names the missing piece, who provides it, and whether it blocks. Blocking gaps force the vague shape; non-blocking gaps ride along into the body addendum for DEV.
 
 Clear (actionable):
@@ -190,7 +190,7 @@ Clear (actionable):
 - [x] **Blast radius:** <L0-L5 verdict (why)>
 - [x] **Expected scope:** <files, ~lines; changes vs no-go zones>
 - [x] **Test path:** <exact verify command or docs-only>
-- [x] **Merge signal:** <safe (why) | human-review (why)>
+- [x] **Merge signal:** <safe (why) | live-validation (why) | human-review (why)>
 - [x] **Gaps:** <none | non-blocking signals for the addendum>
 - [x] **Suggested next:** <fix | investigate>
 - [x] **Split proposal:** <none - focused | child scopes>

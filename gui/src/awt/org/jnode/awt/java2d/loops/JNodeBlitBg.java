@@ -17,7 +17,6 @@
 
 package org.jnode.awt.java2d.loops;
 
-import java.awt.Color;
 import java.awt.Composite;
 import java.awt.image.BufferedImage;
 import sun.awt.image.BufImgSurfaceData;
@@ -72,8 +71,9 @@ public class JNodeBlitBg extends BlitBg {
         return new JNodeBlitBg(srctype, comptype, dsttype);
     }
 
+    @Override
     public void BlitBg(SurfaceData srcData, SurfaceData dstData, Composite comp, Region clip,
-                       Color bgColor, int srcx, int srcy, int dstx, int dsty,
+                       int bgArgb, int srcx, int srcy, int dstx, int dsty,
                        int width, int height) {
         if (!(srcData instanceof BufImgSurfaceData) || !(dstData instanceof BufImgSurfaceData)) {
             throw new InternalError("JNodeBlitBg: unsupported surface pair");
@@ -126,7 +126,6 @@ public class JNodeBlitBg extends BlitBg {
         if (w <= 0 || h <= 0) {
             return;
         }
-        final int bgArgb = bgColor.getRGB();
         final int[] srcPx = sbi.getRGB(sx0, sy0, w, h, null, 0, w);
         final int[] dstPx = dbi.getRGB(dx0, dy0, w, h, null, 0, w);
         final boolean srcPremult = sbi.getColorModel().isAlphaPremultiplied();

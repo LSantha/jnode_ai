@@ -315,6 +315,16 @@ async function inspectTicket(ctx, issue) {
       ticketKey(issue.number, state, last, "dev"), attempt, stuckExtra);
   }
 
+  if (state.phase === "VALIDATION") {
+    if (idle < cfg.reviewTimeout) {
+      return { note: "#" + issue.number + " VALIDATION idle " + Math.round(idle) + "m" };
+    }
+    // phaseMessage maps VALIDATION to the /oc validate prompt, so a /run nudge
+    // re-posts the validation request instead of a DEV prompt.
+    return decision("run", "VALIDATION idle " + Math.round(idle) + "m",
+      ticketKey(issue.number, state, last, "validation"), attempt, stuckExtra);
+  }
+
   if (state.phase !== "REVIEW") return null;
 
   // Checked before review_in_progress: a REVIEW ticket with no PR is a broken

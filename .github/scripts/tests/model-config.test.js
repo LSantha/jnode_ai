@@ -103,3 +103,14 @@ test("no marker means the role default", () => {
   assert.strictEqual(r.model, ROLE_MODELS.review);
   assert.strictEqual(r.role, "review");
 });
+
+test("the validate verb resolves to the validation role", () => {
+  const r = resolveModel("/oc validate\n\nYou are the live validation agent");
+  assert.strictEqual(r.role, "validation");
+  assert.strictEqual(r.model, ROLE_MODELS.validation);
+  assert.strictEqual(r.variant, variantFor(ROLE_MODELS.validation));
+});
+
+test("a coding prompt that mentions validation still codes", () => {
+  assert.strictEqual(resolveModel("/oc fix Address the live validation failure reported on the PR.").role, "coding");
+});

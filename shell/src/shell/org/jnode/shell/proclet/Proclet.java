@@ -148,14 +148,25 @@ public class Proclet extends ThreadGroup {
      * @return the context, or <code>null</code> if the thread group does not
      *         have an ancestor that is a ProcletContex.
      */
+    private static final ThreadLocal<Boolean> resolvingParentContext =
+        new ThreadLocal<Boolean>();
+
     private static Proclet getParentContext(ThreadGroup threadGroup) {
-        while (threadGroup != null) {
-            if (threadGroup instanceof Proclet) {
-                return (Proclet) threadGroup;
-            }
-            threadGroup = threadGroup.getParent();
+        if (Boolean.TRUE.equals(resolvingParentContext.get())) {
+            return null;
         }
-        return null;
+        resolvingParentContext.set(Boolean.TRUE);
+        try {
+            while (threadGroup != null) {
+                if (threadGroup instanceof Proclet) {
+                    return (Proclet) threadGroup;
+                }
+                threadGroup = threadGroup.getParent();
+            }
+            return null;
+        } finally {
+            resolvingParentContext.set(Boolean.FALSE);
+        }
     }
 
     /**

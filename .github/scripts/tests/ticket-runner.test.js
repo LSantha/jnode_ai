@@ -1255,6 +1255,398 @@ test("ticket-runner.js event handling suite", async (t) => {
     assert.ok(mocks.calls.addLabels.some(l => l.labels.includes("agent/done")));
   });
 
+  await t.test("REVIEW approve with live-validation label -> VALIDATION and validation prompt", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "REVIEW",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([{ body: "Verdict: approve" }]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "VALIDATION");
+    assert.strictEqual(state.validation_in_progress, true);
+    assert.ok(mocks.calls.createComment.some(c => c.issue_number === 99 && c.body.indexOf("/oc validate") === 0),
+      "the validation prompt is posted on the PR");
+    assert.strictEqual(mocks.calls.mergePR.length, 0, "nothing is merged before validation");
+  });
+
+  await t.test("VALIDATION pass -> auto-merge even for a non-auto-merge kind", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_requested_sha: "abc123",
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([
+      { body: "Verdict: approve" },
+      { body: "## Live Validation\n\nQEMU boot ok, command works.\n\nValidation: pass" }
+    ]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "DONE");
+    assert.strictEqual(state.validation_passed, true);
+    assert.deepStrictEqual(mocks.calls.mergePR, [99]);
+  });
+
+  await t.test("VALIDATION fail -> FEEDBACK with a fix prompt", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_requested_sha: "abc123",
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([
+      { body: "Verdict: approve" },
+      { body: "## Live Validation\n\nThe command still hangs.\n\nValidation: fail" }
+    ]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "FEEDBACK");
+    assert.ok(mocks.calls.createComment.some(c => c.issue_number === 99 &&
+      c.body.includes("/oc fix Address the live validation failure")),
+      "the coder gets a fix prompt");
+    assert.strictEqual(mocks.calls.mergePR.length, 0);
+  });
+
+  await t.test("VALIDATION inconclusive -> HUMAN_REVIEW", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_requested_sha: "abc123",
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([
+      { body: "Verdict: approve" },
+      { body: "## Live Validation\n\nNo KVM; QEMU did not finish.\n\nValidation: inconclusive" }
+    ]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "HUMAN_REVIEW");
+    assert.ok(mocks.calls.createComment.some(c => c.issue_number === 99 &&
+      c.body.includes("Live validation was inconclusive")));
+    assert.strictEqual(mocks.calls.mergePR.length, 0);
+  });
+
+  await t.test("a validation pass is bound to the PR head: a different head re-enters VALIDATION", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "REVIEW",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_passed: true,
+      validation_passed_sha: "deadbeefdeadbeef",
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([{ body: "Verdict: approve" }]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "VALIDATION");
+    assert.strictEqual(state.validation_passed, false);
+    assert.ok(mocks.calls.createComment.some(c => c.issue_number === 99 && c.body.indexOf("/oc validate") === 0));
+    assert.strictEqual(mocks.calls.mergePR.length, 0);
+  });
+
+  await t.test("review request-changes clears a passed validation", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "REVIEW",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_passed: true,
+      validation_passed_sha: "abc123",
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([
+      { body: "Verdict: approve" },
+      { body: "Verdict: request-changes" }
+    ]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "FEEDBACK");
+    assert.strictEqual(state.validation_passed, false);
+    assert.strictEqual(state.validation_passed_sha, null);
+  });
+
+  await t.test("VALIDATION pass with red CI parks in REVIEW, not stranded in VALIDATION", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_requested_sha: "abc123",
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([
+      { body: "Verdict: approve" },
+      { body: "Validation: pass" }
+    ]);
+    mocks.setCheckRuns(javaCiChecks("failure"));
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "REVIEW");
+    assert.strictEqual(state.review_pending_ci, true);
+    assert.strictEqual(state.validation_passed, true);
+    assert.deepStrictEqual(mocks.calls.mergePR, []);
+  });
+
+  await t.test("VALIDATION pass for a stale head re-requests validation", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_requested_sha: "oldsha",
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([{ body: "Verdict: approve" }, { body: "Validation: pass" }]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "VALIDATION");
+    assert.strictEqual(state.validation_passed, false);
+    assert.strictEqual(state.validation_requested_sha, "abc123");
+    assert.ok(mocks.calls.createComment.some(c => c.issue_number === 99 && c.body.indexOf("/oc validate") === 0),
+      "a fresh validation prompt is posted for the new head");
+    assert.strictEqual(mocks.calls.mergePR.length, 0);
+  });
+
+  await t.test("an unrelated completion during VALIDATION is ignored", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_comment_id: 111,
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "(comment 222) Issue #99 — PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "VALIDATION");
+    assert.strictEqual(mocks.calls.mergePR.length, 0);
+  });
+
+  await t.test("a failed validation run re-requests validation and counts a retry", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_requested_sha: "abc123",
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      runConclusion: "failure",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "VALIDATION");
+    assert.strictEqual(state.retries, 1);
+    assert.ok(mocks.calls.createComment.some(c => c.issue_number === 99 && c.body.indexOf("/oc validate") === 0));
+  });
+
+  await t.test("a correlated validation completion with no verdict goes to HUMAN_REVIEW", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_requested_sha: "abc123",
+      validation_comment_id: 111,
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "(comment 111) Issue #99 — PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([{ body: "Verdict: approve" }]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "HUMAN_REVIEW");
+    assert.strictEqual(state.validation_in_progress, false);
+    assert.strictEqual(mocks.calls.mergePR.length, 0);
+  });
+
+  await t.test("a correlated validation completion with a pass merges", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_requested_sha: "abc123",
+      validation_comment_id: 111,
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "(comment 111) Issue #99 — PR",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+    mocks.setCommentsOnPR([{ body: "Verdict: approve" }, { body: "Validation: pass" }]);
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "DONE");
+    assert.deepStrictEqual(mocks.calls.mergePR, [99]);
+  });
+
+  await t.test("a cancelled validation run is not charged a retry", async () => {
+    const initialBody = _replaceOrAppendStatus("Task", {
+      phase: "VALIDATION",
+      pr: 99,
+      turn: 0,
+      max_turns: 3,
+      retries: 0,
+      validation_in_progress: true,
+      validation_passed: false,
+      validation_requested_sha: "abc123",
+      started: new Date().toISOString(),
+      history: []
+    }, 42);
+    const mocks = createMocks("workflow_run", {
+      issueBody: initialBody,
+      runDisplayTitle: "Issue #99 - PR",
+      runConclusion: "cancelled",
+      issueLabels: [{ name: "kind/bug" }, { name: "live-validation" }]
+    });
+
+    await runTicketRunner(mocks);
+
+    const state = _parseState(mocks.getIssueBody());
+    assert.strictEqual(state.phase, "VALIDATION");
+    assert.strictEqual(state.retries, 0);
+    assert.ok(!mocks.calls.createComment.some(c => c.issue_number === 99 && c.body.indexOf("/oc validate") === 0),
+      "no retry prompt is posted for a cancelled run");
+  });
+
   await t.test("REVIEW phase request-changes -> FEEDBACK", async () => {
     const initialBody = _replaceOrAppendStatus("Task", {
       phase: "REVIEW",

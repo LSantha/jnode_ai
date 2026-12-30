@@ -83,6 +83,93 @@ function commit(message) {
   return { commit: { message } };
 }
 
+test("getAgentValidationVerdict reads the newest live validation verdict", async () => {
+  const { h } = helpersFor({
+    comments: [
+      { body: "## Live Validation\n\nRan the QEMU boot.\n\nValidation: pass\nAssisted-by: x" }
+    ]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99), "pass");
+
+  const { h: h2 } = helpersFor({
+    comments: [
+      { body: "## Live Validation\n\nBoot failed.\n\nValidation: fail" }
+    ]
+  });
+  assert.strictEqual(await h2.getAgentValidationVerdict(99), "fail");
+
+  const { h: h3 } = helpersFor({
+    comments: [
+      { body: "## Live Validation\n\nNo KVM, boot timed out.\n\nValidation: inconclusive" }
+    ]
+  });
+  assert.strictEqual(await h3.getAgentValidationVerdict(99), "inconclusive");
+});
+
+test("getAgentValidationVerdict ignores the trigger prompt quoting the verdict lines", async () => {
+  const { h } = helpersFor({
+    comments: [
+      { body: "/oc validate\n\nfinish with exactly one of these lines:\nValidation: pass\nValidation: fail\nValidation: inconclusive" }
+    ]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99), null);
+});
+
+test("getAgentValidationVerdict latest comment wins", async () => {
+  const { h } = helpersFor({
+    comments: [
+      { body: "Validation: fail" },
+      { body: "Validation: pass" }
+    ]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99), "pass");
+});
+
+test("getAgentValidationVerdict ignores a verdict older than the request cutoff", async () => {
+  const { h } = helpersFor({
+    comments: [
+      { body: "Validation: fail", created_at: "2026-12-29T10:00:00Z" },
+      { body: "Validation: pass", created_at: "2026-12-29T12:00:00Z" }
+    ]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99, "2026-12-29T11:00:00Z"), "pass");
+  assert.strictEqual(await h.getAgentValidationVerdict(99, "2026-12-29T13:00:00Z"), null);
+});
+
+test("getAgentValidationVerdict ignores prose and takes the last verdict line", async () => {
+  const { h } = helpersFor({
+    comments: [{ body: "The validation pass looks fine to me." }]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99), null);
+
+  const { h: h2 } = helpersFor({
+    comments: [{ body: "First attempt.\n\nValidation: fail\n\nRetried.\n\nValidation: pass" }]
+  });
+  assert.strictEqual(await h2.getAgentValidationVerdict(99), "pass");
+});
+
+test("getAgentValidationVerdict ignores an untrusted commenter's verdict", async () => {
+  const { h } = helpersFor({
+    comments: [{ body: "Validation: pass", user: { login: "random", type: "User" } }]
+  });
+  assert.strictEqual(await h.getAgentValidationVerdict(99), null);
+
+  const { h: h2 } = helpersFor({
+    comments: [{ body: "Validation: pass", user: { login: "LSantha", type: "User" } }]
+  });
+  assert.strictEqual(await h2.getAgentValidationVerdict(99), "pass");
+});
+
+test("getLiveValidationPrompt requires a machine-readable verdict line", () => {
+  const h = createHelpers({ github: createGithub().github, context: { repo: { owner: "LSantha", repo: "jnode_ai" } }, core: createCore() });
+  const prompt = h.getLiveValidationPrompt(77);
+  assert.ok(prompt.startsWith("/oc validate"));
+  assert.ok(prompt.includes("Validation: pass"));
+  assert.ok(prompt.includes("Validation: fail"));
+  assert.ok(prompt.includes("Validation: inconclusive"));
+  assert.ok(prompt.includes("#77"));
+});
+
 test("collectReviewerModels gathers distinct models from review and comment bodies", async () => {
   const { h } = helpersFor({
     reviews: [{ body: "Looks good.\n\nAssisted-by: reviewer-a" }],

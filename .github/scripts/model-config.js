@@ -98,7 +98,11 @@ const DEFAULT_VARIANT = "high";
 const ROLE_MODELS = {
   coding: "opencode/muse-ember-1.1-free",
   review: "opencode/deepseek-v4.1-flash-free",
-  triage: "opencode/deepseek-v4.1-flash-free"
+  triage: "opencode/deepseek-v4.1-flash-free",
+  // Live validation runs after review approval on tickets that need a real
+  // boot/QEMU proof. Same model as review: an independent checker, not the
+  // writer, and one with the reasoning headroom to drive a VM experiment.
+  validation: "opencode/deepseek-v4.1-flash-free"
 };
 
 // variantFor must distinguish "not listed" (take the default) from "listed with
@@ -120,13 +124,15 @@ function modelFor(role) {
   return { role: role, model: model, variant: variantFor(model) };
 }
 
-// Review is the only verb that changes the model today. Match it the way the
+// Review and validate are the verbs that change the model (coding is the
+// fallback). Match them the way the
 // workflow's own trigger gate matches a verb: anchored at the start of the
 // body. A "/oc fix" prompt that quotes "/oc review" must still run the coding
 // model - a contains() match would flip the model on any body that merely
 // mentions a review (the multi-line /run body already showed how a loose verb
 // match silently misroutes a trigger).
 var REVIEW_RE = /^\s*\/oc\s+review\b/;
+var VALIDATE_RE = /^\s*\/oc\s+validate\b/;
 
 // Per-run model override, for second-opinion reviews. A comment carrying
 // <!-- MODEL: opencode/deepseek-v4.1-flash-free --> runs that model instead of
@@ -158,6 +164,9 @@ function resolveModel(commentBody) {
   var m = body.match(MODEL_OVERRIDE_RE);
   if (m && allowedModels()[m[1]]) {
     return { role: "override", model: m[1], variant: variantFor(m[1]) };
+  }
+  if (VALIDATE_RE.test(body)) {
+    return modelFor("validation");
   }
   return modelFor(REVIEW_RE.test(body) ? "review" : "coding");
 }

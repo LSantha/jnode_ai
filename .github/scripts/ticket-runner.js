@@ -1,7 +1,7 @@
 /*
  * Per-ticket runner: multi-turn orchestration for individual issues.
  *
- * Drives a single issue through the DEV -> REVIEW -> FEEDBACK -> HUMAN_REVIEW -> MERGE
+ * Drives a single issue through the DEV -> REVIEW -> FEEDBACK -> VALIDATION -> HUMAN_REVIEW -> MERGE
  * state machine, with retries and turn limits -- the same phases as the batch
  * orchestrator, but without the queue/master-issue machinery.
  *
@@ -46,6 +46,8 @@ function initState(maxTurns) {
     retries: 0,
     review_in_progress: false,
     review_pending_ci: false,
+    validation_in_progress: false,
+    validation_passed: false,
     started: new Date().toISOString(),
     history: []
   };
@@ -72,7 +74,8 @@ function replaceOrAppendState(body, state) {
 function renderStatusSection(state, issueNumber) {
   var phaseEmoji = {
     DEV: "🔨", REVIEW: "🔍", FEEDBACK: "🔧",
-    HUMAN_REVIEW: "👤", MERGE: "🚀", DONE: "✅", FAILED: "❌", CANCELLED: "🚫"
+    VALIDATION: "🧪", HUMAN_REVIEW: "👤", MERGE: "🚀",
+    DONE: "✅", FAILED: "❌", CANCELLED: "🚫"
   };
   var emoji = phaseEmoji[state.phase] || "⏳";
   var lines = [
@@ -317,6 +320,9 @@ module.exports = async ({ github, context, core }) => {
         // The red-CI gate above has already returned, so CI is green here.
         await updateIssueState(issueNumber, state);
         await requestReview(state, state.pr);
+        await updateIssueState(issueNumber, state);
+      } else if (state.phase === "VALIDATION") {
+        await requestValidation(state, state.pr || issueNumber);
         await updateIssueState(issueNumber, state);
       } else {
         var msg = phaseMessage(state);
@@ -1165,6 +1171,9 @@ module.exports = async ({ github, context, core }) => {
       case "FEEDBACK":
         await handleFeedbackCompletion(issueNumber, state, phaseFailed);
         break;
+      case "VALIDATION":
+        await handleValidationCompletion(issueNumber, state, phaseFailed, cancelled);
+        break;
       default:
         core.info("Ticket runner: nothing to advance for phase " + state.phase);
         break;
@@ -1220,6 +1229,135 @@ module.exports = async ({ github, context, core }) => {
     state.review_in_progress = true;
     state.review_pending_ci = false;
     state.history.push({ event: "review_requested", pr: prNumber, timestamp: new Date().toISOString() });
+  }
+
+  /**
+   * Post the live validation prompt and mark the ticket as under validation.
+   * The validation agent is a separate opencode run (its own model role) that
+   * checks out the PR head, builds the 32-bit image and boots it under QEMU.
+   */
+  async function requestValidation(state, prNumber) {
+    var requestedSha = await prHeadSha(prNumber);
+    var posted = await h.triggerTask(prNumber, h.getLiveValidationPrompt(prNumber));
+    state.validation_in_progress = true;
+    state.validation_requested_at = new Date().toISOString();
+    state.validation_requested_sha = requestedSha || null;
+    state.validation_comment_id = (posted && posted.data && posted.data.id) || null;
+    state.history.push({ event: "validation_requested", pr: prNumber, sha: requestedSha || null, timestamp: new Date().toISOString() });
+  }
+
+  // The PR's current head commit sha, or "" when unreadable. Validation is
+  // bound to the head: a pass on an old commit is not a pass on a new one.
+  async function prHeadSha(prNumber) {
+    try {
+      var pr = await github.rest.pulls.get({ owner: owner, repo: repo, pull_number: prNumber });
+      return (pr && pr.data && pr.data.head && pr.data.head.sha) || "";
+    } catch (err) {
+      core.warning("Ticket runner: could not read PR #" + prNumber + " head sha: " + err.message);
+      return "";
+    }
+  }
+
+  /**
+   * Completion of the validation agent run (state.phase === "VALIDATION").
+   * pass  -> validation_passed = true and back into the review-approved merge
+   *          decision (the gates then run; validation_passed bypasses kind
+   *          eligibility but NOT the CI / diff-size / forbidden-path walls).
+   * fail  -> FEEDBACK (/oc fix), charged against the same turn budget.
+   * inconclusive / no verdict -> HUMAN_REVIEW (never auto-merge on unknown).
+   */
+  async function handleValidationCompletion(issueNumber, state, phaseFailed, cancelled) {
+    state.validation_in_progress = false;
+
+    // Only a completion of the validation run itself may advance VALIDATION.
+    // The workflow_run display title embeds the triggering comment id; a
+    // different run (a CI-heal /oc fix, a manual /oc) finishing meanwhile is
+    // ignored instead of being mistaken for the validation result.
+    var wr = context && context.payload && context.payload.workflow_run;
+    var title = (wr && wr.display_title) || "";
+    var commentMatch = title.match(/\(comment (\d+)\)/);
+    if (commentMatch && state.validation_comment_id &&
+        String(commentMatch[1]) !== String(state.validation_comment_id)) {
+      core.info("Ticket runner: ignoring an unrelated completion for #" + issueNumber + " during VALIDATION");
+      return;
+    }
+
+    if (phaseFailed) {
+      if (cancelled) {
+        // A cancelled run is not a failed validation: leave the phase parked
+        // (the watchdog nudge or a manual /run re-requests validation).
+        core.info("Ticket runner: #" + issueNumber + " validation run cancelled; leaving VALIDATION parked.");
+        return;
+      }
+      await retryOrFail(issueNumber, state);
+      return;
+    }
+
+    var verdict = await h.getAgentValidationVerdict(state.pr, state.validation_requested_at);
+    if (verdict === "pass") {
+      var validatedSha = await prHeadSha(state.pr);
+      // The pass belongs to the commit the validation was REQUESTED for. If
+      // the head moved while the validator was building/booting, the pass is
+      // for an old commit: re-request validation for the new head.
+      if (!state.validation_requested_sha || !validatedSha ||
+          state.validation_requested_sha !== validatedSha) {
+        state.history.push({ event: "validation_head_moved", requested: state.validation_requested_sha || null,
+          current: validatedSha || null, timestamp: new Date().toISOString() });
+        core.info("Ticket runner: #" + issueNumber + " PR head moved during validation; re-requesting");
+        await requestValidation(state, state.pr);
+        await updateIssueState(issueNumber, state);
+        return;
+      }
+      state.validation_passed = true;
+      state.validation_passed_sha = validatedSha;
+      // Back to REVIEW before the shared post-approval decision: it assumes
+      // the REVIEW phase for its CI parking and retry fallbacks.
+      state.phase = "REVIEW";
+      state.history.push({ event: "validation_passed", pr: state.pr, sha: validatedSha, timestamp: new Date().toISOString() });
+      core.info("Ticket runner: #" + issueNumber + " live validation passed; re-entering the merge decision");
+      await handleReviewCompletion(issueNumber, state, false);
+      return;
+    }
+
+    if (verdict === "fail") {
+      state.turn += 1;
+      state.history.push({ event: "validation_failed", turn: state.turn, timestamp: new Date().toISOString() });
+      if (state.turn > state.max_turns) {
+        core.error("Ticket runner: #" + issueNumber + " exceeded max turns. FAILED.");
+        state.phase = "FAILED";
+        state.history.push({ event: "max_turns_exceeded", timestamp: new Date().toISOString() });
+        await updateIssueState(issueNumber, state);
+        await applyLabel(issueNumber, "agent/failed");
+        await github.rest.issues.createComment({
+          owner, repo, issue_number: issueNumber,
+          body: "❌ Ticket runner: exceeded max turns (" + state.max_turns + "). Marking as failed."
+        });
+      } else {
+        state.phase = "FEEDBACK";
+        state.retries = 0;
+        state.validation_passed = false;
+        state.validation_passed_sha = null;
+        await updateIssueState(issueNumber, state);
+        await h.triggerTask(state.pr, "/oc fix Address the live validation failure reported on the PR.");
+        core.info("Ticket runner: #" + issueNumber + " -> FEEDBACK (live validation failed)");
+      }
+      return;
+    }
+
+    // Inconclusive, unreadable verdict comments, or no verdict at all: never
+    // auto-merge on an unknown result. A completion that reached this point is
+    // the validation run itself (the mismatch filter above already dropped
+    // unrelated runs) or one with no comment id to correlate.
+    state.phase = "HUMAN_REVIEW";
+    state.retries = 0;
+    state.history.push({ event: "validation_inconclusive", verdict: verdict, timestamp: new Date().toISOString() });
+    await updateIssueState(issueNumber, state);
+    await github.rest.issues.createComment({
+      owner, repo, issue_number: state.pr,
+      body: "Live validation was " + (verdict || "not reported") +
+        " - a human needs to decide. Awaiting human approval via native GitHub PR Review UI, or `/oc approve` on the PR."
+    });
+    core.info("Ticket runner: #" + issueNumber + " -> HUMAN_REVIEW (live validation " + (verdict || "no verdict") + ")");
   }
 
   async function handleDevCompletion(issueNumber, state, phaseFailed, cancelled) {
@@ -1331,8 +1469,33 @@ module.exports = async ({ github, context, core }) => {
 
     var verdict = await h.getAgentReviewVerdict(state.pr);
     if (verdict === "approve") {
+      // Live-validation mode: triage marks tickets whose runtime behaviour
+      // needs a real QEMU boot proof with the bare `live-validation` label.
+      // The review must pass first; then a separate validation agent runs
+      // before the auto-merge gates. A passed validation also makes the
+      // ticket auto-merge eligible regardless of its kind.
+      //
+      // The pass is bound to the PR head sha: a pass on an old commit is not a
+      // pass on a new one (a later FEEDBACK fix re-enters validation).
+      var reviewHeadSha = await prHeadSha(state.pr);
+      var validated = !!(state.validation_passed && state.validation_passed_sha &&
+        reviewHeadSha && state.validation_passed_sha === reviewHeadSha);
+      if (!validated) {
+        var liveIssueData = await github.rest.issues.get({ owner: owner, repo: repo, issue_number: issueNumber });
+        if (h.extractLabels(liveIssueData.data).includes("live-validation")) {
+          state.phase = "VALIDATION";
+          state.retries = 0;
+          state.validation_passed = false;
+          state.validation_passed_sha = null;
+          state.history.push({ event: "review_approved", next: "VALIDATION", timestamp: new Date().toISOString() });
+          await requestValidation(state, state.pr);
+          await updateIssueState(issueNumber, state);
+          core.info("Ticket runner: #" + issueNumber + " -> VALIDATION (live-validation label)");
+          return;
+        }
+      }
       var eligible = await h.isAutoMergeEligible(issueNumber, state.pr);
-      if (!eligible) {
+      if (!eligible && !validated) {
         state.phase = "HUMAN_REVIEW";
         state.retries = 0;
         state.history.push({ event: "review_approved", next: "HUMAN_REVIEW", timestamp: new Date().toISOString() });
@@ -1422,6 +1585,8 @@ module.exports = async ({ github, context, core }) => {
       }
     } else if (verdict === "request-changes") {
       state.turn += 1;
+      state.validation_passed = false;
+      state.validation_passed_sha = null;
       state.history.push({ event: "review_request_changes", turn: state.turn, timestamp: new Date().toISOString() });
       if (state.turn > state.max_turns) {
         core.error("Ticket runner: #" + issueNumber + " exceeded max turns. FAILED.");
@@ -1534,6 +1699,12 @@ module.exports = async ({ github, context, core }) => {
         await updateIssueState(issueNumber, state);
         await requestReview(state, target);
         await updateIssueState(issueNumber, state);
+      } else if (state.phase === "VALIDATION") {
+        // Go through requestValidation so the cutoff timestamp and the
+        // request-time head sha move with the new prompt.
+        await requestValidation(state, target);
+        await updateIssueState(issueNumber, state);
+        core.info("Ticket runner: #" + issueNumber + " retrying (attempt " + (state.retries + 1) + "/3)");
       } else {
         var msg = phaseMessage(state);
         await updateIssueState(issueNumber, state);
@@ -1550,6 +1721,7 @@ module.exports = async ({ github, context, core }) => {
     // so an ungated review prompt cannot be produced from here. Adding one
     // would silently re-open the race this branch used to keep alive.
     if (state.phase === "FEEDBACK") return "/oc fix Address review feedback.";
+    if (state.phase === "VALIDATION") return h.getLiveValidationPrompt(state.pr || null);
     return "/oc Please proceed with this task.";
   }
 
