@@ -24,6 +24,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -32,6 +34,15 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 
+import org.jnode.shell.CommandLine;
+import org.jnode.shell.io.CommandIO;
+import org.jnode.shell.io.CommandInput;
+import org.jnode.shell.io.CommandOutput;
+import org.jnode.shell.syntax.ArgumentSyntax;
+import org.jnode.shell.syntax.RepeatSyntax;
+import org.jnode.shell.syntax.SequenceSyntax;
+import org.jnode.shell.syntax.SyntaxBundle;
+import org.jnode.vm.VmExit;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -219,8 +230,61 @@ public class MvCommandTest {
     }
 
     @Test
+    public void executeTrailingSlashOnMissingTargetFails() throws Exception {
+        File source = file("a", "one");
+        File dest = new File(base, "nonexistentDir");
+        ByteArrayOutputStream errStream = new ByteArrayOutputStream();
+        try {
+            executeMv(errStream, source.getPath(), dest.getPath() + "/");
+            throw new AssertionError("execute() should have exited non-zero");
+        } catch (VmExit ex) {
+            assertEquals(1, ex.getStatus());
+        }
+        String errText = errStream.toString("UTF-8");
+        assertTrue("expected a not-a-directory message, got: " + errText,
+                errText.indexOf("is not a directory") >= 0);
+        assertEquals("one", read(source));
+        assertFalse(dest.exists());
+    }
+
+    @Test
+    public void executeTrailingSlashOnDirectoryMovesIntoIt() throws Exception {
+        File source = file("a", "hello");
+        File dir = dir("d");
+        executeMv(new ByteArrayOutputStream(), source.getPath(), dir.getPath() + "/");
+        assertFalse(source.exists());
+        assertEquals("hello", read(new File(dir, "a")));
+    }
+
+    @Test
+    public void executeWithoutTrailingSlashRenames() throws Exception {
+        File source = file("a", "hello");
+        File dest = new File(base, "b");
+        executeMv(new ByteArrayOutputStream(), source.getPath(), dest.getPath());
+        assertFalse(source.exists());
+        assertEquals("hello", read(dest));
+    }
+
+    @Test
     public void noSourceFails() throws Exception {
         assertEquals(1, MvCommand.moveAll(new File[0], new File(base, "b"), err));
+    }
+
+    private void executeMv(ByteArrayOutputStream errStream, String... words) throws Exception {
+        MvCommand cmd = new MvCommand();
+        SyntaxBundle syntaxes = new SyntaxBundle("mv",
+                new SequenceSyntax(
+                        new RepeatSyntax(new ArgumentSyntax("source", "source"), 1,
+                                Integer.MAX_VALUE),
+                        new ArgumentSyntax("target", "target")));
+        CommandLine commandLine = new CommandLine("mv", words);
+        cmd.getArgumentBundle().parse(commandLine, syntaxes);
+        CommandIO[] ios = new CommandIO[] {
+            new CommandInput(new ByteArrayInputStream(new byte[0])),
+            new CommandOutput(new ByteArrayOutputStream()),
+            new CommandOutput(errStream)};
+        cmd.initialize(commandLine, ios);
+        cmd.execute();
     }
 
     private File file(String name, String content) throws Exception {
