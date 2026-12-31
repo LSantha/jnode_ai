@@ -40,7 +40,8 @@ const MODEL_VARIANTS = {
   "opencode/crux-alpha-free": "max",
   "opencode/iceman-free": "",
   "nvidia/thinkingmachines/inkling-2-small": "max",
-  "openrouter/particle-ai/particle-1:free": "max"
+  "openrouter/particle-ai/particle-1:free": "max",
+  "nvidia/nvidia/nemotron-3-ultra-550b-a55b": "max"
 };
 
 const DEFAULT_VARIANT = "high";
@@ -51,6 +52,11 @@ const DEFAULT_VARIANT = "high";
 // coding is the workhorse: every ticket's DEV turn and every /oc fix, and the
 // review role is deliberately a different model, so the work is checked by
 // something other than what wrote it. History of this slot, newest first:
+//   - inkling-2-small at max (2026-12-31, again): deepseek hit its free limit,
+//     so coding was retried on the NVIDIA endpoint (commit 9b30d33). The
+//     successful CI runs on this model are what keep it runner-reachable; the
+//     validation role moved OFF the reviewer's family onto Nemotron so the two
+//     checkers are independent too (#1068).
 //   - deepseek-v4.1-flash-free at max (from 2026-12-31, again): the primary
 //     implementer choice from the opencode menu - newest free model with a
 //     full effort ladder, the known-good runner-reachable fallback, and a
@@ -111,10 +117,15 @@ const DEFAULT_VARIANT = "high";
 //   - deepseek-v4.1-flash-free: carried the role all session before that, and
 //     is the known-good fallback.
 //
-// review, triage and validation run openrouter/particle-ai/particle-1:free at
-// max (from 2026-12-31), an independent family from the opencode coding
-// model, reached through the OpenRouter endpoint so they no longer share the
-// opencode provider's free usage quota.
+// review and triage run openrouter/particle-ai/particle-1:free at max
+// (from 2026-12-31), an independent family from the coding model, reached
+// through the OpenRouter endpoint so they no longer share the opencode
+// provider's free usage quota. validation runs
+// nvidia/nvidia/nemotron-3-ultra-550b-a55b at max (from 2026-12-31, #1068):
+// a third family, so the reviewer and the validator do not share blind
+// spots. Live-probed on the NVIDIA endpoint 2026-12-31: the model is listed
+// for this account and answers at both high and max effort; max is kept per
+// the standing "max wherever the model offers it" rule.
 //
 // review ran deepseek-v4.1-flash-free at max (2026-11-09 to 2026-12-31), back in the
 // slot it held before inkling, at the maintainer's request for the second JFAT
@@ -131,9 +142,11 @@ const ROLE_MODELS = {
   review: "openrouter/particle-ai/particle-1:free",
   triage: "openrouter/particle-ai/particle-1:free",
   // Live validation runs after review approval on tickets that need a real
-  // boot/QEMU proof. Same model as review: an independent checker, not the
-  // writer, and one with the reasoning headroom to drive a VM experiment.
-  validation: "openrouter/particle-ai/particle-1:free"
+  // boot/QEMU proof. A different family from both the writer
+  // (inkling-2-small, Thinking Machines) and the reviewer (particle-1,
+  // Particle AI) so the ticket gets two independent checkers; Nemotron is
+  // NVIDIA's own family on the same endpoint the coding model uses.
+  validation: "nvidia/nvidia/nemotron-3-ultra-550b-a55b"
 };
 
 // variantFor must distinguish "not listed" (take the default) from "listed with

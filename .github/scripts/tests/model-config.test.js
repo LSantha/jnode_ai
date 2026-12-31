@@ -53,12 +53,32 @@ test("the coding role runs inkling-2-small at its highest effort", () => {
   assert.strictEqual(variantFor("nvidia/thinkingmachines/inkling-2-small"), "max");
 });
 
-test("review, triage and validation run particle-1 free at its highest effort", () => {
-  for (const role of ["review", "triage", "validation"]) {
+test("review and triage run particle-1 free at its highest effort", () => {
+  for (const role of ["review", "triage"]) {
     assert.strictEqual(modelFor(role).model, "openrouter/particle-ai/particle-1:free", role);
     assert.strictEqual(modelFor(role).variant, "max", role);
   }
   assert.strictEqual(variantFor("openrouter/particle-ai/particle-1:free"), "max");
+});
+
+test("validation runs nemotron-3-ultra on the NVIDIA endpoint at max", () => {
+  assert.strictEqual(modelFor("validation").model, "nvidia/nvidia/nemotron-3-ultra-550b-a55b");
+  assert.strictEqual(modelFor("validation").variant, "max");
+  assert.strictEqual(variantFor("nvidia/nvidia/nemotron-3-ultra-550b-a55b"), "max");
+});
+
+test("review and validation are different families, and coding differs from both", () => {
+  const coding = modelFor("coding").model;
+  const review = modelFor("review").model;
+  const validation = modelFor("validation").model;
+  assert.notStrictEqual(review, validation, "review and validation must not share a model");
+  assert.notStrictEqual(coding, review, "coding must differ from the reviewer");
+  assert.notStrictEqual(coding, validation, "coding must differ from the validator");
+  for (const [a, b] of [[review, validation], [coding, review], [coding, validation]]) {
+    for (const marker of ["particle-1", "nemotron", "inkling"]) {
+      assert.ok(!(a.includes(marker) && b.includes(marker)), a + " and " + b + " share marker " + marker);
+    }
+  }
 });
 
 test("a model with no variants resolves to an empty variant, not the default", () => {
