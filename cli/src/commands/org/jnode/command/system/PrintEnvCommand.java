@@ -37,12 +37,6 @@ import org.jnode.shell.AbstractCommand;
  * @author crawley@jnode.org
  */
 public class PrintEnvCommand extends AbstractCommand {
-    
-    private static final String help_super = "Print the current environment variables";
-    
-    public PrintEnvCommand() {
-        super(help_super);
-    }
 
     public static void main(String[] args) throws Exception {
         new PrintEnvCommand().execute(args);
@@ -54,10 +48,27 @@ public class PrintEnvCommand extends AbstractCommand {
     public void execute() throws Exception {
         final Map<String, String> env = 
             (Map<String, String>) AccessController.doPrivileged(new GetEnvAction());
-        final TreeMap<String, String> sortedEnv = new TreeMap<String, String>(env);
         final PrintWriter out = getOutput().getPrintWriter();
-        for (Map.Entry<String, String> entry : sortedEnv.entrySet()) {
-            out.println(entry.getKey() + '=' + entry.getValue());
+        final String[] names = getCommandLine().getArguments();
+        if (names.length == 0) {
+            final TreeMap<String, String> sortedEnv = new TreeMap<String, String>(env);
+            for (Map.Entry<String, String> entry : sortedEnv.entrySet()) {
+                out.println(entry.getKey() + '=' + entry.getValue());
+            }
+        } else {
+            boolean foundAll = true;
+            for (String name : names) {
+                String value = env.get(name);
+                if (value == null) {
+                    foundAll = false;
+                } else {
+                    out.println(value);
+                }
+            }
+            out.flush();
+            if (!foundAll) {
+                exit(1);
+            }
         }
     }
 }

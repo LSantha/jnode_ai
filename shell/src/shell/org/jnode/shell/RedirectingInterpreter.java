@@ -511,7 +511,7 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
         List<CommandIO> openedStreams = new ArrayList<CommandIO>();
         try {
             desc.commandLine.setStreams(applyRedirections(desc, openedStreams));
-            return shell.invoke(desc.commandLine, null, null);
+            return invokeCommand(shell, desc.commandLine);
         } finally {
             for (CommandIO stream : openedStreams) {
                 try {
@@ -575,7 +575,7 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
             Thread thread = new Thread(new Runnable() {
                 public void run() {
                     try {
-                        shell.invoke(desc.commandLine, null, null);
+                        invokeCommand(shell, desc.commandLine);
                     } catch (Throwable ex) {
                         shell.diagnose(ex, desc.commandLine);
                     } finally {
