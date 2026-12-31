@@ -130,7 +130,7 @@ const DEFAULT_VARIANT = "high";
 const ROLE_MODELS = {
   coding: "nvidia/thinkingmachines/inkling-2-small",
   review: "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
-  triage: "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+  triage: "openrouter/particle-ai/particle-1:free",
   // Live validation runs after review approval on tickets that need a real
   // boot/QEMU proof. Same model as review: an independent checker, not the
   // writer, and one with the reasoning headroom to drive a VM experiment.
