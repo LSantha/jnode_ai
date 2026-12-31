@@ -48,6 +48,7 @@
     <alias name="cmp"     class="org.jnode.command.file.CmpCommand"/>
     <alias name="cp"      class="org.jnode.command.file.CpCommand"/>
     <alias name="cut"     class="org.jnode.command.file.CutCommand"/>
+    <alias name="dd"      class="org.jnode.command.file.DdCommand"/>
     <alias name="del"     class="org.jnode.command.file.DeleteCommand"/>
     <alias name="df"      class="org.jnode.command.file.DFCommand"/>
     <alias name="diff"    class="org.jnode.command.file.DiffCommand"/>
@@ -139,6 +140,13 @@
         </optionSet>
         <repeat>
           <argument argLabel="files"/>
+        </repeat>
+      </sequence>
+    </syntax>
+    <syntax alias="dd">
+      <sequence description="copy blocks between files or standard streams">
+        <repeat minCount="0">
+          <argument argLabel="operand" description="operand of the form if=&lt;file&gt;, of=&lt;file&gt;, bs=&lt;n&gt;, count=&lt;n&gt; or skip=&lt;n&gt;"/>
         </repeat>
       </sequence>
     </syntax>
