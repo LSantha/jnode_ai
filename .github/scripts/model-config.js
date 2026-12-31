@@ -51,18 +51,18 @@ const DEFAULT_VARIANT = "high";
 // coding is the workhorse: every ticket's DEV turn and every /oc fix, and the
 // review role is deliberately a different model, so the work is checked by
 // something other than what wrote it. History of this slot, newest first:
-//   - inkling-2-small at max (from 2026-12-31): the NVIDIA endpoint model
-//     (NVIDIA_API_KEY is now exported to the agent workflows). Probed
-//     locally: fast and correct on a coding task, full effort ladder to max,
-//     and off the opencode free quota that kept running dry. It is also a
-//     family this repo already used as a coding model in November. The
-//     checker roles stay on particle-1 (free) via OpenRouter.
-//   - deepseek-v4.1-flash-free at max (from 2026-12-31): the primary
+//   - deepseek-v4.1-flash-free at max (from 2026-12-31, again): the primary
 //     implementer choice from the opencode menu - newest free model with a
 //     full effort ladder, the known-good runner-reachable fallback, and a
-//     different family from the particle-1 checker. The checker roles run
-//     particle-1 (free) via OpenRouter, so writer and checker remain
-//     different families.
+//     different family from the particle-1 checker. It carried #1056 to
+//     merge. The checker roles run particle-1 (free) via OpenRouter, so
+//     writer and checker remain different families.
+//   - inkling-2-small at max (2026-12-31, intermittent): the NVIDIA endpoint
+//     model (NVIDIA_API_KEY is exported to the agent workflows). Probed
+//     locally fast and correct and carried #1057 to merge, but subsequent
+//     CI DEV runs failed with NVIDIA HTTP 404 "Function '<uuid>': Not found
+//     for account ..." so coding fell back to deepseek; kept in the
+//     override set for when the NVIDIA endpoint recovers.
 //   - iceman-free (2026-12-31, stopgap): the stealth opencode model, no
 //     variant on the endpoint (listed with an empty variant so the run is
 //     sent without one). Ran #1055 to PR #1061 while the free quota was dry;
@@ -127,7 +127,7 @@ const DEFAULT_VARIANT = "high";
 //     below posts a review on another known model without editing this file,
 //     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
-  coding: "nvidia/thinkingmachines/inkling-2-small",
+  coding: "opencode/deepseek-v4.1-flash-free",
   review: "openrouter/particle-ai/particle-1:free",
   triage: "openrouter/particle-ai/particle-1:free",
   // Live validation runs after review approval on tickets that need a real
