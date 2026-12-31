@@ -38,6 +38,7 @@ const MODEL_VARIANTS = {
   "opencode/deepseek-v4.1-flash-free": "max",
   "opencode/muse-ember-1.1-free": "max",
   "opencode/crux-alpha-free": "max",
+  "opencode/iceman-free": "",
   "openrouter/particle-ai/particle-1:free": "max"
 };
 
@@ -49,12 +50,14 @@ const DEFAULT_VARIANT = "high";
 // coding is the workhorse: every ticket's DEV turn and every /oc fix, and the
 // review role is deliberately a different model, so the work is checked by
 // something other than what wrote it. History of this slot, newest first:
-//   - deepseek-v4.1-flash-free at max (from 2026-12-31): crux-alpha-free was
-//     first choice but the opencode gateway geo-blocks it from the GitHub
-//     runner (403 RegionError), and muse-ember is out of quota; deepseek is
-//     the known-good runner-reachable fallback. The checker roles run
-//     particle-1 (free) via OpenRouter, so writer and checker remain
-//     different families and do not share the opencode free quota.
+//   - iceman-free (from 2026-12-31): the stealth opencode model, no variant
+//     on the endpoint (listed with an empty variant so the run is sent
+//     without one). Chosen after crux-alpha-free was geo-blocked from the
+//     GitHub runner (403 RegionError) and muse-ember/deepseek hit the
+//     opencode free-usage limit. The checker roles run particle-1 (free) via
+//     OpenRouter, so writer and checker remain different families.
+//   - deepseek-v4.1-flash-free at max (2026-12-31, free-limit): fell over
+//     immediately with provider.free-limit.
 //   - crux-alpha-free at max (2026-12-31, not deployable from CI): geo-blocked
 //     on the GitHub runner with 403 "not available in your country".
 //   - muse-ember-1.1-free at max (from 2026-12-28): the free Muse Ember 1.1 on
@@ -111,7 +114,7 @@ const DEFAULT_VARIANT = "high";
 //     below posts a review on another known model without editing this file,
 //     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
-  coding: "opencode/deepseek-v4.1-flash-free",
+  coding: "opencode/iceman-free",
   review: "openrouter/particle-ai/particle-1:free",
   triage: "openrouter/particle-ai/particle-1:free",
   // Live validation runs after review approval on tickets that need a real
