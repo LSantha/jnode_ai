@@ -46,6 +46,7 @@
     <alias name="cat"     class="org.jnode.command.file.CatCommand"/>
     <alias name="cd"      class="org.jnode.command.file.CdCommand" internal="yes"/>
     <alias name="cmp"     class="org.jnode.command.file.CmpCommand"/>
+    <alias name="diff"    class="org.jnode.command.file.DiffCommand"/>
     <alias name="cp"      class="org.jnode.command.file.CpCommand"/>
     <alias name="cut"     class="org.jnode.command.file.CutCommand"/>
     <alias name="del"     class="org.jnode.command.file.DeleteCommand"/>
@@ -99,6 +100,12 @@
     </syntax>
     <syntax alias="cmp">
       <sequence description="compare two files">
+        <argument argLabel="file1"/>
+        <argument argLabel="file2"/>
+      </sequence>
+    </syntax>
+    <syntax alias="diff">
+      <sequence description="compare two files line by line">
         <argument argLabel="file1"/>
         <argument argLabel="file2"/>
       </sequence>
