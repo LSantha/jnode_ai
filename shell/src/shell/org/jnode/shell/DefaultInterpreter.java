@@ -209,7 +209,7 @@ public class DefaultInterpreter implements CommandInterpreter {
             if (entry.background) {
                 return runBackground(shell, entry.commandLine);
             }
-            return shell.invoke(entry.commandLine, null, null);
+            return invokeCommand(shell, entry.commandLine);
         }
         int rc = 0;
         for (int i = 0; i < sequence.size(); i++) {
@@ -227,7 +227,7 @@ public class DefaultInterpreter implements CommandInterpreter {
                 if (entry.background) {
                     rc = runBackground(shell, entry.commandLine);
                 } else {
-                    rc = shell.invoke(entry.commandLine, null, null);
+                    rc = invokeCommand(shell, entry.commandLine);
                 }
             } catch (ShellControlException ex) {
                 throw ex;
@@ -239,6 +239,14 @@ public class DefaultInterpreter implements CommandInterpreter {
             }
         }
         return rc;
+    }
+
+    protected int invokeCommand(CommandShell shell, CommandLine commandLine)
+        throws ShellException {
+        if (DefaultShellBuiltins.isBuiltin(commandLine.getCommandName())) {
+            return DefaultShellBuiltins.execute(shell, this, commandLine);
+        }
+        return shell.invoke(commandLine, null, shell.getShellState().getEnvironment());
     }
 
     protected int runBackground(CommandShell shell, final CommandLine commandLine)
@@ -253,7 +261,8 @@ public class DefaultInterpreter implements CommandInterpreter {
         Thread thread = new Thread(new Runnable() {
             public void run() {
                 try {
-                    shell.invoke(commandLine, null, null);
+                    shell.invoke(commandLine, null,
+                            shell.getShellState().getEnvironment());
                 } catch (Throwable ex) {
                     shell.diagnose(ex, commandLine);
                 }
