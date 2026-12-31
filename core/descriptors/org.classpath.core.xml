@@ -225,7 +225,6 @@
 
       <export name="gnu.java.security.*"/>
       <export name="gnu.java.security.action.*"/>
-      <export name="gnu.java.security.provider.*"/>
       <export name="gnu.java.security.util.*"/>
 
       <export name="gnu.java.util.*"/>
