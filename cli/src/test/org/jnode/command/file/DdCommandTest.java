@@ -23,6 +23,7 @@ package org.jnode.command.file;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -199,7 +200,15 @@ public class DdCommandTest {
     @Test
     public void closeOutputStreamReturnsNullWhenCloseSucceeds() {
         ByteArrayOutputStream ok = new ByteArrayOutputStream();
-        assertEquals(null, DdCommand.closeOutputStream(ok));
+        assertNull(DdCommand.closeOutputStream(ok));
+    }
+
+    @Test
+    public void ioFailurePrintsDdErrorAndReturnsNonZero() throws Exception {
+        File input = file("a", "0123456789abcdef");
+        Output result = execute("if=" + input.getPath(), "of=/dev/full", "bs=4");
+        assertEquals(1, result.status);
+        assertTrue(result.err.startsWith("dd: "));
     }
 
     private Output execute(String... words) throws Exception {

@@ -96,13 +96,9 @@ public class DiffCommand extends AbstractCommand {
             return 2;
         }
 
-        List<int[]> edits = buildEdits(one.lines, two.lines);
+        List<int[]> edits = buildEdits(one, two);
         if (edits.isEmpty()) {
-            if (one.lastTerminated == two.lastTerminated) {
-                return 0;
-            }
-            printNewlineOnly(one, two, out);
-            return 1;
+            return 0;
         }
 
         printNormal(edits, one, two, out);
@@ -162,14 +158,24 @@ public class DiffCommand extends AbstractCommand {
         return new FileLines(lines, lastTerminated);
     }
 
-    private static List<int[]> buildEdits(List<String> lines1, List<String> lines2) {
+    private static boolean linesEqual(FileLines one, int i, FileLines two, int j) {
+        if (!one.lines.get(i).equals(two.lines.get(j))) {
+            return false;
+        }
+        boolean oneTerminated = !(i == one.lines.size() - 1 && !one.lastTerminated);
+        boolean twoTerminated = !(j == two.lines.size() - 1 && !two.lastTerminated);
+        return oneTerminated == twoTerminated;
+    }
+
+    private static List<int[]> buildEdits(FileLines one, FileLines two) {
+        List<String> lines1 = one.lines;
+        List<String> lines2 = two.lines;
         int n = lines1.size();
         int m = lines2.size();
         int[][] lcs = new int[n + 1][m + 1];
         for (int i = n - 1; i >= 0; i--) {
-            String a = lines1.get(i);
             for (int j = m - 1; j >= 0; j--) {
-                if (a.equals(lines2.get(j))) {
+                if (linesEqual(one, i, two, j)) {
                     lcs[i][j] = lcs[i + 1][j + 1] + 1;
                 } else {
                     int down = lcs[i + 1][j];
@@ -183,7 +189,7 @@ public class DiffCommand extends AbstractCommand {
         int i = 0;
         int j = 0;
         while (i < n || j < m) {
-            if (i < n && j < m && lines1.get(i).equals(lines2.get(j))) {
+            if (i < n && j < m && linesEqual(one, i, two, j)) {
                 i++;
                 j++;
             } else if (j < m && (i == n || lcs[i][j + 1] >= lcs[i + 1][j])) {
@@ -195,17 +201,6 @@ public class DiffCommand extends AbstractCommand {
             }
         }
         return edits;
-    }
-
-    private static void printNewlineOnly(FileLines one, FileLines two, PrintWriter out) {
-        int n = one.lines.size();
-        String range = String.valueOf(n);
-        out.print(range);
-        out.print('c');
-        out.println(range);
-        printFileLine(out, "< ", one.lines.get(n - 1), !one.lastTerminated);
-        out.println("---");
-        printFileLine(out, "> ", two.lines.get(n - 1), !two.lastTerminated);
     }
 
     private static void printFileLine(PrintWriter out, String prefix, String line, boolean noNewline) {

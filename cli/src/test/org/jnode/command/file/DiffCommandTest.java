@@ -136,6 +136,66 @@ public class DiffCommandTest {
     }
 
     @Test
+    public void unterminatedFinalLineWithEarlierEditShowsMarker() throws Exception {
+        File a = file("a.txt", "hello\nworld\nfoo");
+        File b = file("b.txt", "hello\nWorld\nfoo\n");
+        int rc = DiffCommand.diff(a, b, out, err);
+        out.flush();
+        err.flush();
+        assertEquals(1, rc);
+        String output = outBuffer.toString();
+        assertTrue(output.indexOf("2,3c2,3") >= 0);
+        assertTrue(output.indexOf("< world") >= 0);
+        assertTrue(output.indexOf("< foo") >= 0);
+        assertTrue(output.indexOf("> World") >= 0);
+        assertTrue(output.indexOf("> foo") >= 0);
+        assertEquals(1, countOccurrences(output, "\\ No newline at end of file"));
+        assertTrue(output.indexOf("< foo") < output.indexOf("\\ No newline at end of file"));
+    }
+
+    @Test
+    public void terminatedFinalLineAgainstUnterminatedWithEarlierEditShowsMarker() throws Exception {
+        File a = file("a.txt", "hello\nworld\nfoo\n");
+        File b = file("b.txt", "hello\nWorld\nfoo");
+        int rc = DiffCommand.diff(a, b, out, err);
+        out.flush();
+        err.flush();
+        assertEquals(1, rc);
+        String output = outBuffer.toString();
+        assertTrue(output.indexOf("2,3c2,3") >= 0);
+        assertEquals(1, countOccurrences(output, "\\ No newline at end of file"));
+        assertTrue(output.indexOf("> foo") < output.indexOf("\\ No newline at end of file"));
+    }
+
+    @Test
+    public void insertionAfterUnterminatedFinalLineShowsMarker() throws Exception {
+        File a = file("a.txt", "x\nfoo");
+        File b = file("b.txt", "x\nfoo\nbar\n");
+        int rc = DiffCommand.diff(a, b, out, err);
+        out.flush();
+        err.flush();
+        assertEquals(1, rc);
+        String output = outBuffer.toString();
+        assertTrue(output.indexOf("2c2,3") >= 0);
+        assertTrue(output.indexOf("< foo") >= 0);
+        assertTrue(output.indexOf("> bar") >= 0);
+        assertEquals(1, countOccurrences(output, "\\ No newline at end of file"));
+    }
+
+    @Test
+    public void bothUnterminatedFinalLinesWithEarlierEditShowNoMarker() throws Exception {
+        File a = file("a.txt", "hello\nworld\nfoo");
+        File b = file("b.txt", "hello\nWorld\nfoo");
+        int rc = DiffCommand.diff(a, b, out, err);
+        out.flush();
+        err.flush();
+        assertEquals(1, rc);
+        String output = outBuffer.toString();
+        assertTrue(output.indexOf("2c2") >= 0);
+        assertEquals(-1, output.indexOf("\\ No newline at end of file"));
+    }
+
+    @Test
     public void fileWithTrailingNewlineDiffersFromFileWithoutTrailingNewline() throws Exception {
         File a = file("a.txt", "hello\nworld\n");
         File b = file("b.txt", "hello\nworld");
@@ -186,6 +246,18 @@ public class DiffCommandTest {
         err.flush();
         assertEquals(0, rc);
         assertEquals("", outBuffer.toString());
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        int count = 0;
+        int from = 0;
+        int index = haystack.indexOf(needle, from);
+        while (index >= 0) {
+            count++;
+            from = index + needle.length();
+            index = haystack.indexOf(needle, from);
+        }
+        return count;
     }
 
     private File file(String name, String content) throws Exception {
