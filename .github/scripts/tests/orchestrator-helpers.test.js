@@ -788,3 +788,29 @@ test("collectReviewerModels gives up after the retry and names the dead source",
     "a permanently failing source is reported by name: " + rec.warnings.join(" | ")
   );
 });
+
+test("getReviewPrompt tracks deferred findings and keeps the verdict contract", () => {
+  const { h } = helpersFor({ comments: [] });
+  const prompt = h.getReviewPrompt();
+  assert.ok(prompt.includes("Follow-ups:"), "prompt demands a Follow-ups block");
+  assert.ok(prompt.includes("gh issue create"), "prompt names the follow-up issue path");
+  assert.ok(prompt.includes("Follow-up: #N"), "prompt names the link syntax");
+  assert.ok(prompt.includes("Deferred:"), "prompt names the trivial-nit escape hatch");
+  assert.ok(prompt.includes("Follow-ups: none"), "prompt allows an empty block");
+  assert.ok(prompt.includes("Verdict: approve"), "verdict options still spelled out");
+  assert.ok(prompt.includes("Verdict: request-changes"), "verdict options still spelled out");
+  assert.ok(prompt.includes("Assisted-by: <model id>"), "model trailer still required");
+});
+
+test("verdict and model parsing tolerate a trailing Follow-ups block", async () => {
+  const body = "Findings: minor.\n\nVerdict: approve\nAssisted-by: reviewer-x\nFollow-ups: Follow-up: #1070 - closeQuietly swallows close errors";
+  const { h } = helpersFor({ comments: [{ body }] });
+  assert.strictEqual(await h.getAgentReviewVerdict(99), "approve");
+  assert.deepStrictEqual(await h.collectReviewerModels(99), ["reviewer-x"]);
+});
+
+test("verdict parsing still prefers request-changes over approve prose in Follow-ups", async () => {
+  const body = "Verdict: request-changes\nAssisted-by: reviewer-y\nFollow-ups: Deferred: nit in the approve path";
+  const { h } = helpersFor({ comments: [{ body }] });
+  assert.strictEqual(await h.getAgentReviewVerdict(99), "request-changes");
+});
