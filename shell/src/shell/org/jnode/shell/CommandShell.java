@@ -179,6 +179,8 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
     
     private HashMap<String, String> propertyMap;
 
+    private ShellState shellState;
+
     private CompletionInfo completion;
 
     private boolean historyEnabled;
@@ -603,11 +605,21 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
      */
     public int invoke(CommandLine cmdLine, Properties sysProps, Map<String, String> env) 
         throws ShellException {
+        if (env == null) {
+            env = getShellState().getEnvironment();
+        }
         if (this.invoker instanceof CommandInvoker) {
             return ((CommandInvoker) this.invoker).invoke(cmdLine, sysProps, env);
         } else {
             return this.invoker.invoke(cmdLine);
         }
+    }
+
+    synchronized ShellState getShellState() {
+        if (shellState == null) {
+            shellState = new ShellState();
+        }
+        return shellState;
     }
 
     /**
@@ -621,6 +633,10 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
      */
     public CommandThread invokeAsynchronous(CommandLine cmdLine)
         throws ShellException {
+        if (this.invoker instanceof CommandInvoker) {
+            return ((CommandInvoker) this.invoker).invokeAsynchronous(
+                    cmdLine, null, getShellState().getEnvironment());
+        }
         return this.invoker.invokeAsynchronous(cmdLine);
     }
 
