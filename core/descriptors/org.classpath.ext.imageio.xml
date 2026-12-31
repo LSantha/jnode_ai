@@ -48,12 +48,6 @@
       <export name="javax.imageio.stream.*"/>
       <export name="javax.imageio.plugins.bmp.*"/>
       <export name="javax.imageio.plugins.jpeg.*"/>
-
-      <export name="gnu.javax.imageio.*"/>
-      <export name="gnu.javax.imageio.bmp.*"/>
-      <export name="gnu.javax.imageio.gif.*"/>
-      <export name="gnu.javax.imageio.jpeg.*"/>
-      <export name="gnu.javax.imageio.png.*"/>
     </library>
   </runtime>
   
