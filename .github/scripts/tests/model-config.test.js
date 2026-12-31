@@ -53,18 +53,12 @@ test("the coding role runs inkling-2-small at its highest effort", () => {
   assert.strictEqual(variantFor("nvidia/thinkingmachines/inkling-2-small"), "max");
 });
 
-test("review and validation run Nemotron 3 Ultra at high effort", () => {
-  for (const role of ["review", "validation"]) {
+test("review, triage and validation run Nemotron 3 Ultra at high effort", () => {
+  for (const role of ["review", "triage", "validation"]) {
     assert.strictEqual(modelFor(role).model, "nvidia/nvidia/nemotron-3-ultra-550b-a55b", role);
     assert.strictEqual(modelFor(role).variant, "high", role);
   }
   assert.strictEqual(variantFor("nvidia/nvidia/nemotron-3-ultra-550b-a55b"), "high");
-});
-
-test("triage runs particle-1 free at its highest effort", () => {
-  assert.strictEqual(modelFor("triage").model, "openrouter/particle-ai/particle-1:free");
-  assert.strictEqual(modelFor("triage").variant, "max");
-  assert.strictEqual(variantFor("openrouter/particle-ai/particle-1:free"), "max");
 });
 
 test("a model with no variants resolves to an empty variant, not the default", () => {
