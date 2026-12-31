@@ -64,6 +64,7 @@
     <alias name="pwd"     class="org.jnode.command.file.PwdCommand"/>
     <alias name="rm"      class="org.jnode.command.file.DeleteCommand"/>
     <alias name="sort"    class="org.jnode.command.file.SortCommand"/>
+    <alias name="stat"    class="org.jnode.command.file.StatCommand"/>
     <alias name="tail"    class="org.jnode.command.file.TailCommand"/>
     <alias name="tee"     class="org.jnode.command.file.TeeCommand"/>
     <alias name="touch"   class="org.jnode.command.file.TouchCommand"/>
@@ -404,6 +405,13 @@
                 <argument argLabel="files"/>
             </repeat>
         </sequence>
+    </syntax>
+    <syntax alias="stat">
+      <sequence description="display file or directory status">
+        <repeat minCount="1">
+          <argument argLabel="files"/>
+        </repeat>
+      </sequence>
     </syntax>
     <syntax alias="tail">
       <sequence>
