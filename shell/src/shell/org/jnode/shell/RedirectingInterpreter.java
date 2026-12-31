@@ -538,18 +538,21 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
         }
         desc.openedStreams = opened;
         desc.commandLine.setStreams(ios);
+        final Job job = shell.getJobTable().addJob(desc.commandLine.toString());
         CommandThread thread;
         try {
             thread = shell.invokeAsynchronous(desc.commandLine);
         } catch (UnsupportedOperationException ex) {
-            return runCommandOnPlainThread(shell, desc, opened);
+            return runCommandOnPlainThread(shell, desc, opened, job);
         } catch (ShellFailureException ex) {
-            return runCommandOnPlainThread(shell, desc, opened);
+            return runCommandOnPlainThread(shell, desc, opened, job);
         } catch (ShellException ex) {
+            shell.getJobTable().removeJob(job);
             closeOpenedStreams(opened);
             desc.openedStreams = null;
             throw ex;
         } catch (RuntimeException ex) {
+            shell.getJobTable().removeJob(job);
             closeOpenedStreams(opened);
             desc.openedStreams = null;
             throw ex;
@@ -558,11 +561,13 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
         List<CommandDescriptor> bgDescs = new ArrayList<CommandDescriptor>(1);
         bgDescs.add(desc);
         try {
-            thread.start(backgroundExitListener(bgDescs));
+            thread.start(backgroundExitListener(bgDescs, job));
         } catch (ShellException ex) {
+            shell.getJobTable().removeJob(job);
             closeOpenedStreams(opened);
             throw ex;
         } catch (RuntimeException ex) {
+            shell.getJobTable().removeJob(job);
             closeOpenedStreams(opened);
             throw ex;
         }
@@ -570,22 +575,28 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
     }
 
     private int runCommandOnPlainThread(final CommandShell shell, final CommandDescriptor desc,
-            final List<CommandIO> opened) {
+            final List<CommandIO> opened, final Job job) {
         try {
             Thread thread = new Thread(new Runnable() {
                 public void run() {
+                    int rc = 0;
+                    Throwable failure = null;
                     try {
-                        invokeCommand(shell, desc.commandLine);
+                        rc = invokeCommand(shell, desc.commandLine);
                     } catch (Throwable ex) {
+                        failure = ex;
+                        rc = 1;
                         shell.diagnose(ex, desc.commandLine);
                     } finally {
                         closeOpenedStreams(opened);
                         desc.openedStreams = null;
+                        job.complete(rc, failure);
                     }
                 }
             }, "background:" + desc.commandLine.getCommandName());
             thread.start();
         } catch (RuntimeException ex) {
+            shell.getJobTable().removeJob(job);
             closeOpenedStreams(opened);
             desc.openedStreams = null;
             throw ex;
@@ -610,31 +621,72 @@ public class RedirectingInterpreter extends DefaultInterpreter implements
             closePipelineStreams(commands);
             throw ex;
         }
-        ThreadExitListener listener = backgroundExitListener(commands);
+        final Job job = shell.getJobTable().addJob(formatCommandLine(commands));
+        ThreadExitListener listener = backgroundExitListener(commands, job);
         try {
             for (CommandDescriptor desc : commands) {
                 desc.thread.start(listener);
             }
         } catch (ShellException ex) {
+            shell.getJobTable().removeJob(job);
             closePipelineStreams(commands);
             throw ex;
         } catch (RuntimeException ex) {
+            shell.getJobTable().removeJob(job);
             closePipelineStreams(commands);
             throw ex;
         }
         return 0;
     }
 
-    private ThreadExitListener backgroundExitListener(final List<CommandDescriptor> descs) {
+    private static String formatCommandLine(List<CommandDescriptor> descs) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < descs.size(); i++) {
+            if (i > 0) {
+                sb.append(" | ");
+            }
+            sb.append(descs.get(i).commandLine.toString());
+        }
+        return sb.toString();
+    }
+
+    private ThreadExitListener backgroundExitListener(final List<CommandDescriptor> descs,
+            final Job job) {
+        final int[] remaining = new int[] {descs.size()};
+        final int lastIndex = descs.size() - 1;
         return new ThreadExitListener() {
             public void notifyThreadExited(CommandThread thread) {
+                boolean matched = false;
                 for (CommandDescriptor desc : descs) {
                     if (thread == desc.thread) {
                         closeOpenedStreams(desc.openedStreams);
                         desc.openedStreams = null;
+                        matched = true;
                         break;
                     }
                 }
+                if (!matched || job == null) {
+                    return;
+                }
+                synchronized (remaining) {
+                    remaining[0]--;
+                    if (remaining[0] > 0) {
+                        return;
+                    }
+                }
+                int rc = descs.get(lastIndex).thread.getReturnCode();
+                Throwable failure = descs.get(lastIndex).thread.getTerminatingException();
+                for (CommandDescriptor desc : descs) {
+                    Throwable ex = desc.thread.getTerminatingException();
+                    if (failure == null && ex != null) {
+                        failure = ex;
+                    }
+                    int stageRc = desc.thread.getReturnCode();
+                    if (rc == 0 && stageRc != 0) {
+                        rc = stageRc;
+                    }
+                }
+                job.complete(rc, failure);
             }
         };
     }

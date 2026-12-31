@@ -50,6 +50,7 @@
     <alias name="false"    class="org.jnode.command.common.FalseCommand"/>
     <alias name="help"     class="org.jnode.command.common.HelpCommand"/>
     <alias name="history"  class="org.jnode.command.common.HistoryCommand"/>
+    <alias name="jobs"     class="org.jnode.command.common.JobsCommand"/>
     <alias name="man"      class="org.jnode.command.common.HelpCommand"/>
     <alias name="sleep"    class="org.jnode.command.common.SleepCommand"/>
     <alias name="test"     class="org.jnode.command.common.UnixTestCommand"/>
@@ -57,6 +58,7 @@
     <alias name="time"     class="org.jnode.command.common.TimeCommand"/>
     <alias name="true"     class="org.jnode.command.common.TrueCommand"/>
     <alias name="uptime"   class="org.jnode.command.common.UptimeCommand"/>
+    <alias name="wait"     class="org.jnode.command.common.WaitCommand"/>
     <alias name="["        class="org.jnode.command.common.UnixTestCommand"/>
   </extension>
   
@@ -110,6 +112,7 @@
       <empty description="Print help about 'man'"/>
       <argument argLabel="alias" description="Print help about a command alias or class"/>
     </syntax>
+    <syntax alias="jobs" description="List background jobs"/>
     <syntax alias="sleep" description="Sleep for a given number of seconds">
       <argument argLabel="seconds"/>
     </syntax>
@@ -121,6 +124,12 @@
     </syntax>
     <syntax alias="true">
       <empty description="Set a zero return code"/>
+    </syntax>
+    <syntax alias="wait" description="Wait for background jobs to complete">
+      <empty description="Wait for all background jobs"/>
+      <repeat minCount="1">
+        <argument argLabel="jobid" description="The id of a background job"/>
+      </repeat>
     </syntax>
   </extension>
   

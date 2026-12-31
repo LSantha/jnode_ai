@@ -193,6 +193,8 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
 
     private boolean bootShell;
 
+    private final JobTable jobTable = new JobTable();
+
     public TextConsole getConsole() {
         return console;
     }
@@ -636,6 +638,10 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
                     cmdLine, null, getShellState().getEnvironment());
         }
         return this.invoker.invokeAsynchronous(cmdLine);
+    }
+
+    public JobTable getJobTable() {
+        return jobTable;
     }
     
     /**
