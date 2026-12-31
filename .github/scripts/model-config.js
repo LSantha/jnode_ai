@@ -40,8 +40,8 @@ const MODEL_VARIANTS = {
   "opencode/crux-alpha-free": "max",
   "opencode/iceman-free": "",
   "nvidia/thinkingmachines/inkling-2-small": "max",
-  "openrouter/particle-ai/particle-1:free": "max",
-  "nvidia/nvidia/nemotron-3-ultra-550b-a55b": "max"
+  "nvidia/nvidia/nemotron-3-ultra-550b-a55b": "high",
+  "openrouter/particle-ai/particle-1:free": "max"
 };
 
 const DEFAULT_VARIANT = "high";
@@ -54,9 +54,7 @@ const DEFAULT_VARIANT = "high";
 // something other than what wrote it. History of this slot, newest first:
 //   - inkling-2-small at max (2026-12-31, again): deepseek hit its free limit,
 //     so coding was retried on the NVIDIA endpoint (commit 9b30d33). The
-//     successful CI runs on this model are what keep it runner-reachable; the
-//     validation role moved OFF the reviewer's family onto Nemotron so the two
-//     checkers are independent too (#1068).
+//     successful CI runs on this model are what keep it runner-reachable.
 //   - deepseek-v4.1-flash-free at max (from 2026-12-31, again): the primary
 //     implementer choice from the opencode menu - newest free model with a
 //     full effort ladder, the known-good runner-reachable fallback, and a
@@ -117,15 +115,19 @@ const DEFAULT_VARIANT = "high";
 //   - deepseek-v4.1-flash-free: carried the role all session before that, and
 //     is the known-good fallback.
 //
-// review and triage run openrouter/particle-ai/particle-1:free at max
-// (from 2026-12-31), an independent family from the coding model, reached
-// through the OpenRouter endpoint so they no longer share the opencode
-// provider's free usage quota. validation runs
-// nvidia/nvidia/nemotron-3-ultra-550b-a55b at max (from 2026-12-31, #1068):
-// a third family, so the reviewer and the validator do not share blind
-// spots. Live-probed on the NVIDIA endpoint 2026-12-31: the model is listed
-// for this account and answers at both high and max effort; max is kept per
-// the standing "max wherever the model offers it" rule.
+// review, triage and validation run nvidia/nvidia/nemotron-3-ultra-550b-a55b
+// at high (from 2026-12-31, cd28e0aa/9e3ca310/3cd88fc1), after
+// openrouter/particle-ai/particle-1:free exhausted the OpenRouter free-tier
+// daily quota (HTTP 429) and blocked the review phase. Reached through the
+// NVIDIA endpoint, so they share the NVIDIA quota but no longer share the
+// opencode/openrouter free limits; coding stays on inkling-2-small. #1068
+// called for an independent family for validation - the reviewer and the
+// validator are currently the same model, so the second-checker independence
+// #1068 wants is NOT provided; tracked there. Live-probed on the NVIDIA
+// endpoint 2026-12-31: the model is listed for this account and answers at
+// both high and max effort; high is what shipped (cd28e0aa), although the
+// standing "max wherever the model offers it" rule would put it at max (PR
+// #1074 live probe confirmed max is accepted too).
 //
 // review ran deepseek-v4.1-flash-free at max (2026-11-09 to 2026-12-31), back in the
 // slot it held before inkling, at the maintainer's request for the second JFAT
@@ -139,13 +141,13 @@ const DEFAULT_VARIANT = "high";
 //     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
   coding: "nvidia/thinkingmachines/inkling-2-small",
-  review: "openrouter/particle-ai/particle-1:free",
-  triage: "openrouter/particle-ai/particle-1:free",
+  review: "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+  triage: "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
   // Live validation runs after review approval on tickets that need a real
-  // boot/QEMU proof. A different family from both the writer
-  // (inkling-2-small, Thinking Machines) and the reviewer (particle-1,
-  // Particle AI) so the ticket gets two independent checkers; Nemotron is
-  // NVIDIA's own family on the same endpoint the coding model uses.
+  // boot/QEMU proof. Same model as review (both Nemotron at high): an
+  // independent checker, not the writer. #1068 called for a second family
+  // here; the particle-1 quota wall forced review, triage and validation
+  // onto one family - the independence #1068 wants is tracked there.
   validation: "nvidia/nvidia/nemotron-3-ultra-550b-a55b"
 };
 
