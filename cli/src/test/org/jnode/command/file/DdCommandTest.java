@@ -23,6 +23,7 @@ package org.jnode.command.file;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -30,6 +31,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -176,6 +178,37 @@ public class DdCommandTest {
         assertTrue(result.err.contains("2+0 records in"));
         assertTrue(result.err.contains("2+0 records out"));
         assertTrue(result.err.contains("16 bytes copied"));
+    }
+
+    @Test
+    public void closeOutputStreamReturnsFailureWhenCloseThrows() {
+        OutputStream failing = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+            }
+
+            @Override
+            public void close() throws IOException {
+                throw new IOException("close blew up");
+            }
+        };
+        IOException failure = DdCommand.closeOutputStream(failing);
+        assertNotNull(failure);
+        assertTrue(failure.getMessage().indexOf("close blew up") >= 0);
+    }
+
+    @Test
+    public void closeOutputStreamReturnsNullWhenCloseSucceeds() {
+        ByteArrayOutputStream ok = new ByteArrayOutputStream();
+        assertNull(DdCommand.closeOutputStream(ok));
+    }
+
+    @Test
+    public void ioFailurePrintsDdErrorAndReturnsNonZero() throws Exception {
+        File input = file("a", "0123456789abcdef");
+        Output result = execute("if=" + input.getPath(), "of=/dev/full", "bs=4");
+        assertEquals(1, result.status);
+        assertTrue(result.err.startsWith("dd: "));
     }
 
     private Output execute(String... words) throws Exception {

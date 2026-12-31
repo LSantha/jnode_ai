@@ -152,6 +152,7 @@ public class DdCommand extends AbstractCommand {
         long partialIn = 0;
         long fullOut = 0;
         long partialOut = 0;
+        IOException closeFailure = null;
         try {
             byte[] buffer = new byte[(int) blockSize];
             for (long i = 0; i < skip; i++) {
@@ -185,11 +186,15 @@ public class DdCommand extends AbstractCommand {
             return;
         } finally {
             if (closeOut) {
-                closeQuietly(out);
+                closeFailure = closeOutputStream(out);
             }
             if (closeIn) {
                 closeQuietly(in);
             }
+        }
+        if (closeFailure != null) {
+            error(err, String.format(FMT_IO_ERROR, messageOf(closeFailure)));
+            return;
         }
 
         err.format(FMT_RECORDS_IN, fullIn, partialIn);
@@ -288,10 +293,12 @@ public class DdCommand extends AbstractCommand {
         }
     }
 
-    private static void closeQuietly(OutputStream out) {
+    static IOException closeOutputStream(OutputStream out) {
         try {
             out.close();
-        } catch (IOException ignored) {
+            return null;
+        } catch (IOException ex) {
+            return ex;
         }
     }
 }
