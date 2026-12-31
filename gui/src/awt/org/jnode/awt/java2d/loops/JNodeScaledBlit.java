@@ -221,6 +221,18 @@ public class JNodeScaledBlit extends ScaledBlit {
         int uy = (int) Math.floor((sy1 + ((oy0 + 0.5) - dy1)
             * ((sy2 - sy1) / (dy2 - dy1)) - 0.5) * 256.0);
         final int compA255 = (int) (compAlpha * 255.0f + 0.5f);
+        // Precompute the source column for every destination column
+        // once (nearest rounding + clamping): the row loop is then a
+        // single array read per pixel.
+        final int[] colIdx = new int[w];
+        {
+            int ux = startX;
+            for (int x = 0; x < w; x++, ux += stepX) {
+                final int ix = (ux + 128) >> 8;
+                colIdx[x] = (ix < sx1) ? sx1 : ((ix > sx2 - 1) ? sx2 - 1 : ix);
+            }
+        }
+        final boolean opaqueCopy = (sAlphaMask == 0) && (compA255 == 255) && (dAlphaMask == 0);
         for (int y = 0; y < h; y++, uy += stepY) {
             // ScaledBlit is only used for TYPE_NEAREST_NEIGHBOR
             // (DrawImage.renderImageScale rejects every other
@@ -229,10 +241,12 @@ public class JNodeScaledBlit extends ScaledBlit {
             final int cy = clamp((uy + 128) >> 8, sy1, sy2 - 1);
             final int sRow = cy * sStride;
             final int dRow = (oy0 + y) * dStride + ox0;
-            int ux = startX;
-            for (int x = 0; x < w; x++, ux += stepX) {
-                final int cx = clamp((ux + 128) >> 8, sx1, sx2 - 1);
-                final int sp = src[sRow + cx];
+            for (int x = 0; x < w; x++) {
+                final int sp = src[sRow + colIdx[x]];
+                if (opaqueCopy) {
+                    dst[dRow + x] = sp;
+                    continue;
+                }
                 final int pa = (sAlphaMask == 0) ? 255 : ((sp >>> 24) & 0xff);
                 if (pa <= 0) {
                     continue;
