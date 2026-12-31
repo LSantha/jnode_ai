@@ -98,6 +98,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           OPENCODE_RUN_PROMPT: "You are triaging JNode GitHub issue #${{ github.event.issue.number }}. Load the jnode-triage-issue skill and execute it end to end: kind/area label audit first, then exactly one report opening with '## Triage' and the completed skill template, then the body addendum. Do not call gh issue comment for the report; return the report as your final response and the GitHub action will post it. No preamble, no environment commentary, no branches, commits, pushes, or pull requests. Do not post a completion summary, status update, acknowledgement, or follow-up comment. After applying labels and writing the addendum, return the single report and stop."
         run: |
           if [ -n "$SELECTED_VARIANT" ]; then

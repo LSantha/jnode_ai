@@ -39,6 +39,7 @@ const MODEL_VARIANTS = {
   "opencode/muse-ember-1.1-free": "max",
   "opencode/crux-alpha-free": "max",
   "opencode/iceman-free": "",
+  "nvidia/thinkingmachines/inkling-2-small": "max",
   "openrouter/particle-ai/particle-1:free": "max"
 };
 
@@ -50,6 +51,12 @@ const DEFAULT_VARIANT = "high";
 // coding is the workhorse: every ticket's DEV turn and every /oc fix, and the
 // review role is deliberately a different model, so the work is checked by
 // something other than what wrote it. History of this slot, newest first:
+//   - inkling-2-small at max (from 2026-12-31): the NVIDIA endpoint model
+//     (NVIDIA_API_KEY is now exported to the agent workflows). Probed
+//     locally: fast and correct on a coding task, full effort ladder to max,
+//     and off the opencode free quota that kept running dry. It is also a
+//     family this repo already used as a coding model in November. The
+//     checker roles stay on particle-1 (free) via OpenRouter.
 //   - deepseek-v4.1-flash-free at max (from 2026-12-31): the primary
 //     implementer choice from the opencode menu - newest free model with a
 //     full effort ladder, the known-good runner-reachable fallback, and a
@@ -120,7 +127,7 @@ const DEFAULT_VARIANT = "high";
 //     below posts a review on another known model without editing this file,
 //     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
-  coding: "opencode/deepseek-v4.1-flash-free",
+  coding: "nvidia/thinkingmachines/inkling-2-small",
   review: "openrouter/particle-ai/particle-1:free",
   triage: "openrouter/particle-ai/particle-1:free",
   // Live validation runs after review approval on tickets that need a real

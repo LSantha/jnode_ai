@@ -47,10 +47,10 @@ test("every role in the map resolves to a model and a variant", () => {
   }
 });
 
-test("the coding role runs deepseek-v4.1-flash at its highest effort", () => {
-  assert.strictEqual(modelFor("coding").model, "opencode/deepseek-v4.1-flash-free");
+test("the coding role runs inkling-2-small at its highest effort", () => {
+  assert.strictEqual(modelFor("coding").model, "nvidia/thinkingmachines/inkling-2-small");
   assert.strictEqual(modelFor("coding").variant, "max");
-  assert.strictEqual(variantFor("opencode/deepseek-v4.1-flash-free"), "max");
+  assert.strictEqual(variantFor("nvidia/thinkingmachines/inkling-2-small"), "max");
 });
 
 test("review, triage and validation run particle-1 free at its highest effort", () => {
