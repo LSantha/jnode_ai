@@ -222,13 +222,20 @@ Use inline comments on the diff via `pull_request_review_comment` context (exist
 | 🟡 | Should-fix: correctness, test validity, maintainability, or a tracked follow-up | request changes; a deferred 🟡 requires a follow-up issue created in the same review |
 | 🟢 | Nit: typo, formatting, optional refactor | comment, do not block |
 
-End every review with a single **summary comment** (not a review submission) that lists the findings in priority order and ends with `Verdict: approve | request-changes | comment`. Never approve with an untracked 🟡: either request changes or create a follow-up issue and link it in the summary. Then submit a GitHub Review with the matching verdict using `gh pr review <N> --request-changes` (etc.).
+End every review with a single **summary comment** (not a review submission) that lists the findings in priority order. Never approve with an untracked 🟡: either request changes or create a follow-up issue and link it in the summary. Then submit a GitHub Review with the matching verdict using `gh pr review <N> --request-changes` (etc.).
 
-That summary comment must also carry the reviewer's model, on its own line next to the `Verdict:` line, taken from the run's `OPENCODE_MODEL` env var (the same value the workflow passes as `with: model`, so the attribution cannot drift from the model that actually ran):
+Every non-blocking finding (should-fix you chose not to request changes for, or nit) must be tracked. For each deferred finding, either open a follow-up issue with `gh issue create` and name it in the summary as `Follow-up: #N`, or, if the finding is too small for an issue (trivial spelling/position nits), record an explicit `Deferred: <text>` line in the summary. The summary must end with a short `Follow-ups:` block listing each follow-up issue and/or deferred note, or `Follow-ups: none` if there were none:
+
+```
+Follow-ups: Follow-up: #1070 - closeQuietly swallows close errors; Deferred: trailing newline in descriptor
+```
+
+That summary comment must also carry the reviewer's model, on its own line immediately after the `Verdict:` line, taken from the run's `OPENCODE_MODEL` env var (the same value the workflow passes as `with: model`, so the attribution cannot drift from the model that actually ran):
 
 ```
 Verdict: approve
 Assisted-by: <value of $OPENCODE_MODEL>
+Follow-ups: none
 ```
 
 A reviewer makes no commit, so this comment is the only place its model can be recorded. `orchestrator-helpers.js` `mergePR` scans the PR's review and comment bodies for `Assisted-by:` lines and folds the distinct values into the merge commit as `Reviewed-by: <models>`. Omitting the line leaves the reviewer model unrecorded; write the env value verbatim rather than naming a model from memory.
