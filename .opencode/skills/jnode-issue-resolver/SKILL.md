@@ -224,6 +224,12 @@ Use inline comments on the diff via `pull_request_review_comment` context (exist
 
 End every review with a single **summary comment** (not a review submission) that lists the findings in priority order and ends with `Verdict: approve | request-changes | comment`. Never approve with an untracked 🟡: either request changes or create a follow-up issue and link it in the summary. Then submit a GitHub Review with the matching verdict using `gh pr review <N> --request-changes` (etc.).
 
+That summary comment must also record what was actually verified, so a maintainer can tell a real verification from an assertion:
+- the reviewed PR head sha (for example from `gh pr view <N> --json headRefOid`);
+- a short `Verified` list with the exact commands you ran and their result (for example `node --test .github/scripts/tests/*.test.js -> 342 pass, 0 fail`), or the single line `Verified: not run - <reason>` when you ran nothing.
+
+Keep the verification record to 3-6 short lines; do not paste logs.
+
 That summary comment must also carry the reviewer's model, on its own line next to the `Verdict:` line, taken from the run's `OPENCODE_MODEL` env var (the same value the workflow passes as `with: model`, so the attribution cannot drift from the model that actually ran):
 
 ```
