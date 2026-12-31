@@ -40,6 +40,7 @@ const MODEL_VARIANTS = {
   "opencode/crux-alpha-free": "max",
   "opencode/iceman-free": "",
   "nvidia/thinkingmachines/inkling-2-small": "max",
+  "nvidia/nvidia/nemotron-3-ultra-550b-a55b": "high",
   "openrouter/particle-ai/particle-1:free": "max"
 };
 
@@ -128,12 +129,12 @@ const DEFAULT_VARIANT = "high";
 //     so a quota wall now costs a session, not the pipeline.
 const ROLE_MODELS = {
   coding: "nvidia/thinkingmachines/inkling-2-small",
-  review: "openrouter/particle-ai/particle-1:free",
-  triage: "openrouter/particle-ai/particle-1:free",
+  review: "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+  triage: "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
   // Live validation runs after review approval on tickets that need a real
   // boot/QEMU proof. Same model as review: an independent checker, not the
   // writer, and one with the reasoning headroom to drive a VM experiment.
-  validation: "openrouter/particle-ai/particle-1:free"
+  validation: "nvidia/nvidia/nemotron-3-ultra-550b-a55b"
 };
 
 // variantFor must distinguish "not listed" (take the default) from "listed with
