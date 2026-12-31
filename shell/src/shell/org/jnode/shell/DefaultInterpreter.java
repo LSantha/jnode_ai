@@ -243,23 +243,60 @@ public class DefaultInterpreter implements CommandInterpreter {
 
     protected int runBackground(CommandShell shell, final CommandLine commandLine)
         throws ShellException {
+        final Job job = shell.getJobTable().addJob(commandLine.toString());
+        CommandThread thread;
         try {
-            CommandThread thread = shell.invokeAsynchronous(commandLine);
-            thread.start(null);
-            return 0;
-        } catch (UnsupportedOperationException | ShellFailureException ex) {
-            // fall through
+            thread = shell.invokeAsynchronous(commandLine);
+        } catch (UnsupportedOperationException ex) {
+            return runBackgroundOnPlainThread(shell, commandLine, job);
+        } catch (ShellFailureException ex) {
+            return runBackgroundOnPlainThread(shell, commandLine, job);
+        } catch (ShellException ex) {
+            shell.getJobTable().removeJob(job);
+            throw ex;
+        } catch (RuntimeException ex) {
+            shell.getJobTable().removeJob(job);
+            throw ex;
         }
+        try {
+            thread.start(new ThreadExitListener() {
+                public void notifyThreadExited(CommandThread thread) {
+                    job.complete(thread.getReturnCode(), thread.getTerminatingException());
+                }
+            });
+        } catch (ShellException ex) {
+            shell.getJobTable().removeJob(job);
+            throw ex;
+        } catch (RuntimeException ex) {
+            shell.getJobTable().removeJob(job);
+            throw ex;
+        }
+        return 0;
+    }
+
+    private int runBackgroundOnPlainThread(final CommandShell shell,
+            final CommandLine commandLine, final Job job) {
         Thread thread = new Thread(new Runnable() {
             public void run() {
+                int rc = 0;
+                Throwable failure = null;
                 try {
-                    shell.invoke(commandLine, null, null);
+                    rc = shell.invoke(commandLine, null, null);
                 } catch (Throwable ex) {
+                    failure = ex;
+                    rc = 1;
                     shell.diagnose(ex, commandLine);
+                } finally {
+                    job.complete(rc, failure);
                 }
             }
         }, "background:" + commandLine.getCommandName());
-        thread.start();
+        try {
+            thread.start();
+        } catch (RuntimeException ex) {
+            shell.getJobTable().removeJob(job);
+            throw ex;
+        }
         return 0;
     }
 

@@ -29,6 +29,7 @@ import org.junit.runners.Suite;
     HostArgumentTypesTest.class, SystemArgumentTypesTest.class, ArgumentBundleTest.class,
     DefaultTokenizerTest.class,
     DefaultInterpreterSequenceTest.class,
+    BackgroundJobTest.class,
     DefaultInterpreterGlobTest.class,
     RedirectFailureCauseTest.class,
     FdRedirectTest.class,

@@ -191,6 +191,8 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
 
     private boolean bootShell;
 
+    private final JobTable jobTable = new JobTable();
+
     public TextConsole getConsole() {
         return console;
     }
@@ -620,6 +622,10 @@ public class CommandShell implements Runnable, Shell, ConsoleListener {
     public CommandThread invokeAsynchronous(CommandLine cmdLine)
         throws ShellException {
         return this.invoker.invokeAsynchronous(cmdLine);
+    }
+
+    public JobTable getJobTable() {
+        return jobTable;
     }
     
     /**
