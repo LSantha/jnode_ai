@@ -788,3 +788,26 @@ test("collectReviewerModels gives up after the retry and names the dead source",
     "a permanently failing source is reported by name: " + rec.warnings.join(" | ")
   );
 });
+
+// #1067: the review prompt must require evidence - the reviewed head sha
+// and a Verified command list (or an explicit "not run") - so a verdict
+// can be told apart from an unaudited assertion. Verdict/Assisted-by
+// parsing and merge gating are unchanged.
+test("getReviewPrompt records the head sha and a Verified command list", () => {
+  const { h } = helpersFor();
+  const prompt = h.getReviewPrompt();
+  assert.ok(prompt.startsWith("/oc review\n"), "the prompt keeps the /oc review trigger");
+  assert.match(prompt, /head sha/i, "the prompt asks for the reviewed head sha");
+  assert.match(prompt, /headRefOid/, "the prompt names how to read the head sha");
+  assert.match(prompt, /Verified/, "the prompt asks for a Verified command list");
+  assert.match(prompt, /not run - <reason>/, "the prompt allows an explicit not-run line");
+  assert.match(prompt, /do not paste logs/, "the prompt forbids log pastes");
+});
+
+test("getReviewPrompt keeps the Verdict and Assisted-by contract unchanged", () => {
+  const { h } = helpersFor();
+  const prompt = h.getReviewPrompt();
+  assert.match(prompt, /Verdict: approve\nVerdict: request-changes/);
+  assert.match(prompt, /Assisted-by: <model id>/);
+  assert.match(prompt, /ordinary COMMENT on the pull request/);
+});
