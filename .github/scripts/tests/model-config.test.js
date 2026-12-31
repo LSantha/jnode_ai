@@ -61,6 +61,17 @@ test("review, triage and validation run Nemotron 3 Ultra at high effort", () => 
   assert.strictEqual(variantFor("nvidia/nvidia/nemotron-3-ultra-550b-a55b"), "high");
 });
 
+test("coding is a different family from both checkers", () => {
+  // #1068 asks for independent checker families; the particle-1 quota wall
+  // left review and validation on the same family (see model-config.js).
+  // Coding on inkling remains distinct from both checkers.
+  const coding = modelFor("coding").model;
+  const review = modelFor("review").model;
+  const validation = modelFor("validation").model;
+  assert.notStrictEqual(coding, review, "coding must differ from the reviewer");
+  assert.notStrictEqual(coding, validation, "coding must differ from the validator");
+});
+
 test("a model with no variants resolves to an empty variant, not the default", () => {
   // Verified against the live endpoint: every effort value is rejected as
   // "Variant unavailable" for mimo-v2.6-flash-free.
