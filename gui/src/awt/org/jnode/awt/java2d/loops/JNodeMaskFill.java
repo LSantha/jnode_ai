@@ -197,8 +197,14 @@ public class JNodeMaskFill extends MaskFill {
                         i = runEnd;
                         continue;
                     }
-                    final int ea255 = (cov == 255) ? srcA0
-                        : (int) (srcA0 * (cov / 255.0f) * compAlpha + 0.5f);
+                    final int ea255;
+                    if (cov == 255) {
+                        ea255 = srcA0;
+                    } else if (compAlpha == 1.0f) {
+                        ea255 = (srcA0 * cov + 127) / 255;
+                    } else {
+                        ea255 = (int) (srcA0 * (cov / 255.0f) * compAlpha + 0.5f);
+                    }
                     if (ea255 > 0) {
                         if (ea255 >= 255) {
                             data[off + i] = packedFull;
