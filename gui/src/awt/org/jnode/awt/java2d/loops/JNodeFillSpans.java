@@ -59,6 +59,15 @@ public class JNodeFillSpans extends FillSpans {
             new JNodeFillSpans(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgb),
             new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
             new JNodeFillSpans(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntArgbPre),
+            new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.OpaqueSrcOverNoEa, SurfaceType.IntArgb),
+            new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.OpaqueSrcOverNoEa, SurfaceType.IntArgbPre),
+            new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.OpaqueSrcOverNoEa, SurfaceType.IntRgb),
+            new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.SrcNoEa, SurfaceType.IntRgb),
+            new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.SrcOverNoEa, SurfaceType.IntRgb),
+            new JNodeFillSpans(SurfaceType.OpaqueColor, CompositeType.SrcOver, SurfaceType.IntRgb),
+            new JNodeFillSpans(SurfaceType.AnyColor, CompositeType.SrcNoEa, SurfaceType.IntRgb),
+            new JNodeFillSpans(SurfaceType.AnyColor, CompositeType.SrcOverNoEa, SurfaceType.IntRgb),
+            new JNodeFillSpans(SurfaceType.AnyColor, CompositeType.SrcOver, SurfaceType.IntRgb),
         };
         GraphicsPrimitiveMgr.register(primitives);
     }
