@@ -122,6 +122,62 @@ public class DiffCommandTest {
     }
 
     @Test
+    public void fileWithoutTrailingNewlineDiffersFromFileWithTrailingNewline() throws Exception {
+        File a = file("a.txt", "hello\nworld");
+        File b = file("b.txt", "hello\nworld\n");
+        int rc = DiffCommand.diff(a, b, out, err);
+        out.flush();
+        err.flush();
+        assertEquals(1, rc);
+        String output = outBuffer.toString();
+        assertTrue(output.indexOf("2c2") >= 0);
+        assertTrue(output.indexOf("< world") >= 0);
+        assertTrue(output.indexOf("\\ No newline at end of file") >= 0);
+    }
+
+    @Test
+    public void fileWithTrailingNewlineDiffersFromFileWithoutTrailingNewline() throws Exception {
+        File a = file("a.txt", "hello\nworld\n");
+        File b = file("b.txt", "hello\nworld");
+        int rc = DiffCommand.diff(a, b, out, err);
+        out.flush();
+        err.flush();
+        assertEquals(1, rc);
+        String output = outBuffer.toString();
+        assertTrue(output.indexOf("2c2") >= 0);
+        assertTrue(output.indexOf("> world") >= 0);
+        assertTrue(output.indexOf("\\ No newline at end of file") >= 0);
+    }
+
+    @Test
+    public void singleLineFileDifferingOnlyByTrailingNewlineIsReported() throws Exception {
+        File a = file("a.txt", "hello");
+        File b = file("b.txt", "hello\n");
+        int rc = DiffCommand.diff(a, b, out, err);
+        out.flush();
+        err.flush();
+        assertEquals(1, rc);
+        String output = outBuffer.toString();
+        assertTrue(output.indexOf("1c1") >= 0);
+        assertTrue(output.indexOf("\\ No newline at end of file") >= 0);
+    }
+
+    @Test
+    public void filesDifferingOnlyByTrailingNewlineAndContentShowMarker() throws Exception {
+        File a = file("a.txt", "hello\nworld");
+        File b = file("b.txt", "hello\nthere\n");
+        int rc = DiffCommand.diff(a, b, out, err);
+        out.flush();
+        err.flush();
+        assertEquals(1, rc);
+        String output = outBuffer.toString();
+        assertTrue(output.indexOf("2c2") >= 0);
+        assertTrue(output.indexOf("< world") >= 0);
+        assertTrue(output.indexOf("> there") >= 0);
+        assertTrue(output.indexOf("\\ No newline at end of file") >= 0);
+    }
+
+    @Test
     public void emptyFilesAreIdentical() throws Exception {
         File a = file("a.txt", "");
         File b = file("b.txt", "");

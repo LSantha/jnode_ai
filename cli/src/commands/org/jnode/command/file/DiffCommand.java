@@ -20,12 +20,12 @@
  
 package org.jnode.command.file;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
+import java.io.Reader;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -81,49 +81,85 @@ public class DiffCommand extends AbstractCommand {
             return 2;
         }
 
-        List<String> lines1;
-        List<String> lines2;
+        FileLines one;
+        FileLines two;
         try {
-            lines1 = readLines(file1);
+            one = readLines(file1);
         } catch (IOException e) {
             err.format(ERR_READ, file1, e.getMessage());
             return 2;
         }
         try {
-            lines2 = readLines(file2);
+            two = readLines(file2);
         } catch (IOException e) {
             err.format(ERR_READ, file2, e.getMessage());
             return 2;
         }
 
-        List<int[]> edits = buildEdits(lines1, lines2);
+        List<int[]> edits = buildEdits(one.lines, two.lines);
         if (edits.isEmpty()) {
-            return 0;
+            if (one.lastTerminated == two.lastTerminated) {
+                return 0;
+            }
+            printNewlineOnly(one, two, out);
+            return 1;
         }
 
-        printNormal(edits, lines1, lines2, out);
+        printNormal(edits, one, two, out);
         return 1;
     }
 
-    private static List<String> readLines(File file) throws IOException {
-        List<String> lines = new ArrayList<String>();
-        BufferedReader reader = null;
+    private static FileLines readLines(File file) throws IOException {
+        Reader reader = new InputStreamReader(new FileInputStream(file));
+        StringBuilder content = new StringBuilder();
+        char[] buffer = new char[8192];
         try {
-            reader = new BufferedReader(new InputStreamReader(new FileInputStream(file)));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                lines.add(line);
+            int n = reader.read(buffer);
+            while (n >= 0) {
+                content.append(buffer, 0, n);
+                n = reader.read(buffer);
             }
         } finally {
-            if (reader != null) {
-                try {
-                    reader.close();
-                } catch (IOException e) {
-                    // ignore
-                }
-            }
+            reader.close();
         }
-        return lines;
+        return splitLines(content.toString());
+    }
+
+    static FileLines splitLines(String content) {
+        List<String> lines = new ArrayList<String>();
+        int len = content.length();
+        int i = 0;
+        boolean lastTerminated = true;
+        while (i < len) {
+            int start = i;
+            int end = -1;
+            boolean terminated = false;
+            while (i < len) {
+                char c = content.charAt(i);
+                if (c == '\n') {
+                    end = i;
+                    terminated = true;
+                    i++;
+                    break;
+                }
+                if (c == '\r') {
+                    end = i;
+                    terminated = true;
+                    i++;
+                    if (i < len && content.charAt(i) == '\n') {
+                        i++;
+                    }
+                    break;
+                }
+                i++;
+            }
+            if (end < 0) {
+                end = len;
+            }
+            lines.add(content.substring(start, end));
+            lastTerminated = terminated;
+        }
+        return new FileLines(lines, lastTerminated);
     }
 
     private static List<int[]> buildEdits(List<String> lines1, List<String> lines2) {
@@ -161,7 +197,28 @@ public class DiffCommand extends AbstractCommand {
         return edits;
     }
 
-    private static void printNormal(List<int[]> edits, List<String> lines1, List<String> lines2, PrintWriter out) {
+    private static void printNewlineOnly(FileLines one, FileLines two, PrintWriter out) {
+        int n = one.lines.size();
+        String range = String.valueOf(n);
+        out.print(range);
+        out.print('c');
+        out.println(range);
+        printFileLine(out, "< ", one.lines.get(n - 1), !one.lastTerminated);
+        out.println("---");
+        printFileLine(out, "> ", two.lines.get(n - 1), !two.lastTerminated);
+    }
+
+    private static void printFileLine(PrintWriter out, String prefix, String line, boolean noNewline) {
+        out.print(prefix);
+        out.println(line);
+        if (noNewline) {
+            out.println("\\ No newline at end of file");
+        }
+    }
+
+    private static void printNormal(List<int[]> edits, FileLines one, FileLines two, PrintWriter out) {
+        List<String> lines1 = one.lines;
+        List<String> lines2 = two.lines;
         int k = 0;
         while (k < edits.size()) {
             int startK = k;
@@ -213,8 +270,8 @@ public class DiffCommand extends AbstractCommand {
                 for (int t = startK; t < k; t++) {
                     int[] e = edits.get(t);
                     if (e[0] == 0) {
-                        out.print("< ");
-                        out.println(lines1.get(e[1]));
+                        printFileLine(out, "< ", lines1.get(e[1]),
+                                e[1] == lines1.size() - 1 && !one.lastTerminated);
                     }
                 }
             }
@@ -225,8 +282,8 @@ public class DiffCommand extends AbstractCommand {
                 for (int t = startK; t < k; t++) {
                     int[] e = edits.get(t);
                     if (e[0] == 1) {
-                        out.print("> ");
-                        out.println(lines2.get(e[2]));
+                        printFileLine(out, "> ", lines2.get(e[2]),
+                                e[2] == lines2.size() - 1 && !two.lastTerminated);
                     }
                 }
             }
@@ -241,5 +298,15 @@ public class DiffCommand extends AbstractCommand {
             return String.valueOf(start + 1);
         }
         return String.valueOf(start + 1) + "," + String.valueOf(end);
+    }
+
+    static final class FileLines {
+        final List<String> lines;
+        final boolean lastTerminated;
+
+        FileLines(List<String> lines, boolean lastTerminated) {
+            this.lines = lines;
+            this.lastTerminated = lastTerminated;
+        }
     }
 }
